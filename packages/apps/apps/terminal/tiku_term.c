@@ -1,5 +1,5 @@
-/* tiku_term.c -- Terminal: a shell on a pty of its own, written into an
- * 80x24 grid of cells by a VT100-subset parser, with a scrollback.
+/* tiku_term.c -- Terminal: a shell on a pty of its own, written into a
+ * resizable grid of cells by a VT100-subset parser, with a scrollback.
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  * SPDX-License-Identifier: Apache-2.0 */
 #define _XOPEN_SOURCE 700
@@ -25,14 +25,17 @@
 #include "tiku_app.h"
 #include "tiku_text_input.h"
 #include "tiku_client.h"
+#include "tiku_remote.h"
 #include "tiku_font.h"
 #include "tiku_gfx.h"
+#ifdef TIKU_TERM_TOUCH_KEYS
+#include "tiku_term_touch.h"
+#endif
 
-#define COLS      80
+#define INITIAL_COLS 80
 #ifndef TIKU_TERM_ROWS
 #define TIKU_TERM_ROWS 24
 #endif
-#define ROWS      TIKU_TERM_ROWS
 #define SCROLLBACK 500
 #define STRIP_H   20
 #define MARGIN    4
@@ -70,8 +73,11 @@ typedef struct {
     int                             master;
     pid_t                           child;
 
-    cell_t                          cell[ROWS][COLS];
-    cell_t                          back[SCROLLBACK][COLS];
+    cell_t                        **cell, **painted, **back;
+    int                             rows, cols;
+    int                             painted_row, painted_view, painted_alive;
+    tiku_theme_t                    painted_theme;
+    int                             paint_top, paint_end;
     int                             back_count;
     int                             back_head;  /* oldest row       */
     int                             view;       /* rows scrolled up */
@@ -81,6 +87,8 @@ typedef struct {
     int                             top, bottom;    /* scroll region */
     unsigned char                   fg, bg, attr;
     int                             wrap_next;
+    tiku_caret_blink_t              blink;
+    int                             inactive;
     int                             cursor_on;
     int                             app_cursor;     /* CSI ?1h      */
 
@@ -93,6 +101,9 @@ typedef struct {
     int                             dirty;
     int                             cell_w, cell_h;
     tiku_text_input_t                commit;
+#ifdef TIKU_TERM_TOUCH_KEYS
+    term_keys_t                      keys;
+#endif
 } term_state_t;
 
 /* The ANSI eight colours. */
@@ -109,21 +120,6 @@ static const tiku_rgb_t kBright[8] = {
     TIKU_RGB(80, 140, 240),  TIKU_RGB(210, 100, 220),
     TIKU_RGB(40, 200, 210),  TIKU_RGB(255, 255, 255)
 };
-
-/** @brief The window's width: the grid's columns and the margins. */
-static int
-width_px(const term_state_t *st)
-{
-    return COLS * st->cell_w + 2 * MARGIN;
-}
-
-/** @brief The window's height: the grid's rows, the margins and the
- *         status strip. */
-static int
-height_px(const term_state_t *st)
-{
-    return ROWS * st->cell_h + 2 * MARGIN + STRIP_H;
-}
 
 /** @brief An empty cell in the current colours. */
 static cell_t
@@ -144,7 +140,7 @@ row_blank(term_state_t *st, int r)
 {
     int c;
 
-    for (c = 0; c < COLS; c++) {
+    for (c = 0; c < st->cols; c++) {
         st->cell[r][c] = blank_of(st);
     }
 }
@@ -155,7 +151,7 @@ grid_clear(term_state_t *st)
 {
     int r;
 
-    for (r = 0; r < ROWS; r++) {
+    for (r = 0; r < st->rows; r++) {
         row_blank(st, r);
     }
     st->row = 0;
@@ -170,12 +166,152 @@ remember(term_state_t *st, const cell_t *row)
 {
     int slot = (st->back_head + st->back_count) % SCROLLBACK;
 
-    memcpy(st->back[slot], row, sizeof st->back[0]);
+    memcpy(st->back[slot], row, (size_t)st->cols * sizeof(cell_t));
     if (st->back_count < SCROLLBACK) {
         st->back_count++;
     } else {
         st->back_head = (st->back_head + 1) % SCROLLBACK;
     }
+}
+
+#ifdef TIKU_TERM_PANEL_WIDTH
+/** @brief Reuse the panel-sized backing store with tightly packed client rows. */
+static tiku_surface_t *
+panel_canvas(tiku_surface_t *surface, int w, int h)
+{
+    if (!surface) {
+        surface = tiku_surface_new(TIKU_TERM_PANEL_WIDTH, TIKU_TERM_PANEL_HEIGHT,
+                                   TIKU_C_DOC);
+        if (!surface) return NULL;
+    }
+    surface->w = w;
+    surface->h = h;
+    surface->damage_active = 0;
+    tiku_clip_reset(surface);
+    tiku_fill(surface, (tiku_rect_t){0, 0, w, h}, TIKU_C_DOC);
+    return surface;
+}
+#endif
+
+#if TIKU_TERM_FIXED_GRID
+/** @brief Size the row storage once and keep each row's address across resizes. */
+static int
+resize_panel_rows(term_state_t *st, int w, int h, int rows, int cols, int skip)
+{
+    int max_cols = (TIKU_TERM_PANEL_WIDTH - 2 * MARGIN) / st->cell_w;
+    int max_rows = (TIKU_TERM_PANEL_HEIGHT - STRIP_H - 2 * MARGIN) / st->cell_h;
+    if (max_cols < cols || max_rows < rows) return 0;
+    int lines = 2 * max_rows + SCROLLBACK;
+    cell_t **grid = st->cell;
+    if (!grid) {
+        grid = malloc((size_t)lines * (sizeof *grid + max_cols * sizeof(cell_t)));
+        if (!grid) return 0;
+        cell_t *cells = (cell_t *)(grid + lines);
+        for (int i = 0; i < lines; ++i) grid[i] = cells + i * max_cols;
+    }
+    tiku_surface_t *surface = panel_canvas(st->surface, w, h);
+    if (!surface) {
+        if (!st->cell) free(grid);
+        return 0;
+    }
+    st->surface = surface;
+    st->cell = grid;
+    st->painted = grid + max_rows;
+    st->back = grid + 2 * max_rows;
+    for (int r = 0; r < skip; ++r) remember(st, grid[r]);
+    cell_t blank = blank_of(st);
+    int kept = cols < st->cols ? cols : st->cols;
+    for (int r = 0; r < rows; ++r) {
+        int preserve = r + skip < st->rows ? kept : 0;
+        if (skip && preserve)
+            memcpy(grid[r], grid[r + skip], (size_t)preserve * sizeof(cell_t));
+        for (int c = preserve; c < cols; ++c) grid[r][c] = blank;
+        for (int c = 0; c < cols; ++c) st->painted[r][c] = blank;
+    }
+    for (int r = 0; r < st->back_count; ++r) {
+        int slot = (st->back_head + r) % SCROLLBACK;
+        for (int c = kept; c < cols; ++c) st->back[slot][c] = blank;
+    }
+    return 1;
+}
+#endif
+
+/** @brief Fit the visible rows, retained paint and scrollback to the new client.
+ *  Keep the cursor's line visible when the window becomes shorter. */
+static int
+resize_grid(term_state_t *st, int w, int h)
+{
+    if (w <= 0 || h <= 0 || w > TIKU_REMOTE_MAX_DIM || h > TIKU_REMOTE_MAX_DIM)
+        return 0;
+#ifdef TIKU_TERM_PANEL_WIDTH
+    if (w > TIKU_TERM_PANEL_WIDTH || h > TIKU_TERM_PANEL_HEIGHT) return 0;
+#endif
+    int cols = (w - 2 * MARGIN) / st->cell_w;
+    int rows = (h - STRIP_H - 2 * MARGIN) / st->cell_h;
+    if (cols < 1) cols = 1;
+    if (rows < 1) rows = 1;
+    if (st->surface && st->surface->w == w && st->surface->h == h) return 1;
+    if (cols == st->cols && rows == st->rows) {
+#ifdef TIKU_TERM_PANEL_WIDTH
+        return panel_canvas(st->surface, w, h) != NULL;
+#else
+        return tiku_surface_resize(st->surface, w, h, TIKU_C_DOC) == 0;
+#endif
+    }
+
+#if TIKU_TERM_FIXED_GRID
+    int skip = st->row >= rows ? st->row - rows + 1 : 0;
+    if (!resize_panel_rows(st, w, h, rows, cols, skip)) return 0;
+#else
+    size_t lines = (size_t)rows * 2 + SCROLLBACK;
+    size_t row_bytes = (size_t)cols * sizeof(cell_t);
+    cell_t **grid = malloc(lines * (sizeof *grid + row_bytes));
+    if (!grid) return 0;
+#ifdef TIKU_TERM_PANEL_WIDTH
+    tiku_surface_t *surface = panel_canvas(st->surface, w, h);
+#else
+    tiku_surface_t *surface = tiku_surface_new(w, h, TIKU_C_DOC);
+#endif
+    if (!surface) {
+        free(grid);
+        return 0;
+    }
+    cell_t *cells = (cell_t *)(grid + lines);
+    for (size_t r = 0; r < lines; ++r) grid[r] = cells + r * cols;
+    cell_t blank = blank_of(st);
+    for (size_t i = 0; i < lines * cols; ++i) cells[i] = blank;
+
+    int skip = st->row >= rows ? st->row - rows + 1 : 0;
+    for (int r = 0; r < skip; ++r) remember(st, st->cell[r]);
+    size_t kept = (size_t)(cols < st->cols ? cols : st->cols) * sizeof(cell_t);
+    for (int r = 0; r < rows && r + skip < st->rows; ++r)
+        memcpy(grid[r], st->cell[r + skip], kept);
+    for (int r = 0; r < st->back_count; ++r) {
+        int slot = (st->back_head + r) % SCROLLBACK;
+        memcpy(grid[2 * rows + slot], st->back[slot], kept);
+    }
+    free(st->cell);
+#ifndef TIKU_TERM_PANEL_WIDTH
+    tiku_surface_free(st->surface);
+#endif
+    st->surface = surface;
+    st->cell = grid;
+    st->painted = grid + rows;
+    st->back = grid + 2 * rows;
+#endif
+    st->row -= skip;
+    st->save_row = st->save_row > skip ? st->save_row - skip : 0;
+    if (st->save_row >= rows) st->save_row = rows - 1;
+    if (st->wrap_next && cols > st->cols) ++st->col;
+    if (st->col >= cols) st->col = cols - 1;
+    if (st->save_col >= cols) st->save_col = cols - 1;
+    st->wrap_next = st->wrap_next && cols <= st->cols;
+    if (st->bottom == st->rows - 1 || st->bottom >= rows || !st->rows)
+        st->bottom = rows - 1;
+    if (st->top >= st->bottom) st->top = 0;
+    st->rows = rows;
+    st->cols = cols;
+    return 1;
 }
 
 /** @brief Scroll the scroll region up a row, blanking its last. */
@@ -186,11 +322,11 @@ scroll_region_up(term_state_t *st)
 
     /* Only a scroll of the whole screen enters the scrollback; a scroll
      * inside a region belongs to the program that drew the region. */
-    if (st->top == 0 && st->bottom == ROWS - 1) {
+    if (st->top == 0 && st->bottom == st->rows - 1) {
         remember(st, st->cell[0]);
     }
     for (r = st->top; r < st->bottom; r++) {
-        memcpy(st->cell[r], st->cell[r + 1], sizeof st->cell[0]);
+        memcpy(st->cell[r], st->cell[r + 1], (size_t)st->cols * sizeof(cell_t));
     }
     row_blank(st, st->bottom);
 }
@@ -202,7 +338,7 @@ scroll_region_down(term_state_t *st)
     int r;
 
     for (r = st->bottom; r > st->top; r--) {
-        memcpy(st->cell[r], st->cell[r - 1], sizeof st->cell[0]);
+        memcpy(st->cell[r], st->cell[r - 1], (size_t)st->cols * sizeof(cell_t));
     }
     row_blank(st, st->top);
 }
@@ -215,7 +351,7 @@ newline(term_state_t *st)
     st->wrap_next = 0;
     if (st->row == st->bottom) {
         scroll_region_up(st);
-    } else if (st->row + 1 < ROWS) {
+    } else if (st->row + 1 < st->rows) {
         st->row++;
     }
 }
@@ -236,7 +372,7 @@ put_printable(term_state_t *st, char ch)
     c->fg = st->fg;
     c->bg = st->bg;
     c->attr = st->attr;
-    if (st->col + 1 >= COLS) {
+    if (st->col + 1 >= st->cols) {
         /* Held at the last column: a character there wraps only when the
          * next one arrives, so a line that exactly fills the width leaves
          * no blank row behind it. */
@@ -263,7 +399,7 @@ erase_cells(term_state_t *st, int r, int from, int to)
 {
     int c;
 
-    for (c = from; c <= to && c < COLS; c++) {
+    for (c = from; c <= to && c < st->cols; c++) {
         st->cell[r][c] = blank_of(st);
     }
 }
@@ -355,8 +491,8 @@ csi_dispatch(term_state_t *st, char final)
     case 'J':
         n = param_or(st, 0, 0);
         if (n == 0) {
-            erase_cells(st, st->row, st->col, COLS - 1);
-            for (r = st->row + 1; r < ROWS; r++) {
+            erase_cells(st, st->row, st->col, st->cols - 1);
+            for (r = st->row + 1; r < st->rows; r++) {
                 row_blank(st, r);
             }
         } else if (n == 1) {
@@ -365,7 +501,7 @@ csi_dispatch(term_state_t *st, char final)
                 row_blank(st, r);
             }
         } else {
-            for (r = 0; r < ROWS; r++) {
+            for (r = 0; r < st->rows; r++) {
                 row_blank(st, r);
             }
         }
@@ -373,7 +509,7 @@ csi_dispatch(term_state_t *st, char final)
     case 'K':
         n = param_or(st, 0, 0);
         if (n == 0) {
-            erase_cells(st, st->row, st->col, COLS - 1);
+            erase_cells(st, st->row, st->col, st->cols - 1);
         } else if (n == 1) {
             erase_cells(st, st->row, 0, st->col);
         } else {
@@ -399,14 +535,14 @@ csi_dispatch(term_state_t *st, char final)
         }
         break;
     case 'P':
-        for (c = st->col; c < COLS; c++) {
-            st->cell[st->row][c] = (c + n < COLS)
+        for (c = st->col; c < st->cols; c++) {
+            st->cell[st->row][c] = (c + n < st->cols)
                                        ? st->cell[st->row][c + n]
                                        : blank_of(st);
         }
         break;
     case '@':
-        for (c = COLS - 1; c >= st->col; c--) {
+        for (c = st->cols - 1; c >= st->col; c--) {
             st->cell[st->row][c] = (c - n >= st->col)
                                        ? st->cell[st->row][c - n]
                                        : blank_of(st);
@@ -427,16 +563,16 @@ csi_dispatch(term_state_t *st, char final)
         break;
     case 'r':
         st->top = param_or(st, 0, 1) - 1;
-        st->bottom = param_or(st, 1, ROWS) - 1;
+        st->bottom = param_or(st, 1, st->rows) - 1;
         if (st->top < 0) {
             st->top = 0;
         }
-        if (st->bottom >= ROWS) {
-            st->bottom = ROWS - 1;
+        if (st->bottom >= st->rows) {
+            st->bottom = st->rows - 1;
         }
         if (st->top >= st->bottom) {
             st->top = 0;
-            st->bottom = ROWS - 1;
+            st->bottom = st->rows - 1;
         }
         st->row = st->top;
         st->col = 0;
@@ -465,14 +601,14 @@ csi_dispatch(term_state_t *st, char final)
     if (st->row < 0) {
         st->row = 0;
     }
-    if (st->row >= ROWS) {
-        st->row = ROWS - 1;
+    if (st->row >= st->rows) {
+        st->row = st->rows - 1;
     }
     if (st->col < 0) {
         st->col = 0;
     }
-    if (st->col >= COLS) {
-        st->col = COLS - 1;
+    if (st->col >= st->cols) {
+        st->col = st->cols - 1;
     }
     st->wrap_next = 0;
 }
@@ -592,8 +728,8 @@ feed(term_state_t *st, unsigned char ch)
         return;
     case '\t':
         st->col = (st->col + 8) & ~7;
-        if (st->col >= COLS) {
-            st->col = COLS - 1;
+        if (st->col >= st->cols) {
+            st->col = st->cols - 1;
         }
         return;
     case 0x07:
@@ -632,27 +768,51 @@ row_at(const term_state_t *st, int r)
     return st->cell[r - st->view];
 }
 
+#ifdef TIKU_TERM_EXTERNAL_STREAM
+void
+tiku_term_frame_band(const void *state, int *top, int *end)
+{
+    const term_state_t *st = state;
+    *top = st->paint_top;
+    *end = st->paint_end;
+}
+#endif
+
 /** @brief Draw the grid, live or scrolled back, the cursor and the status
  *         strip, and hand the frame to the desktop. */
 static void
-paint(term_state_t *st)
+paint(term_state_t *st, int full)
 {
     const tiku_font_t *plain = tiku_font_mono(0);
     const tiku_font_t *bold = tiku_font_mono(1);
     const tiku_font_t *small = tiku_font_at(11);
-    int w = width_px(st);
-    int h = height_px(st);
+    int w = st->surface->w;
+    int h = st->surface->h;
     tiku_rect_t page = { 0, 0, w, h - STRIP_H };
     tiku_rect_t strip = { 0, h - STRIP_H, w, STRIP_H };
     char note[96];
     int r, c;
 
-    tiku_fill(st->surface, page, TIKU_C_DOC);
-    for (r = 0; r < ROWS; r++) {
+    int cursor_row = st->alive && st->cursor_on && !st->inactive && !st->blink.hidden &&
+                     st->view == 0 ? st->row : -1;
+    full |= st->view != st->painted_view || st->alive != st->painted_alive ||
+            memcmp(&st->painted_theme, tiku_theme(), sizeof st->painted_theme) != 0;
+    st->paint_top = full ? 0 : h;
+    st->paint_end = full ? h : 0;
+    if (full) tiku_fill(st->surface, page, TIKU_C_DOC);
+    for (r = 0; r < st->rows; r++) {
         const cell_t *line = row_at(st, r);
         int y = MARGIN + r * st->cell_h;
 
-        for (c = 0; c < COLS; c++) {
+        if (!full && r != st->painted_row && r != cursor_row &&
+            !memcmp(st->painted[r], line, (size_t)st->cols * sizeof(cell_t))) continue;
+        memcpy(st->painted[r], line, (size_t)st->cols * sizeof(cell_t));
+        if (!full) {
+            if (y < st->paint_top) st->paint_top = y;
+            st->paint_end = y + st->cell_h < h ? y + st->cell_h : h;
+            tiku_fill(st->surface, (tiku_rect_t){0, y, w, st->cell_h}, TIKU_C_DOC);
+        }
+        for (c = 0; c < st->cols; c++) {
             const cell_t *cell = &line[c];
             tiku_rgb_t fg = ink_of(cell->fg, cell->attr, 0);
             tiku_rgb_t bg = ink_of(cell->bg, cell->attr, 1);
@@ -681,7 +841,7 @@ paint(term_state_t *st)
                            fg);
         }
     }
-    if (st->alive && st->cursor_on && st->view == 0) {
+    if (cursor_row >= 0) {
         /* A block where the next character will land, with whatever is
          * already there drawn back over it. */
         tiku_rect_t at = { MARGIN + st->col * st->cell_w,
@@ -698,23 +858,33 @@ paint(term_state_t *st)
                            one, TIKU_C_SELTEXT);
         }
     }
-    tiku_fill(st->surface, strip, TIKU_C_PANEL);
-    tiku_hline(st->surface, 0, strip.y, w,
-                    tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2));
-    if (!st->alive) {
-        snprintf(note, sizeof note, "the shell has exited");
-    } else if (st->view > 0) {
-        snprintf(note, sizeof note, "%d line%s back  --  shift+page down "
-                 "to return", st->view, st->view == 1 ? "" : "s");
-    } else {
-        snprintf(note, sizeof note, "%dx%d  vt100", COLS, ROWS);
+    if (full) {
+        tiku_fill(st->surface, strip, TIKU_C_PANEL);
+        tiku_hline(st->surface, 0, strip.y, w,
+                        tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2));
+        if (!st->alive) {
+            snprintf(note, sizeof note, "the shell has exited");
+        } else if (st->view > 0) {
+            snprintf(note, sizeof note, "%d line%s back  --  shift+page down "
+                     "to return", st->view, st->view == 1 ? "" : "s");
+        } else {
+            snprintf(note, sizeof note, "%dx%d  vt100", st->cols, st->rows);
+        }
+        tiku_text(st->surface, small, MARGIN,
+                       strip.y + (STRIP_H - small->height) / 2 + small->ascent,
+                       note, TIKU_C_TEXT);
     }
-    tiku_text(st->surface, small, MARGIN,
-                   strip.y + (STRIP_H - small->height) / 2 + small->ascent,
-                   note, TIKU_C_TEXT);
-    (void)st->services->frame(st->services->ctx, st->id, st->surface->px,
-                              w, h);
-    st->dirty = 0;
+#ifdef TIKU_TERM_TOUCH_KEYS
+    if (st->keys.visible && st->paint_end > h - KEY_ROWS * KEY_HEIGHT)
+        term_keys_paint(&st->keys, st->surface, (tiku_rect_t){0, 0, w, h});
+#endif
+    st->painted_theme = *tiku_theme();
+    st->painted_row = cursor_row;
+    st->painted_view = st->view;
+    st->painted_alive = st->alive;
+    st->dirty = st->services->frame(st->services->ctx, st->id,
+                                    st->surface->px, w, h) < 0;
+    if (st->dirty) st->painted_view = -1;
 }
 
 /** @brief Publish the Terminal menu: Clear, Reset and Quit. */
@@ -739,6 +909,9 @@ publish(term_state_t *st)
              sizeof menus.menu[0].item[2].label, "Quit");
     menus.menu[0].item[2].command = CMD_QUIT;
     menus.menu[0].item[2].enabled = 1;
+#ifdef TIKU_TERM_TOUCH_KEYS
+    term_keys_menu(&menus);
+#endif
     (void)st->services->menus(st->services->ctx, st->id, &menus);
 }
 
@@ -769,8 +942,8 @@ start_shell(term_state_t *st)
         return -1;
     }
     memset(&ws, 0, sizeof ws);
-    ws.ws_col = COLS;
-    ws.ws_row = ROWS;
+    ws.ws_col = st->cols;
+    ws.ws_row = st->rows;
     (void)ioctl(master, TIOCSWINSZ, &ws);
 
     kid = fork();
@@ -847,16 +1020,13 @@ term_start(void **state, const tiku_app_services_t *services)
     st->master = -1;
     st->fg = 8u;
     st->bg = 8u;
-    st->top = 0;
-    st->bottom = ROWS - 1;
     st->cursor_on = 1;
     /* Every glyph of the mono face advances the same width, so a column
      * is that width. */
     st->cell_w = tiku_font_mono_cell(0);
     st->cell_h = tiku_font_mono(0)->height + 1;
-    st->surface = tiku_surface_new(width_px(st), height_px(st),
-                                        TIKU_C_DOC);
-    if (st->surface == NULL) {
+    if (!resize_grid(st, INITIAL_COLS * st->cell_w + 2 * MARGIN,
+                     TIKU_TERM_ROWS * st->cell_h + 2 * MARGIN + STRIP_H)) {
         free(st);
         return -1;
     }
@@ -869,12 +1039,13 @@ term_start(void **state, const tiku_app_services_t *services)
             feed(st, (unsigned char)sorry[i]);
         }
     }
-    st->id = services->open(services->ctx, TIKU_PRODUCT_TERMINAL_NAME, width_px(st),
-                            height_px(st));
+    st->id = services->open(services->ctx, TIKU_PRODUCT_TERMINAL_NAME, st->surface->w,
+                            st->surface->h);
+    if (services->sizeable && st->id) services->sizeable(services->ctx, st->id);
     if (services->help_page != NULL) {
         (void)services->help_page(services->ctx, "apps/terminal.html");
     }
-    paint(st);
+    paint(st, 1);
     publish(st);
     *state = st;
     return 0;
@@ -901,6 +1072,7 @@ term_stop(void *state)
     }
 #endif
     tiku_surface_free(st->surface);
+    free(st->cell);
     free(st);
 }
 
@@ -917,8 +1089,8 @@ term_tick(void *state, int64_t now_us)
 #endif
     ssize_t n;
 
-    (void)now_us;
     if (st->master < 0) {
+        if (st->dirty) paint(st, 1);
         return;
     }
 #ifdef TIKU_TERM_EXTERNAL_STREAM
@@ -931,6 +1103,7 @@ term_tick(void *state, int64_t now_us)
         for (i = 0; i < n; i++) {
             feed(st, (unsigned char)buf[i]);
         }
+        tiku_caret_blink_reset(&st->blink);
         st->dirty = 1;
     }
     if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK &&
@@ -947,8 +1120,10 @@ term_tick(void *state, int64_t now_us)
         st->dirty = 1;
     }
 #endif
+    if (!st->inactive && st->alive && st->cursor_on && !st->view &&
+        tiku_caret_blink_tick(&st->blink, now_us)) st->dirty = 1;
     if (st->dirty) {
-        paint(st);
+        paint(st, 0);
     }
 }
 
@@ -966,7 +1141,7 @@ scroll_view(term_state_t *st, int by)
         st->view = 0;
     }
     st->dirty = 1;
-    paint(st);
+    paint(st, 1);
 }
 
 /** @brief Typed text and keys go to the shell as the bytes a terminal
@@ -978,6 +1153,37 @@ term_event(void *state, const tiku_event_t *event)
     const char *seq = NULL;
     char one;
 
+#ifdef TIKU_TERM_TOUCH_KEYS
+    tiku_event_t key;
+    if (term_keys_hit(&st->keys, event, st->surface->w, st->surface->h, &key)) {
+        if (!key.key) {
+            paint(st, 1);
+            return 0;
+        }
+        event = &key;
+    }
+#endif
+    if (event->type == TIKU_EVENT_RESIZE) {
+        if ((event->width != st->surface->w || event->height != st->surface->h) &&
+            resize_grid(st, event->width, event->height)) {
+#ifndef TIKU_TERM_EXTERNAL_STREAM
+            struct winsize ws = {.ws_col = st->cols, .ws_row = st->rows};
+            if (st->master >= 0) (void)ioctl(st->master, TIOCSWINSZ, &ws);
+#endif
+            paint(st, 1);
+        }
+        return 0;
+    }
+    if (event->type == TIKU_EVENT_ACTIVATED || event->type == TIKU_EVENT_DEACTIVATED) {
+        st->inactive = event->type == TIKU_EVENT_DEACTIVATED;
+        tiku_caret_blink_reset(&st->blink);
+        st->dirty = 1;
+        return 0;
+    }
+    if (event->type == TIKU_EVENT_KEY_DOWN || event->type == TIKU_EVENT_TEXT_INPUT) {
+        st->dirty |= st->blink.hidden;
+        tiku_caret_blink_reset(&st->blink);
+    }
     int commit = tiku_text_input_event(&st->commit, event);
     if (event->type == TIKU_EVENT_TEXT_INPUT) {
         if (commit == TIKU_TEXT_COMPLETE)
@@ -991,11 +1197,11 @@ term_event(void *state, const tiku_event_t *event)
      * shell. */
     if ((event->modifiers & TIKU_MOD_SHIFT) != 0u) {
         if (event->key == TIKU_KEY_PAGE_UP) {
-            scroll_view(st, ROWS - 1);
+            scroll_view(st, st->rows - 1);
             return 0;
         }
         if (event->key == TIKU_KEY_PAGE_DOWN) {
-            scroll_view(st, -(ROWS - 1));
+            scroll_view(st, -(st->rows - 1));
             return 0;
         }
     }
@@ -1088,11 +1294,17 @@ term_pick(void *state, uint32_t window, int command)
 
     (void)window;
     switch (command) {
+#ifdef TIKU_TERM_TOUCH_KEYS
+    case KEYBOARD_COMMAND:
+        st->keys.visible = !st->keys.visible;
+        paint(st, 1);
+        break;
+#endif
     case CMD_QUIT:
         return 1;
     case CMD_CLEAR:
         grid_clear(st);
-        paint(st);
+        paint(st, 1);
         break;
     case CMD_RESET:
         /* Colours, attributes, scroll region, parser, cursor, cursor
@@ -1102,13 +1314,13 @@ term_pick(void *state, uint32_t window, int command)
         st->bg = 8u;
         st->attr = 0u;
         st->top = 0;
-        st->bottom = ROWS - 1;
+        st->bottom = st->rows - 1;
         st->scan = SCAN_TEXT;
         st->cursor_on = 1;
         st->app_cursor = 0;
         st->view = 0;
         grid_clear(st);
-        paint(st);
+        paint(st, 1);
         break;
     default:
         break;

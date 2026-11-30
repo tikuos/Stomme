@@ -35,11 +35,11 @@ fresh(void)
     st->master = -1;
     st->fg = 8u;
     st->bg = 8u;
-    st->bottom = ROWS - 1;
     st->cursor_on = 1;
     st->cell_w = tiku_font_mono_cell(0);
     st->cell_h = tiku_font_mono(0)->height + 1;
-    st->surface = tiku_surface_new(width_px(st), height_px(st), TIKU_C_DOC);
+    assert(resize_grid(st, INITIAL_COLS * st->cell_w + 2 * MARGIN,
+                       TIKU_TERM_ROWS * st->cell_h + 2 * MARGIN + STRIP_H));
     assert(st->surface != NULL);
     grid_clear(st);
     return st;
@@ -81,6 +81,7 @@ save_restore(const char *save, const char *restore, const char *what)
     feed_str(st, "XY");
     check(row_has(st, 0, "abXY") && st->row == 0 && st->col == 4, what);
     tiku_surface_free(st->surface);
+    free(st->cell);
     free(st);
 }
 
@@ -109,11 +110,72 @@ arrows(term_state_t *st, char *out, size_t size)
     st->alive = 0;
 }
 
+/** @brief Compare retained rows to a freshly painted copy after each VT edit. */
+static void
+check_repaint(void)
+{
+    static const char *const edits[] = {
+        "abc", "\b \b", "\r\nnext", "\x1b[1;31mX", "\x1b[2J",
+        "\x1b[1;80HZ!", "\x1b[24;1Hlast\n", "\x1b[?25l", "\x1b[?25h"
+    };
+    term_state_t *st = fresh();
+    size_t bytes = (size_t)st->surface->w * st->surface->h * sizeof *st->surface->px;
+    void *pixels = malloc(bytes);
+    assert(pixels);
+    st->alive = 1;
+    paint(st, 1);
+    for (size_t i = 0; i < sizeof edits / sizeof edits[0]; ++i) {
+        feed_str(st, edits[i]);
+        paint(st, 0);
+        memcpy(pixels, st->surface->px, bytes);
+        paint(st, 1);
+        check(!memcmp(pixels, st->surface->px, bytes), "retained VT pixels match a full repaint");
+    }
+    tiku_theme_set(tiku_theme_dark());
+    paint(st, 0);
+    memcpy(pixels, st->surface->px, bytes);
+    paint(st, 1);
+    check(!memcmp(pixels, st->surface->px, bytes), "theme change repaints the full terminal");
+    tiku_theme_set(NULL);
+    free(pixels);
+    tiku_surface_free(st->surface);
+    free(st->cell);
+    free(st);
+}
+
 int
 main(void)
 {
     term_state_t *st;
     char sent[32];
+
+    st = fresh();
+    feed_str(st, "first\x1b[24;1Hlast");
+    tiku_event_t size = {.type = TIKU_EVENT_RESIZE, .width = 503, .height = 177};
+    assert(term_event(st, &size) == 0);
+    assert(st->cols == (503 - 2 * MARGIN) / st->cell_w);
+    assert(st->rows == (177 - STRIP_H - 2 * MARGIN) / st->cell_h);
+    assert(st->row == st->rows - 1 && row_has(st, st->row, "last"));
+    assert(st->back_count == 24 - st->rows && st->back[0][0].ch == 'f');
+    int prompt_row = st->row;
+    int edge = st->cols - 1;
+    st->row = 0;
+    st->col = edge;
+    put_printable(st, 'X');
+    size.width = 1007; size.height = 565;
+    term_event(st, &size);
+    assert(st->cols > 80 && st->rows > 24 && row_has(st, prompt_row, "last"));
+    put_printable(st, 'Y');
+    assert(st->cell[0][edge].ch == 'X' && st->cell[0][edge + 1].ch == 'Y');
+    st->row = prompt_row;
+    st->col = 4;
+    feed_str(st, "!");
+    assert(row_has(st, prompt_row, "last!"));
+    tiku_surface_free(st->surface);
+    free(st->cell);
+    free(st);
+
+    check_repaint();
 
     save_restore("\x1b" "7", "\x1b" "8", "ESC 7 and ESC 8 save and restore "
                  "the cursor");
@@ -142,6 +204,7 @@ main(void)
     check(strcmp(sent, "\x1b[A\x1b[D") == 0,
           "ESC c returns the arrows to ESC [ A");
     tiku_surface_free(st->surface);
+    free(st->cell);
     free(st);
 
     if (failures != 0) {
