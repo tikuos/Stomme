@@ -344,6 +344,20 @@ tiku_trk_deskbar_add_app_in(tiku_trk_deskbar_t *db, int group,
 }
 
 void
+tiku_trk_deskbar_remove_apps(tiku_trk_deskbar_t *db, const char *prefix)
+{
+    if (!db || !prefix || !*prefix) return;
+    size_t length = strlen(prefix);
+    int keep = 0;
+    for (int i = 0; i < db->app_count; ++i) {
+        if (!strncmp(db->app[i].command, prefix, length)) continue;
+        if (keep != i) db->app[keep] = db->app[i];
+        ++keep;
+    }
+    db->app_count = keep;
+}
+
+void
 tiku_trk_deskbar_set_top_inset(tiku_trk_deskbar_t *db, int px)
 {
     if (db != NULL) {

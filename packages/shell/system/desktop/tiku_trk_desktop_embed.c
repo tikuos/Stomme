@@ -16,6 +16,11 @@
 #include "tiku_trk_desktop_private.h"
 #include "tiku_trk_desktop_appgroups.inl"
 
+#if TIKU_SHELL_PACKAGE_HOST
+#include "tiku_trk_package.h"
+static void desktop_packages_turn(desktop_t *app);
+#endif
+
 /* The product's built-in applications, when it links any. */
 extern const tiku_trk_builtin_t *tiku_trk_builtins(int *count) __attribute__((weak));
 
@@ -65,6 +70,9 @@ desktop_builtins_turn(desktop_t *app)
     int count;
     const tiku_trk_builtin_t *list = builtin_list(&count);
 
+#if TIKU_SHELL_PACKAGE_HOST
+    desktop_packages_turn(app);
+#endif
     (void)app;
     for (int i = 0; list != NULL && i < count; i++) {
         if (list[i].tick != NULL) {
@@ -95,6 +103,87 @@ tiku_trk_builtin_damage(tiku_window_t *window, tiku_rect_t rect)
     desktop_damage_rect(app, (tiku_rect_t){ x0, y0, x1 - x0, y1 - y0 });
 }
 
+static int embed_start_document(desktop_t *app, const tiku_app_descriptor_t *descriptor,
+                                const char *path);
+
+#if TIKU_SHELL_PACKAGE_HOST
+static int package_path(const char *path)
+{
+    return path && !strncmp(path, TIKU_TRK_LAUNCH_PACKAGE, sizeof TIKU_TRK_LAUNCH_PACKAGE - 1);
+}
+
+static void desktop_packages_turn(desktop_t *app)
+{
+    for (int i = 0; i < TIKU_TRK_EMBED_MAX; ++i) {
+        const tiku_app_descriptor_t *image = app->package_image[i];
+        if (image && (!app->embeds[i].running || app->embeds[i].descriptor != image)) {
+            tiku_trk_package_close(image);
+            app->package_image[i] = NULL;
+        }
+    }
+    unsigned generation = tiku_trk_package_generation();
+    if (generation == app->package_generation || tiku_trk_deskbar_menu_open(app->deskbar)) return;
+    int keep = 0;
+    for (int i = 0; i < app->apps.count; ++i) {
+        if (package_path(app->apps.app[i].module)) continue;
+        if (keep != i) app->apps.app[keep] = app->apps.app[i];
+        ++keep;
+    }
+    app->apps.count = keep;
+    tiku_trk_deskbar_remove_apps(app->deskbar, TIKU_TRK_LAUNCH_PACKAGE);
+    tiku_manifest_t m;
+    for (unsigned i = 0; tiku_trk_package_manifest(i, &m); ++i) {
+        int duplicate = 0;
+        for (int j = 0; j < app->apps.count; ++j)
+            if (!strcmp(m.id, app->apps.app[j].id)) duplicate = 1;
+        if (duplicate) continue;
+        int at = tiku_trk_launch_add(&app->apps, m.name, "", m.types);
+        if (at < 0) break;
+        tiku_trk_app_t *entry = &app->apps.app[at];
+        snprintf(entry->module, sizeof entry->module, "%s%s", TIKU_TRK_LAUNCH_PACKAGE, m.id);
+        strcpy(entry->id, m.id);
+        strcpy(entry->icon, m.icon);
+        strcpy(entry->category, m.category);
+        strcpy(entry->help, m.help);
+        strcpy(entry->startup, m.startup);
+        if (!tiku_trk_deskbar_add_app_in(app->deskbar, installed_group(m.category),
+                                         m.name, entry->module, m.icon)) {
+            --app->apps.count;
+            break;
+        }
+    }
+    app->package_generation = generation;
+    desktop_damage_all(app);
+}
+
+static int package_launch(desktop_t *app, const char *id, const char *const *paths, int n)
+{
+    if (n < 0 || n > 1 || (n && (!paths || !paths[0]))) return 0;
+#if TIKU_SHELL_PACKAGE_PROCESSES
+    (void)app;
+    return tiku_trk_package_launch(id, n ? paths[0] : NULL);
+#else
+    for (int i = 0; i < TIKU_TRK_EMBED_MAX; ++i) {
+        const tiku_app_descriptor_t *image = app->package_image[i];
+        if (image && !strcmp(id, image->id))
+            return !n && app->embeds[i].running && embed_open_or_raise(app, image);
+    }
+    const tiku_app_descriptor_t *image = tiku_trk_package_open(id);
+    if (!image) return 0;
+    if (embed_start_document(app, image, n ? paths[0] : NULL)) {
+        for (int i = 0; i < TIKU_TRK_EMBED_MAX; ++i) {
+            if (app->embeds[i].running && app->embeds[i].descriptor == image) {
+                app->package_image[i] = image;
+                return 1;
+            }
+        }
+    }
+    tiku_trk_package_close(image);
+    return 0;
+#endif
+}
+#endif
+
 /**
  * @brief The launcher's host for built-in applications: open built-in @p a
  *        on each of @p paths, or alone when there are none, below the
@@ -105,6 +194,9 @@ static int
 builtin_launch(void *context, const tiku_trk_app_t *a, const char *const *paths, int n)
 {
     desktop_t *app = context;
+#if TIKU_SHELL_PACKAGE_HOST
+    if (package_path(a->module)) return package_launch(app, a->id, paths, n);
+#endif
     const char *id = a->module + sizeof TIKU_TRK_LAUNCH_BUILTIN - 1u;
     int count, opened = 0;
     const tiku_trk_builtin_t *list = builtin_list(&count);
@@ -117,6 +209,13 @@ builtin_launch(void *context, const tiku_trk_app_t *a, const char *const *paths,
     for (int i = 0; list != NULL && i < count; i++) {
         if (list[i].id == NULL || strcmp(list[i].id, id) != 0) {
             continue;
+        }
+        if (list[i].descriptor != NULL) {
+            if (n == 0) return embed_start_document(app, list[i].descriptor, NULL);
+            for (int k = 0; k < n; k++) {
+                if (paths[k]) opened |= embed_start_document(app, list[i].descriptor, paths[k]);
+            }
+            return opened;
         }
         if (list[i].open == NULL) return n == 0 && list[i].start && list[i].start();
         if (n <= 0) {
@@ -134,8 +233,12 @@ builtin_launch(void *context, const tiku_trk_app_t *a, const char *const *paths,
 int
 desktop_launch_builtin_path(desktop_t *app, const char *path)
 {
-    if (path == NULL || strncmp(path, TIKU_TRK_LAUNCH_BUILTIN,
-                                sizeof TIKU_TRK_LAUNCH_BUILTIN - 1u) != 0) {
+    if (path == NULL || (
+#if TIKU_SHELL_PACKAGE_HOST
+        !package_path(path) &&
+#endif
+        strncmp(path, TIKU_TRK_LAUNCH_BUILTIN,
+                                sizeof TIKU_TRK_LAUNCH_BUILTIN - 1u) != 0)) {
         return 0;
     }
     for (int i = 0; i < app->apps.count; i++) {
@@ -163,7 +266,7 @@ desktop_offer_builtins(desktop_t *app)
         char module[TIKU_PATH_MAX];
         int at;
 
-        if (list[i].id == NULL || list[i].name == NULL || (!list[i].open && !list[i].start) ||
+        if (list[i].id == NULL || list[i].name == NULL || (!list[i].open && !list[i].start && !list[i].descriptor) ||
             snprintf(module, sizeof module, "%s%s", TIKU_TRK_LAUNCH_BUILTIN,
                      list[i].id) >= (int)sizeof module) {
             continue;
@@ -239,7 +342,11 @@ embed_win_of_window(desktop_t *app, const tiku_window_t *w)
         return NULL;
     }
     for (i = 0; i < TIKU_TRK_EMBED_MAX; i++) {
-        if (!app->embeds[i].running) {
+        if (!app->embeds[i].running
+#if TIKU_SHELL_PACKAGE_HOST
+            && !app->package_image[i]
+#endif
+        ) {
             continue;
         }
         for (j = 0; j < TIKU_TRK_EMBED_WINDOWS; j++) {
@@ -402,15 +509,32 @@ embed_svc_frame(void *ctx, uint32_t id, const uint32_t *px, int w, int h)
     if (ew == NULL || px == NULL || w < 1 || h < 1) {
         return -1;
     }
-    copy = realloc(ew->frame, 4u * (size_t)w * (size_t)h);
-    if (copy == NULL) {
-        return -1;
+    size_t stride = (size_t)w * sizeof *px;
+    if ((size_t)w > SIZE_MAX / sizeof *px || (size_t)h > SIZE_MAX / stride) return -1;
+    if (ew->frame && ew->fw == w && ew->fh == h) {
+        int first = h, last = 0;
+        for (int y = 0; y < h; ++y) {
+            size_t at = (size_t)y * w;
+            if (memcmp(ew->frame + at, px + at, stride) == 0) continue;
+            memcpy(ew->frame + at, px + at, stride);
+            if (first == h) first = y;
+            last = y;
+        }
+        if (first < h) {
+            tiku_rect_t content = tiku_window_content(ew->window);
+            tiku_workspace_cache_forget(slot->app->desk, ew->window);
+            desktop_damage_rect(slot->app, (tiku_rect_t){content.x, content.y + first,
+                                                        w, last - first + 1});
+        }
+        return 0;
     }
-    memcpy(copy, px, 4u * (size_t)w * (size_t)h);
+    copy = realloc(ew->frame, stride * h);
+    if (copy == NULL) return -1;
+    memcpy(copy, px, stride * h);
     ew->frame = copy;
     ew->fw = w;
     ew->fh = h;
-    desktop_damage_all(slot->app);
+    desktop_damage_window(slot->app, ew->window);
     return 0;
 }
 
@@ -703,6 +827,13 @@ embed_stop(struct desktop_embed *slot)
         slot->descriptor->stop(slot->state);
     }
     slot->state = NULL;
+#if TIKU_SHELL_PACKAGE_HOST
+    if (app->pending_pick.slot == slot) {
+        app->pending_pick.slot = NULL;
+        app->pending_pick.kind = 0;
+        tiku_trk_panel_window_close(&app->file_panel);
+    }
+#endif
     for (j = 0; j < TIKU_TRK_EMBED_WINDOWS; j++) {
         struct embed_win *ew = &slot->win[j];
 
@@ -960,14 +1091,18 @@ embed_svc_board_stop(void *ctx)
  *
  * @return nonzero when it started and took a slot.
  */
-int
-embed_start(desktop_t *app, const tiku_app_descriptor_t *descriptor)
+static int
+embed_start_document(desktop_t *app, const tiku_app_descriptor_t *descriptor, const char *path)
 {
     struct desktop_embed *slot = NULL;
     int i;
 
     for (i = 0; i < TIKU_TRK_EMBED_MAX; i++) {
-        if (!app->embeds[i].running) {
+        if (!app->embeds[i].running
+#if TIKU_SHELL_PACKAGE_HOST
+            && !app->package_image[i]
+#endif
+        ) {
             slot = &app->embeds[i];
             break;
         }
@@ -1020,11 +1155,30 @@ embed_start(desktop_t *app, const tiku_app_descriptor_t *descriptor)
     slot->services.help_page = embed_svc_help_page;
     slot->services.help_open = embed_svc_help_open;
     slot->services.help_html = embed_svc_help_html;
-    if (descriptor->start(&slot->state, &slot->services) != 0) {
+    slot->services.startup_document = path;
+    int result = descriptor->start(&slot->state, &slot->services);
+    slot->services.startup_document = NULL;
+    if (result != 0) {
+#if TIKU_SHELL_PACKAGE_HOST
+        for (i = 0; i < TIKU_TRK_EMBED_WINDOWS; ++i)
+            embed_drop_window(&slot->win[i], 0);
+        if (app->pending_pick.slot == slot) {
+            app->pending_pick.slot = NULL;
+            app->pending_pick.kind = 0;
+            tiku_trk_panel_window_close(&app->file_panel);
+        }
+        slot->descriptor = NULL;
+#endif
         return 0;
     }
     slot->running = 1;
     return 1;
+}
+
+int
+embed_start(desktop_t *app, const tiku_app_descriptor_t *descriptor)
+{
+    return embed_start_document(app, descriptor, NULL);
 }
 
 /**

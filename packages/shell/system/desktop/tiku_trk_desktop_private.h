@@ -511,6 +511,10 @@ typedef struct desktop {
          * none. */
         char                 help_page[128];
     } embeds[TIKU_TRK_EMBED_MAX]; /**< the hosted applications */
+#if TIKU_SHELL_PACKAGE_HOST
+    unsigned package_generation;
+    const tiku_app_descriptor_t *package_image[TIKU_TRK_EMBED_MAX];
+#endif
     /** The page the system menu's Help row opens: the focused window's, from
      * desktop_help_page_of(); "" when the row is not shown. */
     char                     help_row[128];

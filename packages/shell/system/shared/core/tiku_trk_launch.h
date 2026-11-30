@@ -231,6 +231,7 @@ tiku_trk_launch_err_t tiku_trk_launch_run(const tiku_trk_app_t *app,
 /** @brief The module prefix of an application its host keeps in its own
  *         process: "builtin:" and the application's id. */
 #define TIKU_TRK_LAUNCH_BUILTIN "builtin:"
+#define TIKU_TRK_LAUNCH_PACKAGE "package:"
 
 /** @brief Start built-in application @p app over @p paths in this process;
  *         nonzero when it runs. */
@@ -247,6 +248,9 @@ void tiku_trk_launch_set_host(tiku_trk_launch_host_fn fn, void *context);
 
 /** @brief Whether @p app is a built-in application, kept in this process. */
 int tiku_trk_launch_builtin(const tiku_trk_app_t *app);
+
+/** @brief Whether the registered host handles launches for @p app. */
+int tiku_trk_launch_hosted(const tiku_trk_app_t *app);
 
 /** @brief The sentence a failed launch should say (AW-039). */
 const char *tiku_trk_launch_reason(tiku_trk_launch_err_t err);

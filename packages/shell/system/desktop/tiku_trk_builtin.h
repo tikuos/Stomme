@@ -12,6 +12,7 @@
 #define TIKU_TRK_BUILTIN_H_
 
 #include "tiku_window.h"
+#include "tiku_app.h"
 #include <stdint.h>
 
 /** @brief One application linked into the desktop. */
@@ -35,6 +36,8 @@ typedef struct {
     /** Start a registered program which publishes its own window, returning
      * nonzero on admission. Used when open is NULL. */
     int (*start)(void);
+    /** Application hosted by the desktop, with an optional startup document. */
+    const tiku_app_descriptor_t *descriptor;
 } tiku_trk_builtin_t;
 
 /**

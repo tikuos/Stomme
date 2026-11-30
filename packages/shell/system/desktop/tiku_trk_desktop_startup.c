@@ -479,7 +479,8 @@ void desktop_startup_open(desktop_t *app)
     p->window = tiku_workspace_open(app->desk, "Startup Preferences", r,
                                     start_draw, p, NULL);
     if (p->window != NULL) {
-        tiku_window_set_size_controls(p->window, 0, 0);
+        p->window->min_width = r.w;
+        p->window->min_height = r.h;
         tiku_window_set_handlers(p->window, start_event, NULL, NULL);
     }
     desktop_damage_all(app);

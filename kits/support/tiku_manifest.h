@@ -12,6 +12,7 @@
 #ifndef TIKU_MANIFEST_H
 #define TIKU_MANIFEST_H
 #include <stddef.h>
+#include <stdint.h>
 
 /**
  * @brief An application bundle's manifest: its id, name, module (a .so
@@ -39,4 +40,11 @@ typedef struct {
  */
 int tiku_manifest_read(const char *path, tiku_manifest_t *out,
                        char *error, size_t max);
+/** Read a bounded board package manifest and discard its heap reservation.
+ * Return zero on success and preserve the output on failure. */
+int tiku_manifest_parse(const char *bytes, size_t length, tiku_manifest_t *out);
+/** Parse the manifest of an installed board package. The optional heap reservation
+ * is returned in bytes, or zero when omitted. Outputs change on success. */
+int tiku_manifest_parse_package(const char *bytes, size_t length, tiku_manifest_t *out,
+                                uint32_t *heap_bytes);
 #endif
