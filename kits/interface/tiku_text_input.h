@@ -14,6 +14,18 @@
 #define TIKU_TEXT_INPUT_H_
 #include <stddef.h>
 #include "tiku_input.h"
+/** @brief A text caret's half-second phases on the monotonic clock.
+ *  A zero-initialized caret starts visible. */
+typedef struct {
+    uint64_t deadline_us;
+    int hidden;
+} tiku_caret_blink_t;
+
+/** @brief Start a visible interval at the next tick. */
+void tiku_caret_blink_reset(tiku_caret_blink_t *blink);
+/** @brief Advance the phase, returning nonzero when visibility changes. */
+int tiku_caret_blink_tick(tiku_caret_blink_t *blink, uint64_t now_us);
+
 /** @brief The longest commit, in bytes with the NUL. */
 #define TIKU_TEXT_INPUT_MAX 1024
 /** @brief Negotiated version-2 transfer capacity, including NUL. */

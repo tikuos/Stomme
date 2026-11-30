@@ -35,6 +35,7 @@ void desktop_text_input(desktop_t *app, const tiku_event_t *ev)
         if (embed_deliver(ew, ev)) embed_stop(ew->slot);
     } else if (tiku_remote_owner(&app->remote, w) != NULL) {
         tiku_remote_event(&app->remote, w, ev);
+        return;
 #if TIKU_SHELL_BOARD_SERVICES
 
     } else if (w && w == desktop_deviceprefs_handle(app)) {
@@ -749,7 +750,7 @@ void desktop_turn_begin(desktop_t *app, const desktop_options_t *o,
         }
         command_primed = 1;
     }
-    if (tiku_remote_poll(&app->remote)) {
+    if (tiku_remote_poll(&app->remote) & TIKU_REMOTE_CHANGED) {
         desktop_damage_all(app);
     }
     if (app->conduct_on) {
@@ -791,7 +792,18 @@ void
 desktop_turn_end(desktop_t *app, const desktop_options_t *o, desktop_loop_t *lp)
 {
     tiku_window_t *focused = tiku_workspace_focused(app->desk);
-    if (app->input_focus != focused || alert_model(app)->open) {
+    tiku_window_t *input = alert_model(app)->open ? NULL : focused;
+    int focus_changed = app->input_focus != input;
+    if (focus_changed) {
+        struct embed_win *previous = embed_win_of_window(app, app->input_focus);
+        tiku_event_t change = {.type = TIKU_EVENT_DEACTIVATED};
+        if (previous) (void)embed_deliver(previous, &change);
+        app->input_focus = input;
+        struct embed_win *next = embed_win_of_window(app, input);
+        change.type = TIKU_EVENT_ACTIVATED;
+        if (next) (void)embed_deliver(next, &change);
+    }
+    if (focus_changed || alert_model(app)->open) {
         tiku_host_cancel_composition(app->host);
 #if TIKU_SHELL_REMOTE_SERVICES
 
@@ -799,7 +811,6 @@ desktop_turn_end(desktop_t *app, const desktop_options_t *o, desktop_loop_t *lp)
 #endif
 
         tiku_text_input_reset(&app->legacy_commit);
-        app->input_focus = focused;
     }
     tiku_event_t deactivate = {.type = TIKU_EVENT_DEACTIVATED};
     if (app->prefs_track &&

@@ -22,7 +22,29 @@ static tiku_surface_t *create_surface(void *context, int w, int h, int scale, ti
 }
 /** @brief Capture an owned native snapshot for a closing or minimizing window. */
 static tiku_surface_t *capture_surface(void *context, const tiku_surface_t *surface, tiku_rect_t rect)
-{ (void)context; return tiku_grab(surface, rect); }
+{
+    (void)context;
+#if TIKU_WINDOW_GHOST_PIXELS > 0
+    tiku_surface_t bounds = {.w = surface->w, .h = surface->h};
+    tiku_surface_t view;
+    tiku_clip_set(&bounds, rect);
+    if (tiku_surface_view(&view, surface, bounds.clip)) return NULL;
+
+    int w = view.w, h = view.h;
+    unsigned scale = view.scale > 1 ? (unsigned)view.scale : 1;
+    if ((uint64_t)w * h > TIKU_WINDOW_GHOST_PIXELS / scale / scale) {
+        while ((uint64_t)w * h > TIKU_WINDOW_GHOST_PIXELS) {
+            w = w / 2 + w % 2;
+            h = h / 2 + h % 2;
+        }
+        tiku_surface_t *snapshot = tiku_surface_new(w, h, 0);
+        if (snapshot)
+            tiku_blend_scaled(snapshot, (tiku_rect_t){0, 0, w, h}, &view, 1.0f);
+        return snapshot;
+    }
+#endif
+    return tiku_grab(surface, rect);
+}
 /** @brief Release a native owned surface. */
 static void release_surface(void *context, tiku_surface_t *surface)
 { (void)context; tiku_surface_free(surface); }

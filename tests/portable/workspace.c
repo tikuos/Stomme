@@ -75,7 +75,16 @@ int main(void)
     CHECK(tiku_workspace_count(ws)==2&&tiku_workspace_focused(ws)==a);
     tiku_workspace_activate(ws,b);tiku_workspace_draw(ws);
     CHECK(pixels[120*320+140]==blue);
+    /* Count the lit bevels crossing a column inside the resize corner. */
+    int bevels = 0;
+    for (int y = b->frame.y + b->frame.h - 16; y < b->frame.y + b->frame.h - 3; ++y)
+        bevels += pixels[y * 320 + b->frame.x + b->frame.w - 7] ==
+                  tiku_tint(TIKU_C_PANEL, TIKU_LIGHTEN_MAX);
+    CHECK(bevels == 3);
     memcpy(reference,pixels,sizeof pixels);memset(pixels,0x55,sizeof pixels);
+    /* Compare opaque, clipped callbacks with the complete uncached frame. */
+    tiku_window_set_opaque(a,1);
+    tiku_window_set_opaque(b,1);
     for(int y=0;y<240;y+=7){tiku_rect_t damage={0,y,320,y+7>240?240-y:7};
         tiku_clip_damage(&s,&damage);tiku_workspace_draw(ws);
         for(int yy=y+damage.h;yy<240;++yy)for(int x=0;x<320;++x)CHECK(pixels[yy*320+x]==0x55555555);

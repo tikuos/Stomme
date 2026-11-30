@@ -38,7 +38,7 @@ __attribute__((weak)) int64_t tiku_trk_now(void)
 
 /* What the fake host was asked for. */
 static struct {
-    int opened, drawn_opened, frames, redraws;
+    int opened, drawn_opened, frames, redraws, sizeable;
     void (*draw)(void *app, uint32_t id, tiku_surface_t *s);
     void *app;
     int w, h;
@@ -48,6 +48,8 @@ static uint32_t fake_open(void *ctx, const char *title, int w, int h)
 { (void)ctx; (void)title; host.opened++; host.w = w; host.h = h; return 9; }
 static int fake_frame(void *ctx, uint32_t id, const uint32_t *px, int w, int h)
 { (void)ctx; (void)id; (void)px; (void)w; (void)h; host.frames++; return 0; }
+static int fake_sizeable(void *ctx, uint32_t id)
+{ (void)ctx; assert(id); host.sizeable++; return 0; }
 static void fake_close(void *ctx, uint32_t id) { (void)ctx; (void)id; }
 static uint32_t fake_open_drawn(void *ctx, const char *title, int w, int h,
                                 void (*draw)(void *, uint32_t, tiku_surface_t *), void *app)
@@ -236,6 +238,7 @@ int main(void)
 
         services.open = fake_open;
         services.frame = fake_frame;
+        services.sizeable = fake_sizeable;
         services.close = fake_close;
         services.open_drawn = fake_open_drawn;
         services.redraw = fake_redraw;
@@ -264,6 +267,17 @@ int main(void)
         assert(bad == 0);
         about_tick(state, tiku_trk_now() + 2000000);
         assert(host.redraws >= 2 && host.frames == 0);
+        assert(host.sizeable == 1);
+        tiku_event_t small = {.type = TIKU_EVENT_RESIZE, .width = 322, .height = 141};
+        about_event(state, &small);
+        about_tick(state, tiku_trk_now() + 3000000);
+        assert(box->width == 322 && box->height == 141);
+        tiku_surface_t *small_view = tiku_surface_new(322, 141, 0);
+        host.draw(host.app, box->id, small_view);
+        tiku_event_t wheel = {.type = TIKU_EVENT_WHEEL, .dy = 1};
+        about_event(state, &wheel);
+        assert(box->scroll.value > 0);
+        tiku_surface_free(small_view);
         tiku_trk_about_app.stop(state);
         tiku_surface_free(own);
         tiku_surface_free(parent);
@@ -278,6 +292,8 @@ int main(void)
         assert(!box->system_release[0] && about_body_h(box) < with_release);
         assert(host.opened == 1 && host.frames == 1 && box->surface != NULL &&
                box->surface->w == box->width && box->surface->h == box->height);
+        about_event(state, &small);
+        assert(host.sizeable == 1 && box->surface->w == 322 && box->surface->h == 141);
         tiku_trk_about_app.stop(state);
     }
     puts("about_memory: a window the host draws PASS");

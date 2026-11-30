@@ -90,6 +90,23 @@ static void leaf_dismissal(desktop_t *app)
           "dismissal restores the previous popup bounds");
 }
 
+/** @brief A desktop-owned application uses the same work area and restore frame as a client. */
+static void native_zoom(desktop_t *app)
+{
+    tiku_rect_t frame = {22, 34, 320, 200};
+    tiku_rect_t area = tiku_trk_deskbar_work_area(app->deskbar, app->surf->w, app->surf->h);
+    tiku_window_t *w = tiku_workspace_open(app->desk, "Application", frame, NULL, NULL, NULL);
+    check(w != NULL, "desktop-owned window opened");
+    if (!w) return;
+    desktop_window_resource_perform(app, w, TIKU_TRK_WINDOW_MAXIMIZE, 0, 0);
+    check(w->zoom_valid && !memcmp(&w->frame, &area, sizeof area),
+          "desktop-owned window zooms beside the Deskbar");
+    desktop_window_resource_perform(app, w, TIKU_TRK_WINDOW_RESTORE, 0, 0);
+    check(!w->zoom_valid && !memcmp(&w->frame, &frame, sizeof frame),
+          "desktop-owned window restores its original frame");
+    tiku_workspace_close(app->desk, w);
+}
+
 /** @brief Whether every folder slot is empty. */
 static int
 slots_empty(desktop_t *app)
@@ -209,6 +226,7 @@ main(void)
 
     printf("Cmd-click on a close box closes every folder window (D-054)\n");
     leaf_dismissal(app);
+    native_zoom(app);
     last_folder_close(app, a, 0);
     last_folder_close(app, a, 1);
     fa = open_folder(app, a);

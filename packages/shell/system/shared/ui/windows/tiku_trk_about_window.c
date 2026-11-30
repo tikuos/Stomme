@@ -25,6 +25,7 @@
 #include "tiku_list.h"
 #include "tiku_logo.h"
 #include "tiku_press.h"
+#include "tiku_scroll.h"
 #include "tiku_report.h"
 #include "tiku_sys.h"
 #include "tiku_trk_about_window.h"
@@ -76,6 +77,8 @@ typedef struct {
      * open_drawn(), and NULL between. */
     tiku_surface_t            *surface;
     int                        width, height;  /* the content's size */
+    int                        user_sized;
+    tiku_scroll_t              scroll;
     int                        drawn;          /* the host draws the window */
     uint32_t                        id;
     /* Counted once at start; the memory is read again on every paint. */
@@ -781,6 +784,14 @@ about_host_refresh(about_state_t *st)
     }
 }
 
+/** @brief Number of memory legend entries that fit across the client's page. */
+static int host_columns(const about_state_t *st)
+{
+    if (!st->user_sized) return HOST_COLS;
+    int cols = (st->width - 22) / HOST_CELL;
+    return cols < 1 ? 1 : cols;
+}
+
 /** @brief How many legend rows memory @p m of this computer takes: its
  *         areas with a size, HOST_COLS to a row. */
 static int
@@ -791,7 +802,8 @@ host_rows(const about_state_t *st, int m)
     for (k = 0; k < st->dev[ABOUT_HOST].lay[m].nest; k++) {
         n += st->dev[ABOUT_HOST].lay[m].est[k].size > 0UL;
     }
-    return (n + HOST_COLS - 1) / HOST_COLS;
+    int cols = host_columns(st);
+    return (n + cols - 1) / cols;
 }
 
 /** @brief The height of this computer's memory section, 0 without maps:
@@ -854,6 +866,7 @@ paint_host(about_state_t *st, int y)
 {
     const tiku_font_t *plain = tiku_font_plain();
     int step = plain->height + 2, x = 18, o, k, col;
+    int cell = st->user_sized ? (st->surface->w - x - 4) / host_columns(st) : HOST_CELL;
 
     for (o = 0; o < ABOUT_MAPS; o++) {
         int m = host_order[o];
@@ -864,7 +877,7 @@ paint_host(about_state_t *st, int y)
         paint_bar(st, x, y, ABOUT_HOST, m);
         y += step;
         for (k = 0, col = 0; k < st->dev[ABOUT_HOST].lay[m].nest; k++) {
-            int cx = x + col * HOST_CELL;
+            int cx = x + col * cell;
             char value[64];
             tiku_rgb_t hue;
             const char *name;
@@ -879,9 +892,9 @@ paint_host(about_state_t *st, int y)
             tiku_text(st->surface, plain, cx + 10, y + plain->ascent, name,
                       TIKU_C_TEXT);
             tiku_text(st->surface, plain,
-                      cx + HOST_CELL - 12 - tiku_text_width(plain, value),
+                      cx + cell - 12 - tiku_text_width(plain, value),
                       y + plain->ascent, value, TIKU_C_TEXT);
-            if (++col == HOST_COLS) {
+            if (++col == host_columns(st)) {
                 col = 0;
                 y += step;
             }
@@ -1455,20 +1468,22 @@ paint_reports(about_state_t *st, int y)
  *        the devices and reports sections when they are shown.
  */
 static void
-paint(about_state_t *st)
+paint_page(about_state_t *st)
 {
     tiku_surface_t *surface = st->surface;
     const tiku_font_t *plain = tiku_font_plain();
     const tiku_font_t *big = tiku_font_at(TIKU_SHELL_ABOUT_FONT_SIZE);
     const tiku_font_t *bold = tiku_font_bold();
     int left = 18;
-    int facts_x = 150;
+    int compact = surface->w < 375;
+    int facts_x = compact ? left : 150;
+    int offset = st->scroll.value;
     int y;
     char line[160];
 
     tiku_fill(surface, (tiku_rect_t){ 0, 0, surface->w, surface->h },
                    TIKU_C_PANEL);
-    {   /* The identity column: the mark, drawn from its paths in the
+    if (!compact) {   /* The identity column: the mark, drawn from its paths in the
          * cycle's current colours, then the wordmark over its accent
          * rule. */
         int mark = 80;
@@ -1480,9 +1495,9 @@ paint(about_state_t *st)
 
         cycle_at(st, tiku_trk_now(), &set, &toward);
         tiku_logo_palette(set, toward, &p);
-        tiku_logo_paint_with(surface, (tiku_rect_t){ left, 16, mark, mark },
+        tiku_logo_paint_with(surface, (tiku_rect_t){ left, 16 - offset, mark, mark },
                              TIKU_LOGO_GROUND, &p, 1.0f);
-        base = 16 + mark + 14 + big->ascent;
+        base = 16 - offset + mark + 14 + big->ascent;
 
         /* The product name above the rule, and under it which part of
          * TikuOS this is. */
@@ -1494,7 +1509,7 @@ paint(about_state_t *st)
                        base + 14 + plain->ascent, "desktop",
                        TIKU_C_TEXT);
     }
-    y = 22;
+    y = 22 - offset;
     tiku_text(surface, bold, facts_x, y + plain->ascent,
                    TIKU_SHELL_DESKTOP_NAME_SPACE ABOUT_VERSION, TIKU_C_TEXT);
     if (st->system_release[0]) {
@@ -1531,7 +1546,7 @@ paint(about_state_t *st)
     {   /* Memory, with its gauge: what is in use, over what there is. */
         long total = 0, avail = 0;
         tiku_rect_t gauge = { facts_x, y + plain->height + 4,
-                                   about_body_w() - 150 - 36, 10 };
+                                   surface->w - facts_x - 14, 10 };
         long used;
 
         read_memory(&total, &avail);
@@ -1583,7 +1598,7 @@ paint(about_state_t *st)
     {   /* The footer: the copyright and the project page, then the
          * licence on a second line, since the three do not fit on one
          * line between the margins. */
-        int foot = about_body_h(st) - 14;
+        int foot = about_body_h(st) - 14 - offset;
 
         tiku_text(surface, plain, left, foot - plain->height - 4,
                        TIKU_SHELL_ABOUT_COPYRIGHT,
@@ -1598,19 +1613,38 @@ paint(about_state_t *st)
             snprintf(built, sizeof built, "built %s %s", __DATE__,
                      __TIME__);
                         w = tiku_text_width(plain, built);
-            tiku_text(surface, plain, surface->w - 14 - w, foot,
+            if (surface->w - w - 14 > left + tiku_text_width(plain, "Apache License 2.0"))
+                tiku_text(surface, plain, surface->w - 14 - w, foot,
                            built, TIKU_C_TEXT);
         }
     }
     if (host_h(st) > 0) {
-        paint_host(st, about_body_h(st));
+        paint_host(st, about_body_h(st) - offset);
     }
     if (st->ndev > 0) {
-        paint_devices(st, about_body_h(st) + host_h(st));
+        paint_devices(st, about_body_h(st) + host_h(st) - offset);
     }
     if (st->reports_open) {
-        paint_reports(st, about_body_h(st) + host_h(st) + devices_h(st));
+        paint_reports(st, about_body_h(st) + host_h(st) + devices_h(st) - offset);
     }
+}
+
+/** @brief Draw the visible page and its scrollbar when the page exceeds the client. */
+static void paint(about_state_t *st)
+{
+    tiku_surface_t *surface = st->surface;
+    int total = about_h(st);
+    tiku_scroll_set_range(&st->scroll, total, surface->h);
+    int limit = tiku_scroll_max(&st->scroll);
+    tiku_surface_t view;
+    if (limit && tiku_surface_view(&view, surface,
+                                   (tiku_rect_t){0, 0, surface->w - 16, surface->h}) == 0)
+        st->surface = &view;
+    paint_page(st);
+    st->surface = surface;
+    if (limit)
+        tiku_ui_scrollbar(surface, (tiku_rect_t){surface->w - 16, 0, 16, surface->h},
+                          (float)st->scroll.value / limit, (float)surface->h / total, 0);
 }
 
 /** @brief Have the window shown afresh: drawn again by the host, or
@@ -1658,6 +1692,7 @@ about_start(void **state, const tiku_app_services_t *services)
         return -1;
     }
     st->services = services;
+    tiku_scroll_init(&st->scroll, tiku_font_plain()->height + 2);
     st->ncpu = count_cpus();
 #ifdef TIKU_SHELL_ABOUT_SYSTEM_RELEASE
     TIKU_SHELL_ABOUT_SYSTEM_RELEASE(st->system_release, sizeof st->system_release);
@@ -1691,6 +1726,7 @@ about_start(void **state, const tiku_app_services_t *services)
         (void)services->place(services->ctx, st->id,
                               TIKU_APP_PLACE_PANEL);
     }
+    if (services->sizeable) services->sizeable(services->ctx, st->id);
     show(st);
     *state = st;
     return 0;
@@ -1747,6 +1783,31 @@ about_button_at(const about_state_t *st, int x, int y)
     return 0;
 }
 
+/** @brief Consume scrollbar and wheel input that moves the About page. */
+static int scroll_event(about_state_t *st, const tiku_event_t *event)
+{
+    if (tiku_scroll_max(&st->scroll) > 0) {
+        int y = event->y, track = st->height - 32;
+        if (event->type == TIKU_EVENT_POINTER_DOWN && event->x >= st->width - 16) {
+            if (y < 16 || y >= st->height - 16)
+                tiku_scroll_to(&st->scroll, st->scroll.value + (y < 16 ? -1 : 1) * st->scroll.step);
+            else
+                tiku_scroll_press(&st->scroll, track, y - 16);
+        } else if (st->scroll.tracking && event->type == TIKU_EVENT_POINTER_MOVE) {
+            tiku_scroll_drag(&st->scroll, track, y - 16);
+        } else if (st->scroll.tracking && event->type == TIKU_EVENT_POINTER_UP) {
+            tiku_scroll_release(&st->scroll);
+        } else if (event->type == TIKU_EVENT_WHEEL &&
+                   !(st->reports_open && st->nreports > REPORT_ROWS &&
+                     inside_rect(st->list_box, event->x, event->y))) {
+            tiku_scroll_to(&st->scroll, st->scroll.value + event->dy * st->scroll.step);
+        } else return 0;
+        show(st);
+        return 1;
+    }
+    return 0;
+}
+
 /**
  * @brief Escape asks to close; presses drive the buttons and pick a
  *        report, and the wheel scrolls the report list.
@@ -1761,9 +1822,21 @@ about_event(void *state, const tiku_event_t *event)
         event->key == TIKU_KEY_ESCAPE) {
         return 1;
     }
-        if (event == NULL || st == NULL) {
+    if (event == NULL || st == NULL) {
         return 0;
     }
+    if (event->type == TIKU_EVENT_RESIZE) {
+        int w = event->width, h = event->height;
+        if (w > 0 && h > 0 && (w != st->width || h != st->height) &&
+            (st->drawn || tiku_surface_resize(st->surface, w, h, TIKU_C_PANEL) == 0)) {
+            st->user_sized = 1;
+            st->width = w;
+            st->height = h;
+            show(st);
+        }
+        return 0;
+    }
+    if (scroll_event(st, event)) return 0;
     /* A button shows pressed while a press holds it and acts on a
      * release over it; a press released elsewhere does nothing.  The
      * same hit test serves the press, the move and the release. */
@@ -1857,7 +1930,7 @@ about_tick(void *state, int64_t now_us)
     about_devices_refresh(st);
     want_w = about_content_w(st);
     want_h = about_h(st);
-    if (want_w != st->width || want_h != st->height) {
+    if (!st->user_sized && (want_w != st->width || want_h != st->height)) {
         tiku_surface_t *grown = st->drawn ? NULL
                                           : tiku_surface_new(want_w, want_h,
                                                              TIKU_C_PANEL);

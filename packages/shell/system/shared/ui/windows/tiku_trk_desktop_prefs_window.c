@@ -134,6 +134,16 @@ refit(tiku_trk_desktop_prefs_window_t *c)
 {
     tiku_rect_t old = c->window->frame;
     tiku_rect_t frame = fitted_frame(c, &old);
+    int min_w = frame.w, min_h = frame.h;
+    if (old.w > c->window->min_width && old.w > frame.w) frame.w = old.w;
+    if (old.h > c->window->min_height && old.h > frame.h) frame.h = old.h;
+    tiku_rect_t area = work_area(c);
+    if (frame.w > area.w) frame.w = area.w;
+    if (frame.h > area.h) frame.h = area.h;
+    frame.x = fit_origin(old.x, area.x, area.w, frame.w);
+    frame.y = fit_origin(old.y, area.y, area.h, frame.h);
+    c->window->min_width = min_w;
+    c->window->min_height = min_h;
     if (old.x != frame.x || old.y != frame.y || old.w != frame.w ||
         old.h != frame.h) {
         c->window->frame = frame;
@@ -671,7 +681,8 @@ tiku_trk_desktop_prefs_window_open(tiku_trk_desktop_prefs_window_t *c)
                             fitted_frame(c, NULL), draw, c, NULL);
     if (!c->window)
         return;
-    tiku_window_set_size_controls(c->window, 0, 0);
+    c->window->min_width = c->window->frame.w;
+    c->window->min_height = c->window->frame.h;
     tiku_window_set_handlers(c->window, event, NULL, closed);
     const char *dir = c->pictures_dir;
     (void)tiku_trk_deskprefs_pictures(&c->pictures, &dir, 1);

@@ -85,26 +85,16 @@ tab_box_act(desktop_t *app, tiku_window_t *w, int hit, unsigned mods)
             (void)tiku_workspace_zoom(app->desk, w,
                                      tiku_trk_folder_window_fit_width(fl),
                                      tiku_trk_folder_window_fit_height(fl));
-        } else if (w && (tiku_remote_owner(&app->remote, w) != NULL ||
-                         embed_win_of_window(app, w) != NULL)) {
-            /* A program's window: the whole desk, or back to where it
-             * was.  The program hears the new size either way. */
-            tiku_trk_rect_t area =
-                tiku_trk_desktop_view_area(&app->desktop_view);
-
-            if (area.y + area.h > app->surf->h)
-                area.h = app->surf->h - area.y;
-            if (tiku_trk_deskbar_dock(app->deskbar) == TIKU_TRK_DB_BOTTOM) {
-                tiku_rect_t bar = tiku_trk_deskbar_frame(app->deskbar);
-                area.h = bar.y - area.y - 4;
-            }
+        } else if (w && w->zoomable) {
+            tiku_rect_t area = tiku_trk_deskbar_work_area(app->deskbar,
+                                                          app->surf->w, app->surf->h);
             if (w->zoom_valid) {
                 w->frame = w->saved_zoom;
                 w->zoom_valid = 0;
             } else {
                 w->saved_zoom = w->frame;
                 w->zoom_valid = 1;
-                w->frame = (tiku_rect_t){area.x, area.y, area.w, area.h};
+                w->frame = area;
             }
             resize_deliver(app, w);
             tiku_sound_play(TIKU_SOUND_WINDOW_ZOOM);
@@ -872,7 +862,6 @@ windows_key(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
             tiku_event_t rev = *ev;
 
             tiku_remote_event(&app->remote, rfw, &rev);
-            desktop_damage_all(app);
             return 1;
         }
     }

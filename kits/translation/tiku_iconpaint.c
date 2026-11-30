@@ -105,6 +105,13 @@ paint(tiku_surface_t *s, const char *name, int x, int y, int size,
             py < 0 || py >= s->h) {
             continue;
         }
+#if TIKU_ICON_RASTER_ROWS
+        /* A one-to-one surface can composite directly into the clipped row. */
+        tiku_rgb_t *dst = s->px && !s->record && (s->scale == 0 || s->scale == 1)
+            ? s->px + (size_t)py * tiku_surface_stride(s) : NULL;
+#else
+        tiku_rgb_t *dst = NULL;
+#endif
         for (col = 0; col < size; col++) {
             int px = x + col;
             uint32_t src = bmp[(size_t)row * (size_t)size + (size_t)col];
@@ -114,7 +121,8 @@ paint(tiku_surface_t *s, const char *name, int x, int y, int size,
                 px < 0 || px >= s->w || ((src >> 24) & 0xFFu) == 0u) {
                 continue;
             }
-            d = over(src, tiku_peek(s, px, py));
+            if (dst) d = (src >> 24) == 255u ? src & 0xffffffu : over(src, dst[px]);
+            else d = over(src, tiku_peek(s, px, py));
             if (m != 0u) {
                 unsigned r = ((d >> 16) & 0xFFu) * (255u - m) +
                              ((wash >> 16) & 0xFFu) * m;
@@ -126,7 +134,8 @@ paint(tiku_surface_t *s, const char *name, int x, int y, int size,
             if (mono) {
                 d = tiku_grey(d);
             }
-            tiku_pixel(s, px, py, d);
+            if (dst) dst[px] = d;
+            else tiku_pixel(s, px, py, d);
         }
     }
     return 1;

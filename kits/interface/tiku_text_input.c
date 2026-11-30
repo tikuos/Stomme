@@ -7,6 +7,25 @@
 #include "tiku_text_input.h"
 #include <string.h>
 
+void tiku_caret_blink_reset(tiku_caret_blink_t *blink)
+{
+    *blink = (tiku_caret_blink_t){0};
+}
+
+int tiku_caret_blink_tick(tiku_caret_blink_t *blink, uint64_t now_us)
+{
+    const unsigned phase_us = 500000;
+    if (!blink->deadline_us) {
+        blink->deadline_us = now_us + phase_us;
+        return 0;
+    }
+    if (now_us < blink->deadline_us) return 0;
+    uint64_t steps = (now_us - blink->deadline_us) / phase_us + 1;
+    blink->deadline_us += steps * phase_us;
+    blink->hidden ^= (int)(steps & 1);
+    return (int)(steps & 1);
+}
+
 /**
  * @brief Whether the @p n bytes at @p s are UTF-8 with no NUL, DEL or
  *        control character other than a newline or a tab.

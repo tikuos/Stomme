@@ -195,14 +195,13 @@ tiku_surface_resize(tiku_surface_t *s, int w, int h,
         return -1;
     }
     count = (size_t)w * sc * (size_t)h * sc;
-    pixels = malloc(count * sizeof *pixels);
+    pixels = realloc(s->px, count * sizeof *pixels);
     if (pixels == NULL) {
         return -1;
     }
     for (i = 0; i < count; i++) {
         pixels[i] = bg;
     }
-    free(s->px);
     s->px = pixels;
     s->w = w;
     s->h = h;

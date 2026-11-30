@@ -164,6 +164,7 @@ struct tiku_window {
      * in hand.  0, the arrow, by default. */
     int                          cursor;
     int                          auto_hide_tab; /**< hide tab while unfocused */
+    int                          min_width, min_height; /**< minimum outer frame on a corner drag */
 };
 
 /** @brief Optional owned-surface operations for workspace caches and animations.

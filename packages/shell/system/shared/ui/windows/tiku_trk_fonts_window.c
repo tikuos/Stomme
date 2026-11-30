@@ -79,8 +79,9 @@ static void refit(tiku_trk_fonts_window_t *p)
 {
     if (!p->window || !p->window->open) return;
     tiku_rect_t old = p->window->frame, frame = old;
-    frame.h = window_height();
-    frame.w = TIKU_TRK_FONTS_W;
+    int min_h = window_height();
+    if (frame.h == p->window->min_height || frame.h < min_h) frame.h = min_h;
+    p->window->min_height = min_h;
     frame = tiku_trk_deskbar_fit_panel(p->deskbar, p->screen_w, p->screen_h, frame);
     if (memcmp(&frame, &old, sizeof frame) != 0) {
         p->window->frame = frame;
@@ -349,7 +350,8 @@ tiku_trk_fonts_window_open(tiku_trk_fonts_window_t *controller)
     controller->window = tiku_workspace_open(controller->workspace,
         tiku_str("title.fonts"), frame, draw, controller, NULL);
     if (controller->window != NULL) {
-        tiku_window_set_size_controls(controller->window, 0, 0);
+        controller->window->min_width = frame.w;
+        controller->window->min_height = frame.h;
         tiku_window_set_handlers(controller->window, event, NULL, NULL);
         tiku_list_reveal(&controller->families,
             layout(tiku_window_content(controller->window)).list);
