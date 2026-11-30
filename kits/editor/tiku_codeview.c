@@ -213,6 +213,12 @@ tiku_codeview_set_focus(tiku_codeview_t *view, int focused)
         view->focused = focused != 0;
 }
 
+void
+tiku_codeview_set_caret_visible(tiku_codeview_t *view, int visible)
+{
+    if (view != NULL) view->caret_hidden = !visible;
+}
+
 int
 tiku_codeview_focused(const tiku_codeview_t *view)
 {

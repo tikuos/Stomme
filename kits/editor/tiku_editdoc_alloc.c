@@ -14,14 +14,24 @@
 
 #include <stdlib.h>
 
+#if TIKU_EDITOR_OWNER_STATE
+#define hooks (tiku_ed_active_owner()->allocator)
+#define committing (tiku_ed_active_owner()->commit_depth)
+#define commit_allocations (tiku_ed_active_owner()->allocation_count)
+#else
 /** @brief The allocator in force: the C library's unless a test set one. */
 static tiku_ed_allocator_t hooks = { malloc, realloc, free };
 
 /** @brief Nonzero while a commit runs on this thread. */
+#if defined(TIKU_EDITOR_SINGLE_THREAD)
+static int committing;
+#else
 static _Thread_local int committing;
+#endif
 
 /** @brief Allocations attempted inside a commit, over the process. */
 static unsigned long commit_allocations;
+#endif
 
 void *
 tiku_ed_alloc(size_t n)

@@ -13,14 +13,24 @@
 #include "tiku_editdoc_private.h"
 #include <stdatomic.h>
 /** @brief Process-local identities shared by documents of this engine. */
-static atomic_uint_fast64_t resource_identity;
-/** @brief Assign a nonzero identity after creation or whole replacement. */
+#if TIKU_EDITOR_OWNER_STATE
 static uint64_t new_resource_identity(void)
 {
-    return atomic_fetch_add_explicit(&resource_identity, 1,
-                                     memory_order_relaxed) +
-           1;
+    return ++tiku_ed_active_owner()->document_identity;
 }
+#elif defined(TIKU_EDITOR_SINGLE_THREAD)
+static uint64_t resource_identity;
+static uint64_t new_resource_identity(void)
+{
+    return ++resource_identity;
+}
+#else
+static atomic_uint_fast64_t resource_identity;
+static uint64_t new_resource_identity(void)
+{
+    return atomic_fetch_add_explicit(&resource_identity, 1, memory_order_relaxed) + 1;
+}
+#endif
 uint64_t tiku_editdoc_identity(const tiku_editdoc_t *doc)
 {
     return doc?doc->resource_identity:0;

@@ -376,10 +376,11 @@ unsigned tiku_codeview_options(const tiku_codeview_t *view);
  */
 int tiku_codeview_wrapping(tiku_codeview_t *view);
 
-/** @brief Whether the caret is drawn; the selection is drawn either
- *         way.  A new view is focused. */
+/** @brief Give or remove keyboard focus. A new view is focused. */
 void tiku_codeview_set_focus(tiku_codeview_t *view, int focused);
-/** @brief Whether the view is focused, its caret drawn. */
+/** @brief Show or hide the focused view's carets, preserving selections and line highlighting. */
+void tiku_codeview_set_caret_visible(tiku_codeview_t *view, int visible);
+/** @brief Whether the view has keyboard focus. */
 int tiku_codeview_focused(const tiku_codeview_t *view);
 
 /** @brief Pixels from one row's top to the next. */
