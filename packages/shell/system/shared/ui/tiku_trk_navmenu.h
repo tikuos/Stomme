@@ -33,8 +33,13 @@
 
 /** @brief One entry in a level. */
 typedef struct {
+#if TIKU_TRK_NAV_PACKED
+    char *name;                     /* owns the name and path together   */
+    const char *path;
+#else
     char name[TIKU_NAME_MAX];       /* what the row shows                */
     char path[TIKU_PATH_MAX];       /* the entry it stands for           */
+#endif
     int  is_container;              /* opens a submenu of its own        */
     int  enabled;                   /* the row can be chosen             */
 } tiku_trk_nav_item_t;
@@ -58,9 +63,20 @@ typedef struct {
     int                  folders_first; /* folders sort ahead; on        */
 } tiku_trk_nav_t;
 
+/** Release the entries in a zero-initialized or open walk. */
+#if TIKU_TRK_NAV_PACKED
+void tiku_trk_nav_close(tiku_trk_nav_t *nav);
+#else
+static inline void tiku_trk_nav_close(tiku_trk_nav_t *nav)
+{
+    if (nav != NULL) nav->depth = 0;
+}
+#endif
+
 /**
  * @brief Begin a walk at @p path, with its level empty until
- *        tiku_trk_nav_fill() lists it.
+ *        tiku_trk_nav_fill() lists it. A packed walk starts zero-initialized
+ *        and must be closed before its storage goes out of scope.
  */
 void tiku_trk_nav_open(tiku_trk_nav_t *nav, tiku_backend_t *b,
                        const char *path);

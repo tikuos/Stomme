@@ -15,6 +15,42 @@
 #include "tiku_volume.h"
 #include <stdio.h>
 #include <string.h>
+#if TIKU_TRK_NAV_PACKED
+#include <stdlib.h>
+
+static void
+release_rows(tiku_trk_nav_level_t *level)
+{
+    for (int i = 0; i < level->n; i++)
+        free(level->item[i].name);
+    level->n = 0;
+}
+
+void
+tiku_trk_nav_close(tiku_trk_nav_t *nav)
+{
+    if (nav == NULL) return;
+    for (int i = 0; i < nav->depth; i++)
+        release_rows(&nav->level[i]);
+    nav->depth = 0;
+}
+
+static int
+set_row_text(tiku_trk_nav_item_t *item, const char *name, const char *path)
+{
+    size_t names = strnlen(name, TIKU_NAME_MAX - 1);
+    size_t paths = strnlen(path, TIKU_PATH_MAX - 1);
+    char *text = malloc(names + paths + 2);
+    if (!text) return 0;
+    memcpy(text, name, names);
+    text[names] = 0;
+    memcpy(text + names + 1, path, paths);
+    text[names + paths + 1] = 0;
+    item->name = text;
+    item->path = text + names + 1;
+    return 1;
+}
+#endif
 
 void
 tiku_trk_nav_open(tiku_trk_nav_t *nav, tiku_backend_t *b,
@@ -23,6 +59,12 @@ tiku_trk_nav_open(tiku_trk_nav_t *nav, tiku_backend_t *b,
     if (nav == NULL) {
         return;
     }
+#if TIKU_TRK_NAV_PACKED
+    char root[TIKU_PATH_MAX];
+    snprintf(root, sizeof root, "%s", path ? path : "");
+    path = root;
+    tiku_trk_nav_close(nav);
+#endif
     memset(nav, 0, sizeof *nav);
     nav->backend = b;
     nav->folders_first = 1;
@@ -152,8 +194,12 @@ fill_one(const tiku_model_t *m, void *ctx)
     }
     it = &c->lv->item[c->lv->n];
     memset(it, 0, sizeof *it);
+#if TIKU_TRK_NAV_PACKED
+    if (!set_row_text(it, m->name, m->path)) return 1;
+#else
     snprintf(it->name, sizeof it->name, "%s", m->name);
     snprintf(it->path, sizeof it->path, "%s", m->path);
+#endif
     it->is_container = tiku_model_is_container(m);
     /* A file is listed but cannot be chosen in a navigation menu
      * (CW-056). */
@@ -221,8 +267,12 @@ tiku_trk_nav_fill(tiku_trk_nav_t *nav, int level)
                 }
                 it = &lv->item[lv->n];
                 memset(it, 0, sizeof *it);
+#if TIKU_TRK_NAV_PACKED
+                if (!set_row_text(it, vs.v[k].name, vs.v[k].mount)) break;
+#else
                 snprintf(it->name, sizeof it->name, "%s", vs.v[k].name);
                 snprintf(it->path, sizeof it->path, "%s", vs.v[k].mount);
+#endif
                 it->is_container = 1;
                 it->enabled = 1;
                 lv->n++;
@@ -292,6 +342,9 @@ tiku_trk_nav_leave(tiku_trk_nav_t *nav)
     if (nav == NULL || nav->depth <= 1) {
         return 0;                   /* the first level is the menu itself */
     }
+#if TIKU_TRK_NAV_PACKED
+    release_rows(&nav->level[nav->depth - 1]);
+#endif
     nav->depth--;
     memset(&nav->level[nav->depth], 0, sizeof nav->level[0]);
     return 1;
