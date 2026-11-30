@@ -165,7 +165,7 @@ typedef struct tiku_remote_window {
     int                  config_w, config_h, resizable, zoomable;
     uint32_t             win_id;        /* what the application calls it */
     struct tiku_window *window;    /* not owned                       */
-    uint32_t            *frame;         /* latest pixels, w*h              */
+    uint32_t            *frame;         /* owned pixel snapshot            */
     int                  fw, fh;
     tiku_menuset_t  menus;
     int                  has_menus;
@@ -189,6 +189,9 @@ typedef struct tiku_remote_window {
     /* The size the shared mapping was made at.  fw/fh follow the newest
      * arrival, so the mapping's stride is kept here. */
     int                  sw, sh;
+    tiku_rect_t          damage;     /* pending update in content coordinates */
+    const uint32_t *local_pixels; /**< packed pixels lent by an in-process publisher */
+    void (*overlay)(tiku_surface_t *, tiku_rect_t); /**< draws over the local frame */
 } tiku_remote_window_t;
 
 /** @brief One connected application: its windows, what it said, and its
@@ -250,6 +253,12 @@ tiku_remote_session_t *tiku_remote_attach(tiku_remote_listener_t *listener,
  * zero for no desktop change, or one for a change. */
 int tiku_remote_receive(tiku_remote_session_t *session, unsigned char *packet,
                         size_t length);
+/** @brief Publish a packed local frame without copying. The caller serializes
+ * drawing, replacement and close, and keeps the pixels alive until replacement
+ * or close. The optional overlay draws in desktop coordinates. */
+int tiku_remote_frame_borrow(tiku_remote_session_t *session, uint32_t id, int w,
+                             int h, const uint32_t *pixels,
+                             void (*overlay)(tiku_surface_t *, tiku_rect_t));
 /** @brief Copy a local surface of w by h packed pixels into its open session window.
  *         Return one on publication, zero on invalid dimensions or refusal. */
 int tiku_remote_frame_copy(tiku_remote_session_t *session, uint32_t id, int w,
@@ -276,6 +285,9 @@ int tiku_remote_adopt(tiku_remote_listener_t *listener, int fd);
  *         raised, closed, made sizeable or given new menus.
  */
 int tiku_remote_poll(tiku_remote_listener_t *listener);
+
+/* Poll flags. A region update carries its rectangle in the window. */
+enum { TIKU_REMOTE_CHANGED = 1, TIKU_REMOTE_REGION = 2 };
 
 /**
  * @brief Wait up to @p timeout_us for the listening socket or any session
@@ -328,8 +340,8 @@ tiku_remote_window_t *tiku_remote_window_of(
 /**
  * @brief The pixels a session's window should show, or NULL.
  *
- * The desktop owns this snapshot. Its pixels and dimensions stay fixed
- * until a later publication or window/session closure is processed.
+ * Packet publications return a desktop-owned snapshot. A local publisher
+ * may lend its own buffer and serialize updates with desktop painting.
  */
 const uint32_t *tiku_remote_pixels(
     const tiku_remote_window_t *win);

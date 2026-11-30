@@ -76,8 +76,17 @@ int main(void)
     assert(returned_size == 12 + sizeof press);
     assert(recv(wire, stream_reply, returned_size, MSG_WAITALL) == (ssize_t)returned_size);
     assert(!memcmp(stream_reply, returned, returned_size));
+    uint32_t lent[] = {0x123456u, 0xabcdefu};
+    assert(!tiku_remote_frame_borrow(&stream.session[0], 7, 2, 1, lent, NULL));
+    assert(!tiku_remote_frame_borrow(peer, 7, b->fw, b->fh, b->frame, NULL));
+    assert(tiku_remote_frame_borrow(peer, 7, 2, 1, lent, NULL));
+    assert(tiku_remote_pixels(b) == lent && !b->frame && !b->list);
+    assert(tiku_remote_frame_copy(peer, 7, 2, 1, lent));
+    assert(tiku_remote_pixels(b) != lent && !memcmp(b->frame, lent, sizeof lent));
+    assert(tiku_remote_frame_borrow(peer, 7, 2, 1, lent, NULL));
     both(TIKU_RMSG_CLOSE, fields, 4);
     assert(!a->opened && !b->opened && !a->frame && !b->frame);
+    assert(!tiku_remote_pixels(b) && !b->overlay);
     uint64_t generation = peer->generation;
     tiku_remote_detach(peer);
     assert(tiku_remote_receive(peer, body, 12) < 0);
