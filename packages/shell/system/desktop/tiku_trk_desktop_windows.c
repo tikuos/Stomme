@@ -66,6 +66,49 @@ resize_deliver(desktop_t *app, tiku_window_t *w)
     }
 }
 
+#if TIKU_SHELL_TOUCH_KEYBOARD
+/** Fit the window above the input panel. Restore its frame if the user has
+ *  retained the size and position set by the shell. */
+void desktop_keyboard_fit(desktop_t *app, tiku_window_t *target, int height)
+{
+    tiku_window_t *old = app->keyboard_window;
+    if (target && old == target && target->generation == app->keyboard_generation) return;
+    if (old) {
+        for (int i = 0; i < tiku_workspace_count(app->desk); i++) {
+            tiku_window_t *w = tiku_workspace_at(app->desk, i);
+            if (w != old || w->generation != app->keyboard_generation || !w->open) continue;
+            tiku_rect_t fit = app->keyboard_fitted, original = app->keyboard_original;
+            if (fit.x == w->frame.x && fit.y == w->frame.y &&
+                fit.w == w->frame.w && fit.h == w->frame.h) {
+                w->frame = original;
+                if (fit.h != original.h) resize_deliver(app, w);
+                tiku_workspace_cache_forget(app->desk, w);
+                desktop_damage_all(app);
+            }
+            break;
+        }
+    }
+    app->keyboard_window = NULL;
+    if (!target) return;
+    tiku_rect_t area = tiku_trk_deskbar_work_area(app->deskbar, app->surf->w, app->surf->h - height);
+    tiku_rect_t original = target->frame, fit = original;
+    int bottom = area.y + area.h;
+    if (fit.y + fit.h <= bottom) return;
+    if (target->resizable && fit.h > area.h) fit.h = area.h;
+    fit.y = bottom - fit.h;
+    if (fit.y < area.y) fit.y = area.y;
+    if (fit.y == original.y && fit.h == original.h) return;
+    app->keyboard_window = target;
+    app->keyboard_generation = target->generation;
+    app->keyboard_fitted = fit;
+    app->keyboard_original = original;
+    target->frame = fit;
+    if (fit.h != original.h) resize_deliver(app, target);
+    tiku_workspace_cache_forget(app->desk, target);
+    desktop_damage_all(app);
+}
+#endif
+
 /**
  * @brief Act on a close or zoom box released over the box it was pressed in.
  *

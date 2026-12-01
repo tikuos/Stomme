@@ -161,6 +161,7 @@ typedef struct tiku_remote_window {
     int access_fresh;     /**< native endpoint needs refresh */
     int access_x, access_y, access_focus; /**< last published placement */
     int64_t link_gesture; /**< one-use host monotonic gesture time */
+    int                  text_input;    /**< window has an editable target */
     int                  focused;       /* last keyboard-focus notice sent */
     int                  config_w, config_h, resizable, zoomable;
     uint32_t             win_id;        /* what the application calls it */
@@ -385,6 +386,7 @@ enum { TIKU_GRAB_LIST = 0, TIKU_GRAB_DESK = 1, TIKU_GRAB_WINDOW = 2 };
  * hover finds it.  ASK int32 "window" and int32 "shape" (TIKU_CURSOR_*);
  * the desktop shows it while the pointer is over that content and keeps
  * it until asked again or the window goes. */
+#define TIKU_MSG_TEXT_FOCUS 0x74786663u /**< window and active int32 fields */
 #define TIKU_MSG_TEXT_CARET                                                    \
     0x696d6563u                       /**< focused native input caret, imec    \
                                        */

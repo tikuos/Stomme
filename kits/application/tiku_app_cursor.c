@@ -48,6 +48,18 @@ int tiku_app_cursor_set(const tiku_app_services_t *services, uint32_t window,
     return sent;
 }
 
+int tiku_app_text_focus(const tiku_app_services_t *services, uint32_t window, int active)
+{
+    if (!services || !services->send_message || !window) return 0;
+    tiku_msg_t *message = tiku_msg_new(TIKU_MSG_TEXT_FOCUS);
+    if (!message) return 0;
+    int sent = tiku_msg_add_int32(message, "window", window) &&
+               tiku_msg_add_int32(message, "active", !!active) &&
+               services->send_message(services->ctx, message);
+    tiku_msg_free(message);
+    return sent;
+}
+
 int tiku_app_text_rect(const tiku_app_services_t *services, uint32_t window,
     int x,
                    int y, int width, int height)

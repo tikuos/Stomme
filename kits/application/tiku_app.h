@@ -530,6 +530,9 @@ struct tiku_msg *tiku_app_tray_message(const char *id, const char *icon,
 int tiku_app_tray_set(const tiku_app_services_t *services, const char *id,
                       const char *icon, const char *text, const char *tip);
 
+/** @brief Tell the shell whether this window's focused control accepts typing. */
+int tiku_app_text_focus(const tiku_app_services_t *services, uint32_t window, int active);
+
 /** @brief Send the focused text caret in application-content coordinates. */
 int tiku_app_text_rect(const tiku_app_services_t *services, uint32_t window,
                        int x, int y, int width, int height);

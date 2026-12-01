@@ -6,6 +6,8 @@
 #include "tiku_remote.h"
 #include "tiku_dl.h"
 #include "tiku_event.h"
+#include "tiku_app.h"
+#include "tiku_msg.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -41,6 +43,16 @@ static void both(uint32_t type, const void *data, uint32_t n)
     assert(tiku_remote_receive(peer, bytes, 8 + n) > 0);
 }
 
+static int publish_focus(void *ctx, const tiku_msg_t *message)
+{
+    (void)ctx;
+    unsigned char bytes[256];
+    size_t n = tiku_msg_flat_size(message);
+    assert(n && n <= sizeof bytes && tiku_msg_flatten(message, bytes, n, NULL));
+    both(TIKU_RMSG_SAY, bytes, (uint32_t)n);
+    return 1;
+}
+
 int main(void)
 {
     int pair[2];
@@ -56,6 +68,10 @@ int main(void)
     memcpy(body + 12, "Board", 6);
     both(TIKU_RMSG_OPEN, body, 12 + TIKU_REMOTE_TITLE);
     tiku_remote_window_t *a = &stream.session[0].win[0], *b = &peer->win[0];
+    tiku_app_services_t services = {.send_message = publish_focus};
+    assert(!a->text_input && !b->text_input);
+    assert(tiku_app_text_focus(&services, 7, 1) && a->text_input && b->text_input);
+    assert(tiku_app_text_focus(&services, 7, 0) && !a->text_input && !b->text_input);
     assert(a->opened && b->opened && !strcmp(a->title, b->title));
     tiku_dl_t *dl = tiku_dl_new();
     assert(dl);

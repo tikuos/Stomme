@@ -280,6 +280,9 @@ tracker_run(int argc, char **argv)
                  * dropped. */
                 continue;
             }
+#if TIKU_SHELL_TOUCH_KEYBOARD
+            if (desktop_keyboard_event(&app, &ev)) continue;
+#endif
             desktop_host_vfs_event(&app,&ev);
             if (ev.type == TIKU_EVENT_POINTER_DOWN ||
                 ev.type == TIKU_EVENT_POINTER_MOVE ||

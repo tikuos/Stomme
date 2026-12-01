@@ -432,6 +432,11 @@ typedef struct desktop {
     tiku_trk_drop_controller_t drop_controller; /**< what a drop does */
     tiku_trk_folder_file_actions_t file_actions; /**< delete, duplicate and the
                                                   *   other file commands */
+#if TIKU_SHELL_TOUCH_KEYBOARD
+    tiku_window_t *keyboard_window;
+    uint64_t keyboard_generation;
+    tiku_rect_t keyboard_original, keyboard_fitted;
+#endif
     tiku_trk_folder_edit_t folder_edit; /**< the inline rename */
     tiku_trk_band_controller_t band_controller; /**< the rubber-band
                                                  *   selection */
@@ -493,6 +498,9 @@ typedef struct desktop {
         struct embed_win {
             struct desktop_embed *slot;     /**< the application it
                                              *   belongs to */
+#if TIKU_SHELL_TOUCH_KEYBOARD
+            int text_input;
+#endif
             uint32_t             id;        /**< the window id the
                                              *   application was given */
             tiku_window_t       *window;    /**< the workspace window */
@@ -1406,6 +1414,12 @@ void blit(desktop_t *app);
 void desktop_damage(desktop_t *app, tiku_rect_t rect);
 /** @brief Invalidate the given pixels, including disjoint pending updates. */
 void desktop_damage_rect(desktop_t *app, tiku_rect_t rect);
+#if TIKU_SHELL_TOUCH_KEYBOARD
+void desktop_keyboard_fit(desktop_t *app, tiku_window_t *target, int height);
+void desktop_keyboard_focus(desktop_t *app);
+void desktop_keyboard_paint(desktop_t *app);
+int desktop_keyboard_event(desktop_t *app, tiku_event_t *event);
+#endif
 /**
  * @brief The box desktop_draw_drag() covers with the pointer at (@p x,
  *        @p y): up to four 32-pixel icons, each 6 pixels down and right of

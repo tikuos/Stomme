@@ -137,6 +137,7 @@ typedef struct {
  * @return nonzero when appended; 0 while a popup is open or with no field
  *         focused.
  */
+int tiku_trk_find_accepts_text(tiku_trk_find_t *f);
 int tiku_trk_find_text(tiku_trk_find_t *f, const char *text);
 
 /**

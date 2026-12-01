@@ -775,6 +775,7 @@ session_message(tiku_remote_session_t *s)
                 if (s->next_window_generation == UINT64_MAX)
                     return -1;
                 win->generation = ++s->next_window_generation;
+                win->text_input = 0;
             }
             win->session = s;
             win->win_id = id_of(p);
@@ -878,6 +879,17 @@ session_message(tiku_remote_session_t *s)
         if (m == NULL) {
             /* A payload that is not a message is dropped; the session
              * stays open. */
+            break;
+        }
+        if (tiku_msg_what(m) == TIKU_MSG_TEXT_FOCUS) {
+            int32_t window, active;
+            if (tiku_msg_find_int32(m, "window", 0, &window) &&
+                tiku_msg_find_int32(m, "active", 0, &active) &&
+                (win = session_window(s, (uint32_t)window)) != NULL) {
+                win->text_input = !!active;
+                changed = 1;
+            }
+            tiku_msg_free(m);
             break;
         }
         if (s->said_count >= TIKU_REMOTE_SAID) {

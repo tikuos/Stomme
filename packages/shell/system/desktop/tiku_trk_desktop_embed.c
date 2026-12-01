@@ -451,6 +451,9 @@ embed_open_window(void *ctx, const char *title, int w, int h,
     }
     ew->slot = slot;
     ew->id = slot->next_id++;
+#if TIKU_SHELL_TOUCH_KEYBOARD
+    ew->text_input = 0;
+#endif
     ew->paint = paint;
     ew->paint_app = paint_app;
     /* The workspace tag is this window's own entry, so
@@ -465,6 +468,20 @@ embed_open_window(void *ctx, const char *title, int w, int h,
     desktop_damage_all(app);
     return ew->id;
 }
+
+#if TIKU_SHELL_TOUCH_KEYBOARD
+static int embed_text_focus(void *ctx, const tiku_msg_t *message)
+{
+    int32_t id, active;
+    if (tiku_msg_what(message) != TIKU_MSG_TEXT_FOCUS ||
+        !tiku_msg_find_int32(message, "window", 0, &id) ||
+        !tiku_msg_find_int32(message, "active", 0, &active)) return 0;
+    struct embed_win *window = embed_win_of_id(ctx, (uint32_t)id);
+    if (!window) return 0;
+    window->text_input = !!active;
+    return 1;
+}
+#endif
 
 static uint32_t
 embed_svc_open(void *ctx, const char *title, int w, int h)
@@ -1118,6 +1135,9 @@ embed_start_document(desktop_t *app, const tiku_app_descriptor_t *descriptor, co
      * pointer for its lifetime, and each table's context is its own
      * slot. */
     slot->services.ctx = slot;
+#if TIKU_SHELL_TOUCH_KEYBOARD
+    slot->services.send_message = embed_text_focus;
+#endif
     slot->services.open = embed_svc_open;
     slot->services.open_drawn = embed_svc_open_drawn;
     slot->services.redraw = embed_svc_redraw;

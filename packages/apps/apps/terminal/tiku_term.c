@@ -1041,6 +1041,7 @@ term_start(void **state, const tiku_app_services_t *services)
     }
     st->id = services->open(services->ctx, TIKU_PRODUCT_TERMINAL_NAME, st->surface->w,
                             st->surface->h);
+    if (st->id) (void)tiku_app_text_focus(services, st->id, 1);
     if (services->sizeable && st->id) services->sizeable(services->ctx, st->id);
     if (services->help_page != NULL) {
         (void)services->help_page(services->ctx, "apps/terminal.html");
