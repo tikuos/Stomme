@@ -153,6 +153,7 @@ struct tiku_trk_deskbar {
     /* Mini mode's second icon: the running-apps popup (DB-037). */
     int                  apps_menu_open;   /**< the popup is showing     */
     int                  apps_hot;         /**< its row under the pointer */
+    int                  screen_w;         /**< the surface's, at last draw */
     int                  screen_h;         /**< the surface's, at last draw */
     /** The leaf menu's rows, rebuilt from the namespace each time it
      *  opens, so a file put in the Deskbar folder is in the next menu

@@ -95,6 +95,9 @@ db_leaf_menu_rect(const tiku_trk_deskbar_t *db, int rowh, int rows)
     m.y = (db->dock == TIKU_TRK_DB_BOTTOM)
               ? db->frame.y + 2 - m.h
               : db->frame.y + db_leaf_row() + 2;
+    if (m.y < db->top_inset) {
+        m.y = db->top_inset;
+    }
     m.x = (db->dock == TIKU_TRK_DB_LEFT_EXPANDED ||
            db->dock == TIKU_TRK_DB_LEFT_MINI)
           ? db->frame.x + db->frame.w + 2
@@ -732,9 +735,7 @@ tiku_trk_deskbar_menu_point(const tiku_trk_deskbar_t *db, const char *label,
     rowh = f->height + 6;
     m = db_leaf_menu_rect(db, rowh, db->leaf_count);
     /* The open submenu is searched first, so a label in both menus
-     * resolves to the submenu's row.  The submenu is placed beside the
-     * leaf menu; the two overlap only when the screen's left edge pushes
-     * the submenu to x = 0, as it does with a top or bottom dock. */
+     * resolves to the submenu's row. */
     if (db->sub_of >= 0 && db->sub_count > 0) {
         tiku_rect_t sm = db_sub_menu_rect(db, m, rowh);
 
@@ -766,20 +767,33 @@ tiku_trk_deskbar_quit_policy(int prefs_open, int shortcut_quit)
     return (shortcut_quit && prefs_open) ? 1 : 0;
 }
 
-/** @brief Where the submenu goes: level with its leaf row, right of the
- *         leaf menu with a left dock and left of it otherwise, clamped at
- *         x 0, as wide as its labels need. */
+/** @brief Where the submenu goes: level with its leaf row and clamped to
+ *         the screen's vertical bounds, right of the leaf menu on left and
+ *         horizontal docks and left of it on right docks, as wide as its
+ *         labels need. */
 tiku_rect_t
 db_sub_menu_rect(const tiku_trk_deskbar_t *db, tiku_rect_t m, int rowh)
 {
     tiku_rect_t r;
+    int bottom;
 
     r.w = menu_width(db, db->sub, db->sub_count, rowh, SUB_MENU_W);
     r.h = db->sub_count * rowh + 4;
     r.y = m.y + 2 + db->sub_of * rowh;
+    bottom = (db->dock == TIKU_TRK_DB_BOTTOM) ? db->frame.y : db->screen_h;
+    if (bottom > 0 && r.y + r.h > bottom) {
+        r.y = bottom - r.h;
+    }
+    if (r.y < db->top_inset) {
+        r.y = db->top_inset;
+    }
     r.x = (db->dock == TIKU_TRK_DB_LEFT_EXPANDED ||
-           db->dock == TIKU_TRK_DB_LEFT_MINI)
+           db->dock == TIKU_TRK_DB_LEFT_MINI ||
+           !tiku_trk_deskbar_vertical(db->dock))
               ? m.x + m.w + 2 : m.x - r.w - 2;
+    if (db->screen_w > 0 && r.x + r.w > db->screen_w) {
+        r.x = db->screen_w - r.w;
+    }
     if (r.x < 0) {
         r.x = 0;
     }
@@ -985,6 +999,7 @@ tiku_trk_deskbar_draw(tiku_trk_deskbar_t *db, tiku_surface_t *s)
     }
     team_h = (db->settings.icon_size + 4 > db_team_row())
                  ? db->settings.icon_size + 4 : db_team_row();
+    db->screen_w = s->w;
     db->screen_h = s->h;
     rows = tiku_trk_deskbar_mini(db->dock) ? 0 : db_list_rows(db);
     db_draw_frame(db, s, &rows);

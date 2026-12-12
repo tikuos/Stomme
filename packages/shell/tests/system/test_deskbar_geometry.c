@@ -191,6 +191,57 @@ bottom_dock_menu(void)
     tiku_surface_free(s);
 }
 
+/** @brief On top and bottom docks, submenus open right of the leaf menu
+ *         without overlapping it and stay within the vertical bounds
+ *         (Stomme#33). */
+static void
+horizontal_dock_submenu(void)
+{
+    static const tiku_trk_db_dock_t docks[2] = {
+        TIKU_TRK_DB_BOTTOM, TIKU_TRK_DB_TOP
+    };
+    tiku_surface_t *s = tiku_surface_new(1024, 600, TIKU_C_BACKDROP);
+    int rowh = tiku_font_plain()->height + 6;
+    int d;
+
+    printf("\nsubmenus on horizontal docks (Stomme#33)\n");
+    for (d = 0; d < 2; d++) {
+        tiku_trk_deskbar_t *db = fixture(s, docks[d], 2);
+        tiku_rect_t f, m, sm;
+        tiku_trk_db_pick_t pick;
+        int settings = -1, i, x, y, limit;
+
+        tiku_trk_deskbar_set_top_inset(db, 22);
+        tiku_trk_deskbar_draw(db, s);
+        f = tiku_trk_deskbar_frame(db);
+        tiku_trk_deskbar_open_menu(db);
+        for (i = 0; i < db->leaf_count; i++) {
+            if (db->leaf[i].kind == TIKU_TRK_DB_ITEM_EXPAND &&
+                db->leaf[i].expand == TIKU_TRK_DB_EXPAND_SETTINGS) {
+                settings = i;
+                break;
+            }
+        }
+        check(settings >= 0, "#33", "the Settings row is present");
+        db_open_sub(db, settings);
+        m = db_leaf_menu_rect(db, rowh, db->leaf_count);
+        sm = db_sub_menu_rect(db, m, rowh);
+        limit = (docks[d] == TIKU_TRK_DB_BOTTOM) ? f.y : s->h;
+        check(sm.x >= m.x + m.w && sm.x + sm.w <= s->w, "#33",
+              "the submenu opens right of the leaf menu on screen");
+        check(sm.y >= db->top_inset && sm.y + sm.h <= limit, "#33",
+              "the submenu stays between the top inset and bottom limit");
+        check(tiku_trk_deskbar_menu_point(db, db->sub[0].label, &x, &y) &&
+              x >= m.x + m.w && y >= sm.y && y < sm.y + sm.h, "#33",
+              "a submenu item's point lies outside the leaf menu");
+        pick = click(db, sm.x + 8, sm.y + 2 + rowh / 2, 0u, 1);
+        check(pick.what == TIKU_TRK_DB_PREFERENCES, "#33",
+              "clicking the submenu's first row picks Deskbar preferences");
+        tiku_trk_deskbar_free(db);
+    }
+    tiku_surface_free(s);
+}
+
 /** @brief A menu row's icon: nothing drawn, but the menu lays out an icon
  *  column for it. */
 static int
@@ -368,6 +419,7 @@ main(void)
     window_row_drop();
     left_dock_popups();
     bottom_dock_menu();
+    horizontal_dock_submenu();
     menus_fit_labels();
     hidden_top_dock();
     tray_rows();

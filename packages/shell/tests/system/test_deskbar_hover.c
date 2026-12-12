@@ -412,6 +412,8 @@ int main(void)
     tiku_surface_t *s = tiku_surface_new(1000,680,0); assert(s);
     tracking(s,TIKU_TRK_DB_RIGHT_EXPANDED);
     tracking(s,TIKU_TRK_DB_LEFT_EXPANDED);
+    tracking(s,TIKU_TRK_DB_BOTTOM);
+    tracking(s,TIKU_TRK_DB_TOP);
     cancellation(s); categories(s); empty_folder(s); hover_area(s);
     pressed_look(s); hot_label(s); folder_in_submenu(s);
     apps_hot_label(s);
