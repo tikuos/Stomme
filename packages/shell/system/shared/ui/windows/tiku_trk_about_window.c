@@ -54,9 +54,6 @@
 #define ABOUT_AREAS 12
 /* The room for a memory's name, bold, left of its bar. */
 #define LABEL_W     70
-/* This computer's memory section: the legend's columns, each this wide. */
-#define HOST_COLS   3
-#define HOST_CELL   215
 
 /*
  * The colour cycle.  Each set of colours is held for HOLD_US, then faded
@@ -118,7 +115,7 @@ typedef struct {
          * name for it, and the extra tiers some parts carry. */
         struct {
             char          label[16];
-            unsigned long freeb, total;
+            unsigned long freeb, total, unmounted;
         }             mem[4];
         int           nmem;
         /* Each memory's map as the board reports it: its estates in
@@ -198,16 +195,6 @@ static int about_body_w(void)
     int need = 150 + longest + 18;
 
     return (need > ABOUT_W) ? need : ABOUT_W;
-}
-
-/** @brief The box's width: the body's, or wider for this computer's
- *         memory legend's columns when the platform maps them. */
-static int about_box_w(const about_state_t *st)
-{
-    int host = 18 + HOST_COLS * HOST_CELL + 14;
-
-    return (st->dev[ABOUT_HOST].nlay > 0 && host > about_body_w()) ? host
-                                                                  : about_body_w();
 }
 
 /** @brief What the reports section adds to the box's height when open. */
@@ -314,12 +301,12 @@ fmt_hz(unsigned long hz, char *out, size_t max)
     }
 }
 
-/** @brief Store one "mem<TAB>label<TAB>free<TAB>total" row. */
+/** @brief Store one "mem<TAB>label<TAB>free<TAB>total[<TAB>unmounted]" row. */
 static void
 about_dev_mem(about_state_t *st, int at, char *rest)
 {
     char *freeb = strchr(rest, '\t');
-    char *total;
+    char *total, *unmounted;
     int k = st->dev[at].nmem;
 
     if (freeb == NULL || k >= 4) {
@@ -331,10 +318,16 @@ about_dev_mem(about_state_t *st, int at, char *rest)
         return;
     }
     *total++ = '\0';
+    unmounted = strchr(total, '\t');
+    if (unmounted != NULL) {
+        *unmounted++ = '\0';
+    }
     snprintf(st->dev[at].mem[k].label, sizeof st->dev[at].mem[k].label,
              "%s", rest);
     st->dev[at].mem[k].freeb = strtoul(freeb, NULL, 10);
     st->dev[at].mem[k].total = strtoul(total, NULL, 10);
+    st->dev[at].mem[k].unmounted = unmounted ? strtoul(unmounted, NULL, 10)
+                                             : 0UL;
     st->dev[at].nmem = k + 1;
 }
 
@@ -363,16 +356,16 @@ about_dev_estate(about_state_t *st, int at, const char *mem, char *rest)
     if (which + 1 > st->dev[at].nlay) {
         st->dev[at].nlay = which + 1;
     }
-    /* kind names the NVM, and total, bank and bank2 size the memory;
+    /* kind names the memory, and total, bank and bank2 size it;
      * every other key is an estate. */
-    if (which == 1 && strcmp(f[0], "kind") == 0 && nf > 1) {
-        snprintf(st->dev[at].lay[1].name, sizeof st->dev[at].lay[1].name,
+    if (strcmp(f[0], "kind") == 0 && nf > 1) {
+        snprintf(st->dev[at].lay[which].name, sizeof st->dev[at].lay[which].name,
                  "%s", f[1]);
         return;
     }
     if (strcmp(f[0], "total") == 0 || strcmp(f[0], "bank") == 0) {
         st->dev[at].lay[which].total = v[0];
-        if (which != 1) {
+        if (which != 1 && !st->dev[at].lay[which].name[0]) {
             snprintf(st->dev[at].lay[which].name,
                      sizeof st->dev[at].lay[which].name, "%s",
                      which == 2 ? "PSRAM" : "SRAM");
@@ -781,112 +774,324 @@ about_host_refresh(about_state_t *st)
     }
 }
 
-/** @brief How many legend rows memory @p m of this computer takes: its
- *         areas with a size, HOST_COLS to a row. */
-static int
-host_rows(const about_state_t *st, int m)
-{
-    int k, n = 0;
+#define HOST_ICON     30
+#define HOST_BAR_H    10
+#define HOST_CARD_PAD 6
+#define HOST_CARD_GAP 6
 
-    for (k = 0; k < st->dev[ABOUT_HOST].lay[m].nest; k++) {
-        n += st->dev[ABOUT_HOST].lay[m].est[k].size > 0UL;
-    }
-    return (n + HOST_COLS - 1) / HOST_COLS;
+typedef enum {
+    HOST_MEM_SRAM = 0,
+    HOST_MEM_DRAM,
+    HOST_MEM_NVM,
+    HOST_MEM_FLASH
+} host_mem_kind_t;
+
+/** @brief Height of one local memory card. */
+static int
+host_card_h(void)
+{
+    int text_bar = tiku_font_plain()->height + 5 + HOST_BAR_H;
+    int inner = text_bar > HOST_ICON ? text_bar : HOST_ICON;
+
+    return inner + 2 * HOST_CARD_PAD;
 }
 
-/** @brief The height of this computer's memory section, 0 without maps:
- *         per memory a bar, its legend rows and a 3-pixel gap. */
+/** @brief The height of the local memory section, including its heading. */
 static int
 host_h(const about_state_t *st)
 {
-    int step = tiku_font_plain()->height + 2, h = 0, m;
+    int rows = st->dev[ABOUT_HOST].nmem;
 
-    for (m = 0; m < ABOUT_MAPS; m++) {
-        if (st->dev[ABOUT_HOST].lay[m].total > 0UL) {
-            h += (1 + host_rows(st, m)) * step + 3;
-        }
+    for (int m = 0; m < ABOUT_MAPS; ++m) {
+        rows += st->dev[ABOUT_HOST].lay[m].total > 0UL;
     }
-    return h > 0 ? h + 4 : 0;
+    if (!rows) {
+        return 0;
+    }
+    return 10 + tiku_font_bold()->height + 6 + rows * host_card_h() +
+           (rows - 1) * HOST_CARD_GAP + 12;
 }
 
-/**
- * @brief An area's figure in the compact legend: what is in use over its
- *        size when it reports use (a stack's is its size less its
- *        headroom), the unit written once when both share it, otherwise
- *        its size.
- */
-static void
-host_value(const about_state_t *st, int m, int k, char *out, size_t max)
+/** @brief Space available in the regions that report live occupancy. */
+static unsigned long
+host_free(const about_state_t *st, int m, unsigned long total)
 {
-    unsigned long size = st->dev[ABOUT_HOST].lay[m].est[k].size;
-    unsigned long used = st->dev[ABOUT_HOST].lay[m].est[k].used;
-    const char *label = st->dev[ABOUT_HOST].lay[m].est[k].label;
-    char a[24], b[24];
+    unsigned long freeb = 0;
 
-    fmt_bytes(size, b, sizeof b);
-    if (strcmp(label, "stack") == 0 || strcmp(label, "jobs") == 0) {
-        used = size > used ? size - used : 0UL;
-    } else if (!st->dev[ABOUT_HOST].lay[m].est[k].live ||
-               strcmp(label, "free") == 0) {
-        snprintf(out, max, "%s", b);
+    for (int k = 0; k < st->dev[ABOUT_HOST].lay[m].nest; ++k) {
+        unsigned long size = st->dev[ABOUT_HOST].lay[m].est[k].size;
+        unsigned long used = st->dev[ABOUT_HOST].lay[m].est[k].used;
+
+        if (st->dev[ABOUT_HOST].lay[m].est[k].live && used < size) {
+            unsigned long available = size - used;
+
+            if (available > total - freeb) return total;
+            freeb += available;
+        }
+    }
+    return freeb;
+}
+
+/** @brief Unmounted store capacity in @p m, excluded from used bytes. */
+static unsigned long
+host_unmounted(const about_state_t *st, int m, unsigned long limit)
+{
+    unsigned long unmounted = 0;
+
+    if (m != 1) {
+        return 0;
+    }
+    for (int k = 0; k < st->dev[ABOUT_HOST].lay[m].nest; ++k) {
+        unsigned long size = st->dev[ABOUT_HOST].lay[m].est[k].size;
+
+        if (!st->dev[ABOUT_HOST].lay[m].est[k].live &&
+            strcmp(st->dev[ABOUT_HOST].lay[m].est[k].label, "store") == 0) {
+            if (size > limit - unmounted) return limit;
+            unmounted += size;
+        }
+    }
+    return unmounted;
+}
+
+/** @brief Accent colour for a local memory tier, monochrome-aware. */
+static tiku_rgb_t
+host_mem_hue(host_mem_kind_t kind)
+{
+    if (tiku_theme_achromatic()) {
+        return TIKU_C_SELECT;
+    }
+    switch (kind) {
+    case HOST_MEM_SRAM:  return 0x3B6EA5u;
+    case HOST_MEM_DRAM:  return 0x2E8B8Bu;
+    case HOST_MEM_NVM:   return 0xC0703Cu;
+    case HOST_MEM_FLASH: return 0x2E8B57u;
+    }
+    return TIKU_C_SELECT;
+}
+
+/** @brief Draw a hardware icon for memory tier @p kind inside @p size px. */
+static void
+paint_mem_icon(tiku_surface_t *s, int x, int y, int size,
+               host_mem_kind_t kind, tiku_rgb_t accent)
+{
+    int mono = tiku_theme_achromatic();
+    tiku_rgb_t pin = TIKU_RGB(0xb8, 0xbe, 0xc8);
+    tiku_rgb_t body = TIKU_RGB(0x2a, 0x2e, 0x35);
+    tiku_rgb_t rim = TIKU_RGB(0x55, 0x5c, 0x68);
+    tiku_rgb_t gold = mono ? TIKU_RGB(0xb0, 0xb0, 0xb0)
+                           : TIKU_RGB(0xc9, 0xa2, 0x3f);
+
+    if (kind == HOST_MEM_DRAM) {
+        /* RAM module stick with three DRAM ICs and gold edge contacts. */
+        int pw = size - 2, ph = 16, py = y + (size - ph) / 2;
+        tiku_rgb_t pcb = mono ? TIKU_RGB(0x58, 0x58, 0x58)
+                              : TIKU_RGB(0x24, 0x54, 0x48);
+        tiku_rect_t stick = { x + 1, py, pw, ph };
+
+        tiku_fill_round(s, stick, 2, TIKU_CORNER_ALL, pcb);
+        tiku_frame_round(s, stick, 2, TIKU_CORNER_ALL, rim);
+        for (int i = 0; i < 3; i++) {
+            tiku_rect_t ic = { stick.x + 3 + i * 8, stick.y + 3, 6, 8 };
+
+            tiku_fill(s, ic, body);
+            tiku_hline(s, ic.x + 1, ic.y + 1, ic.w - 2, accent);
+        }
+        for (int px = stick.x + 3; px < stick.x + stick.w - 3; px += 3) {
+            if (px == stick.x + 15) continue;
+            tiku_fill(s, (tiku_rect_t){ px, stick.y + stick.h - 3, 2, 3 },
+                      gold);
+        }
         return;
     }
-    fmt_bytes(used, a, sizeof a);
-    {
-        const char *ua = strrchr(a, ' '), *ub = strrchr(b, ' ');
 
-        if (used == 0UL) {
-            snprintf(out, max, "0/%s", b);
-        } else if (ua != NULL && ub != NULL && strcmp(ua, ub) == 0) {
-            snprintf(out, max, "%.*s/%s", (int)(ua - a), a, b);
+    if (kind == HOST_MEM_FLASH) {
+        /* Horizontal SOIC-8 flash package with top and bottom leads. */
+        int bw = size - 4, bh = 16;
+        int bx = x + 2, by = y + (size - bh) / 2;
+
+        for (int i = 0; i < 4; i++) {
+            int lx = bx + 3 + i * 6;
+
+            tiku_fill(s, (tiku_rect_t){ lx, by - 4, 2, 4 }, pin);
+            tiku_fill(s, (tiku_rect_t){ lx, by + bh, 2, 4 }, pin);
+        }
+        tiku_fill_round(s, (tiku_rect_t){ bx, by, bw, bh }, 2, TIKU_CORNER_ALL,
+                        body);
+        tiku_frame_round(s, (tiku_rect_t){ bx, by, bw, bh }, 2, TIKU_CORNER_ALL,
+                         rim);
+        tiku_fill(s, (tiku_rect_t){ bx + 4, by + 4, bw - 8, 3 }, accent);
+        tiku_fill(s, (tiku_rect_t){ bx + 4, by + 9, bw - 12, 2 }, pin);
+        tiku_fill(s, (tiku_rect_t){ bx + bw - 6, by + bh - 5, 2, 2 }, gold);
+        return;
+    }
+
+    /* Square IC package for on-chip SRAM or non-volatile MRAM/FRAM. */
+    {
+        int inset = 4, b = size - 2 * inset;
+        int pitch = b / 5;
+        tiku_rect_t pkg = { x + inset, y + inset, b, b };
+
+        for (int i = 1; i <= 4; i++) {
+            int at = inset + i * pitch - 1;
+
+            tiku_fill(s, (tiku_rect_t){ x + at, y + 1, 2, inset - 1 }, pin);
+            tiku_fill(s, (tiku_rect_t){ x + at, y + size - inset, 2, inset - 1 },
+                      pin);
+            if (kind == HOST_MEM_SRAM) {
+                tiku_fill(s, (tiku_rect_t){ x + 1, y + at, inset - 1, 2 }, pin);
+                tiku_fill(s, (tiku_rect_t){ x + size - inset, y + at,
+                                            inset - 1, 2 }, pin);
+            }
+        }
+        tiku_fill_round(s, pkg, 3, TIKU_CORNER_ALL, body);
+        tiku_frame_round(s, pkg, 3, TIKU_CORNER_ALL, rim);
+        if (kind == HOST_MEM_NVM) {
+            /* 2x2 non-volatile cell array inside the package. */
+            int gx = pkg.x + 5, gy = pkg.y + 5;
+
+            for (int r = 0; r < 2; r++) {
+                for (int c = 0; c < 2; c++) {
+                    tiku_fill(s, (tiku_rect_t){ gx + c * 7, gy + r * 7, 5, 5 },
+                              accent);
+                    tiku_hline(s, gx + c * 7 + 1, gy + r * 7 + 1, 3, gold);
+                }
+            }
         } else {
-            snprintf(out, max, "%s/%s", a, b);
+            int die = b / 2;
+            tiku_rect_t core = { pkg.x + (b - die) / 2, pkg.y + (b - die) / 2,
+                                 die, die };
+
+            tiku_fill_round(s, core, 2, TIKU_CORNER_ALL, accent);
+            tiku_hline(s, core.x + 2, core.y + 2, core.w - 4,
+                       tiku_tint(accent, 0.72f));
+            tiku_fill(s, (tiku_rect_t){ pkg.x + 3, pkg.y + 3, 2, 2 }, gold);
         }
     }
 }
 
-/**
- * @brief This computer's memories from @p y down: each as a bar, then its
- *        areas HOST_COLS to a row, a swatch, the name and the figure.
- */
+/** @brief Paint one local memory card with icon, stats and usage bar. */
+static void
+paint_host_card(about_state_t *st, int y, host_mem_kind_t tier,
+                const char *kind, unsigned long usedb, unsigned long freeb,
+                unsigned long unmounted, unsigned long total)
+{
+    tiku_surface_t *s = st->surface;
+    const tiku_font_t *plain = tiku_font_plain();
+    const tiku_font_t *bold = tiku_font_bold();
+    tiku_rgb_t quiet = tiku_dim(TIKU_C_TEXT, TIKU_C_DOC);
+    tiku_rgb_t border = tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2);
+    tiku_rgb_t accent = host_mem_hue(tier);
+    tiku_rgb_t track = tiku_tint(TIKU_C_PANEL, 1.06f);
+    tiku_rect_t card = { 18, y, s->w - 36, host_card_h() };
+    int cx = card.x + 8 + HOST_ICON + 10;
+    int right = card.x + card.w - 10;
+    int cw = right - cx;
+    int ry = card.y + HOST_CARD_PAD;
+    int by = ry + plain->height + 5;
+    int pct = total > 0UL
+                  ? (int)(((unsigned long long)usedb * 100ULL +
+                           (unsigned long long)total / 2ULL) /
+                          (unsigned long long)total)
+                  : 0;
+    char tot_s[24], used_s[24], free_s[24], stats[64], pct_s[16];
+    int kind_w, tot_x, left_end, stats_w, pct_col, bar_w, fill_w;
+    tiku_rect_t bar;
+
+    if (pct > 100) pct = 100;
+    tiku_fill_round(s, card, 4, TIKU_CORNER_ALL, TIKU_C_DOC);
+    tiku_frame_round(s, card, 4, TIKU_CORNER_ALL, border);
+    paint_mem_icon(s, card.x + 8, card.y + (card.h - HOST_ICON) / 2,
+                   HOST_ICON, tier, accent);
+
+    fmt_bytes(total, tot_s, sizeof tot_s);
+    fmt_bytes(usedb, used_s, sizeof used_s);
+    fmt_bytes(unmounted > 0UL ? unmounted : freeb, free_s, sizeof free_s);
+    kind_w = tiku_text_width(bold, kind);
+    tiku_text(s, bold, cx, ry + bold->ascent, kind, TIKU_C_TEXT);
+    tot_x = cx + kind_w + 6;
+    tiku_text(s, plain, tot_x, ry + plain->ascent, tot_s, quiet);
+    left_end = tot_x + tiku_text_width(plain, tot_s) + 8;
+
+    snprintf(stats, sizeof stats,
+             unmounted > 0UL ? "%s used \xC2\xB7 %s unmounted"
+                             : "%s used \xC2\xB7 %s free",
+             used_s, free_s);
+    stats_w = tiku_text_width(plain, stats);
+    if (right - stats_w < left_end) {
+        snprintf(stats, sizeof stats,
+                 unmounted > 0UL ? "%s unmounted" : "%s free", free_s);
+        stats_w = tiku_text_width(plain, stats);
+    }
+    if (right - stats_w >= left_end - 4) {
+        tiku_text(s, plain, right - stats_w, ry + plain->ascent, stats,
+                  TIKU_C_TEXT);
+    }
+
+    snprintf(pct_s, sizeof pct_s, "%d%%", pct);
+    pct_col = tiku_text_width(plain, "100%") + 8;
+    bar_w = cw - pct_col;
+    if (bar_w < 24) bar_w = 24;
+    bar = (tiku_rect_t){ cx, by, bar_w, HOST_BAR_H };
+    tiku_fill_round(s, bar, 3, TIKU_CORNER_ALL, track);
+    fill_w = total > 0UL
+                 ? (int)((unsigned long long)usedb * (unsigned long long)bar.w /
+                         (unsigned long long)total)
+                 : 0;
+    if (fill_w == 0 && usedb > 0UL) fill_w = 3;
+    if (fill_w > bar.w) fill_w = bar.w;
+    if (fill_w > 0) {
+        tiku_rect_t fill = { bar.x, bar.y, fill_w, bar.h };
+
+        tiku_fill_round(s, fill, 3, TIKU_CORNER_ALL, accent);
+        if (fill.w > 4) {
+            tiku_hline(s, fill.x + 2, fill.y + 1, fill.w - 4,
+                       tiku_tint(accent, 0.78f));
+        }
+    }
+    tiku_frame_round(s, bar, 3, TIKU_CORNER_ALL, border);
+    tiku_text(s, plain, right - tiku_text_width(plain, pct_s),
+              by + (HOST_BAR_H + plain->ascent - 2) / 2, pct_s, quiet);
+}
+
+/** @brief Show the local memory tiers as icon cards with usage bars. */
 static void
 paint_host(about_state_t *st, int y)
 {
-    const tiku_font_t *plain = tiku_font_plain();
-    int step = plain->height + 2, x = 18, o, k, col;
+    tiku_surface_t *s = st->surface;
+    const tiku_font_t *bold = tiku_font_bold();
+    int step = host_card_h() + HOST_CARD_GAP;
+    int hy;
 
-    for (o = 0; o < ABOUT_MAPS; o++) {
+    tiku_hline(s, 14, y + 4, s->w - 28, tiku_tint(TIKU_C_PANEL, 0.80f));
+    hy = y + 10;
+    tiku_text(s, bold, 18, hy + bold->ascent, "Memory", TIKU_C_TEXT);
+    y = hy + bold->height + 6;
+    for (int o = 0; o < ABOUT_MAPS; ++o) {
         int m = host_order[o];
+        unsigned long total = st->dev[ABOUT_HOST].lay[m].total;
+        const char *kind = st->dev[ABOUT_HOST].lay[m].name;
+        host_mem_kind_t tier = (m == 0) ? HOST_MEM_SRAM
+                               : (m == 2) ? HOST_MEM_DRAM
+                               : HOST_MEM_NVM;
 
-        if (st->dev[ABOUT_HOST].lay[m].total == 0UL) {
-            continue;
-        }
-        paint_bar(st, x, y, ABOUT_HOST, m);
+        if (!total) continue;
+        total += st->dev[ABOUT_HOST].lay[m].bank2;
+        unsigned long freeb = host_free(st, m, total);
+        unsigned long unmounted = host_unmounted(st, m, total - freeb);
+        paint_host_card(st, y, tier, kind[0] ? kind : "NVM",
+                        total - freeb - unmounted, freeb, unmounted, total);
         y += step;
-        for (k = 0, col = 0; k < st->dev[ABOUT_HOST].lay[m].nest; k++) {
-            int cx = x + col * HOST_CELL;
-            char value[64];
-            tiku_rgb_t hue;
-            const char *name;
+    }
+    for (int i = 0; i < st->dev[ABOUT_HOST].nmem; ++i) {
+        unsigned long total = st->dev[ABOUT_HOST].mem[i].total;
+        unsigned long freeb = st->dev[ABOUT_HOST].mem[i].freeb;
+        unsigned long unmounted = st->dev[ABOUT_HOST].mem[i].unmounted;
 
-            if (st->dev[ABOUT_HOST].lay[m].est[k].size == 0UL) {
-                continue;
-            }
-            name = estate_look(st->dev[ABOUT_HOST].lay[m].est[k].label, &hue);
-            host_value(st, m, k, value, sizeof value);
-            tiku_fill(st->surface, (tiku_rect_t){ cx, y + (plain->height - 6) / 2,
-                                                  6, 6 }, hue);
-            tiku_text(st->surface, plain, cx + 10, y + plain->ascent, name,
-                      TIKU_C_TEXT);
-            tiku_text(st->surface, plain,
-                      cx + HOST_CELL - 12 - tiku_text_width(plain, value),
-                      y + plain->ascent, value, TIKU_C_TEXT);
-            if (++col == HOST_COLS) {
-                col = 0;
-                y += step;
-            }
-        }
-        y += (col > 0 ? step : 0) + 3;
+        if (freeb > total) freeb = total;
+        if (unmounted > total - freeb) unmounted = total - freeb;
+        paint_host_card(st, y, HOST_MEM_FLASH, st->dev[ABOUT_HOST].mem[i].label,
+                        total - freeb - unmounted, freeb, unmounted, total);
+        y += step;
     }
 }
 
@@ -1102,6 +1307,7 @@ static int about_body_h(const about_state_t *st)
                    tiku_font_plain()->height + 20;
 
     if (st->system_release[0]) facts += tiku_font_plain()->height + 4;
+    if (host_h(st) > 0) facts -= tiku_font_plain()->height + 18;
 
     /* The two-line footer runs under both columns: its first line sits in
      * the taller column's bottom margin, and the second is added here. */
@@ -1122,13 +1328,13 @@ about_h(const about_state_t *st)
 
 /**
  * @brief The content width: the box less two window borders, so the
- *        window's outer width is about_box_w().
+ *        window's outer width is about_body_w().
  *
  * tests/integration/shell/about.script checks pixels at this geometry.
  */
-static int about_content_w(const about_state_t *st)
+static int about_content_w(void)
 {
-    return about_box_w(st) - 2 * TIKU_WINDOW_BORDER;
+    return about_body_w() - 2 * TIKU_WINDOW_BORDER;
 }
 
 /** @brief How many processors are online, at least 1. */
@@ -1528,7 +1734,8 @@ paint(about_state_t *st)
         }
         y += row + 10;
     }
-    {   /* Memory, with its gauge: what is in use, over what there is. */
+    if (host_h(st) == 0) {
+        /* Host memory when the platform supplies no individual types. */
         long total = 0, avail = 0;
         tiku_rect_t gauge = { facts_x, y + plain->height + 4,
                                    about_body_w() - 150 - 36, 10 };
@@ -1544,8 +1751,8 @@ paint(about_state_t *st)
                        TIKU_C_TEXT);
                 tiku_ui_gauge(surface, gauge,
                       (total > 0) ? (float)used / (float)total : 0.0f);
+        y += plain->height + 10 + 8;
     }
-    y += plain->height + 10 + 8;
     {   /* The reports button: it names the newest report and opens the
          * reports section, and reads Hide reports while the section is
          * open. */
@@ -1666,7 +1873,7 @@ about_start(void **state, const tiku_app_services_t *services)
     st->step = -1;
     st->chosen = -1;
     about_host_refresh(st);
-    w = st->width = about_content_w(st);
+    w = st->width = about_content_w();
     h = st->height = about_body_h(st) + host_h(st) + devices_h(st);
     /* A host that draws the window keeps no pixels for it; otherwise the
      * box paints its own surface and sends frames. */
@@ -1855,7 +2062,7 @@ about_tick(void *state, int64_t now_us)
      * checked on every tick, after the boards are re-read.  The host keeps
      * the window's corner in place on a resize. */
     about_devices_refresh(st);
-    want_w = about_content_w(st);
+    want_w = about_content_w();
     want_h = about_h(st);
     if (want_w != st->width || want_h != st->height) {
         tiku_surface_t *grown = st->drawn ? NULL

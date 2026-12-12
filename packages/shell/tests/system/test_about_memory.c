@@ -144,85 +144,82 @@ int main(void)
     if (bad_unused) puts("FAIL D-043: unused capacity must be lighter");
     if (bad_edge || bad_unused) return 1;
 
-    /* This computer's own maps: SRAM, PSRAM and the NVM, drawn in that
-     * order as bars with a compact legend; none on this host. */
+    /* The local table includes each reported memory type, with space
+     * available to allocators and file stores. */
     memset(&st, 0, sizeof st);
     about_host_refresh(&st);
-    assert(host_h(&st) == 0 && about_box_w(&st) == about_body_w());
+    assert(host_h(&st) == 0);
     {
         static const char host_map[] =
-            "sram\tbank\t393216\nsram\tstatic\t196224\nsram\ttier\t180608\t0\t1\n"
-            "sram\tguard\t0\nsram\tunassigned\t0\nsram\tstack\t16384\t11812\n"
-            "psram\ttotal\t16777216\npsram\tshadow\t1802240\npsram\tfree\t121216\n"
-            "psram\tdrivers\t829056\npsram\tframes\t1536000\n"
-            "psram\tstack\t2883584\t167164\npsram\tjobs\t393216\t376028\n"
-            "psram\tsettings\t49152\n"
-            "psram\theap\t8507392\t3600000\npsram\tstatic\t655360\n"
-            "nvm\tkind\tFlash\nnvm\ttotal\t16777216\nnvm\ttier\t32768\t0\n"
-            "nvm\tstore\t1736704\t49152\n";
-        int step = tiku_font_plain()->height + 2, heap = 7;
-        char v[64];
+            "sram\tbank\t393216\nsram\tbank2\t262144\n"
+            "sram\tstatic\t196224\nsram\ttier\t180608\t0\t1\n"
+            "sram\ttier\t65536\t16384\t2\nsram\tstack\t16384\t11812\n"
+            "psram\tkind\tSDRAM\npsram\ttotal\t16777216\n"
+            "psram\tfree\t121216\npsram\tstack\t2883584\t167164\n"
+            "psram\theap\t8507392\t3600000\n"
+            "nvm\tkind\tMRAM\nnvm\ttotal\t1048576\n"
+            "nvm\tcode\t393216\t253952\nnvm\tpersist\t16384\n"
+            "mem\tNOR\t58572800\t67108864\n";
+        int width = about_content_w();
+        int card_h = host_card_h();
+        int hdr_h = 10 + tiku_font_bold()->height + 6;
 
         about_dev_facts(&st, ABOUT_HOST, host_map);
-        assert(!strcmp(st.dev[ABOUT_HOST].lay[2].name, "PSRAM") &&
-               st.dev[ABOUT_HOST].lay[2].total == 16777216UL &&
-               st.dev[ABOUT_HOST].lay[2].nest == 9);
-        assert(!strcmp(st.dev[ABOUT_HOST].lay[2].est[heap].label, "heap") &&
-               st.dev[ABOUT_HOST].lay[2].est[heap].live &&
-               st.dev[ABOUT_HOST].lay[2].est[heap].used == 3600000UL);
-        assert(st.dev[ABOUT_HOST].lay[2].est[1].live && st.dev[ABOUT_HOST].lay[2].est[1].used == 0);
-        assert(!strcmp(st.dev[ABOUT_HOST].lay[1].name, "Flash") &&
-               !strcmp(st.dev[ABOUT_HOST].lay[0].name, "SRAM"));
-        /* Areas without a size take no cell: SRAM's three fill one row. */
-        assert(host_rows(&st, 0) == 1 && host_rows(&st, 2) == 3 && host_rows(&st, 1) == 1);
-        assert(host_h(&st) == (3 + 5) * step + 3 * 3 + 4);
-        assert(about_box_w(&st) == 18 + HOST_COLS * HOST_CELL + 14);
-        host_value(&st, 2, heap, v, sizeof v);
-        assert(!strcmp(v, "3.4/8.1 MB"));
-        host_value(&st, 2, 4, v, sizeof v);       /* the stack: size less headroom */
-        assert(!strcmp(v, "2.6/2.8 MB"));
-        host_value(&st, 2, 5, v, sizeof v);
-        assert(!strcmp(v, "16/384 KB"));
-        host_value(&st, 2, 1, v, sizeof v);
-        assert(!strcmp(v, "118 KB"));
-        host_value(&st, 2, 3, v, sizeof v);
-        assert(!strcmp(v, "1.5 MB"));
-        host_value(&st, 1, 1, v, sizeof v);
-        assert(!strcmp(v, "48 KB/1.7 MB"));
-        host_value(&st, 0, 1, v, sizeof v);       /* none of the SRAM tier in use */
-        assert(!strcmp(v, "0/176 KB"));
-
-        /* The PSRAM bar is the second: in its heap, the part in use in the
-         * hue and the rest lightened; the heap's swatch is in its legend's
-         * third row. */
-        st.surface = tiku_surface_new(about_box_w(&st), host_h(&st), TIKU_C_PANEL);
-        st.width = st.surface->w;
+        assert(!strcmp(st.dev[ABOUT_HOST].lay[0].name, "SRAM"));
+        assert(!strcmp(st.dev[ABOUT_HOST].lay[2].name, "SDRAM"));
+        assert(!strcmp(st.dev[ABOUT_HOST].lay[1].name, "MRAM"));
+        assert(host_free(&st, 0, 655360UL) == 180608UL + 65536UL - 16384UL);
+        assert(host_free(&st, 2, 16777216UL) == 121216UL + 8507392UL - 3600000UL);
+        assert(host_free(&st, 1, 1048576UL) == 393216UL - 253952UL);
+        assert(!strcmp(st.dev[ABOUT_HOST].mem[0].label, "NOR"));
+        assert(st.dev[ABOUT_HOST].mem[0].freeb == 58572800UL);
+        assert(host_h(&st) == hdr_h + 4 * card_h + 3 * HOST_CARD_GAP + 12);
+        assert(width == about_body_w() - 2 * TIKU_WINDOW_BORDER);
+        st.surface = tiku_surface_new(width, host_h(&st), TIKU_C_PANEL);
+        assert(st.surface);
+        st.width = width;
         paint_host(&st, 0);
-        {
-            int y = (1 + host_rows(&st, 0)) * step + 3;
-            int bx = 18 + LABEL_W, bw = st.surface->w - bx - 78, px = bx, k, w, uw;
-            unsigned long total = 16777216UL;
-            tiku_rgb_t heap_hue;
+        /* Verify each memory card renders its card face and bar accent hue. */
+        int bar_x = 18 + 8 + HOST_ICON + 10;
+        int bar_y = hdr_h + HOST_CARD_PAD + tiku_font_plain()->height + 5 +
+                    HOST_BAR_H / 2;
+        assert(st.surface->px[bar_y * width + bar_x + 4] ==
+               host_mem_hue(HOST_MEM_SRAM));
+        int dram_y = bar_y + card_h + HOST_CARD_GAP;
+        assert(st.surface->px[dram_y * width + bar_x + 4] ==
+               host_mem_hue(HOST_MEM_DRAM));
+        int nvm_y = dram_y + card_h + HOST_CARD_GAP;
+        assert(st.surface->px[nvm_y * width + bar_x + 4] ==
+               host_mem_hue(HOST_MEM_NVM));
+        int flash_y = nvm_y + card_h + HOST_CARD_GAP;
+        assert(st.surface->px[flash_y * width + bar_x + 4] ==
+               host_mem_hue(HOST_MEM_FLASH));
+        /* Right end of the NOR bar (13% used) shows the unfilled track. */
+        int pct_col = tiku_text_width(tiku_font_plain(), "100%") + 8;
+        int bar_end = width - 18 - 10 - pct_col - 4;
+        assert(st.surface->px[flash_y * width + bar_end] ==
+               tiku_tint(TIKU_C_PANEL, 1.06f));
+        tiku_surface_free(st.surface);
 
-            for (k = 0; k < heap; k++) {
-                unsigned long sz = st.dev[ABOUT_HOST].lay[2].est[k].size;
-                w = (int)((unsigned long long)sz * (unsigned long long)bw / total);
-                px += (w < 1 && sz > 0UL) ? 1 : w;
-            }
-            w = (int)(8507392ULL * (unsigned long long)bw / total);
-            uw = (int)(3600000ULL * (unsigned long long)w / 8507392ULL);
-            (void)estate_look("heap", &heap_hue);
-            int row = y + 1 + (tiku_font_plain()->height - 2) / 2;
-            assert(st.surface->px[row * st.surface->w + px + uw / 2] == heap_hue);
-            assert(st.surface->px[row * st.surface->w + px + uw + (w - uw) / 2] ==
-                   tiku_tint(heap_hue, 0.45f));
-            /* The eighth area with a size: third row, second column. */
-            int sy = y + step + 2 * step + (tiku_font_plain()->height - 6) / 2 + 3;
-            assert(st.surface->px[sy * st.surface->w + 18 + HOST_CELL + 3] == heap_hue);
-        }
+        /* An unmounted store on NOR or NVM must not inflate used capacity to 100%. */
+        memset(&st, 0, sizeof st);
+        about_dev_facts(&st, ABOUT_HOST,
+            "nvm\tkind\tFlash\nnvm\ttotal\t16777216\n"
+            "nvm\tcode\t1048576\t524288\nnvm\tstore\t14680064\n"
+            "mem\tNOR\t0\t67108864\t58679296\n");
+        assert(host_unmounted(&st, 1, 16777216UL) == 14680064UL);
+        assert(st.dev[ABOUT_HOST].mem[0].unmounted == 58679296UL);
+        st.surface = tiku_surface_new(width, host_h(&st), TIKU_C_PANEL);
+        assert(st.surface);
+        st.width = width;
+        paint_host(&st, 0);
+        assert(st.surface->px[bar_y * width + bar_end] ==
+               tiku_tint(TIKU_C_PANEL, 1.06f));
+        assert(st.surface->px[dram_y * width + bar_end] ==
+               tiku_tint(TIKU_C_PANEL, 1.06f));
         tiku_surface_free(st.surface);
     }
-    puts("about_memory: this computer's maps PASS");
+    puts("about_memory: local memory cards and bars PASS");
 
     /* A host that draws the window: the box keeps no surface, paints the
      * pixels it would paint on its own on the host's view, and asks for a

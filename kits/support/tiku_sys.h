@@ -92,9 +92,10 @@ void tiku_sys_memory(long *total_kb, long *avail_kb);
 /**
  * @brief This computer's memories as the maps a TikuOS board reports, each
  *        line a board's sram_map or nvm_map line after "sram\t" or "nvm\t",
- *        or after "psram\t" for the same kind of map of its PSRAM.
- * @return the length written to @p out; 0, with nothing written, where the
- *         platform has no maps.
+ *        or after "psram\t" for a map of external RAM. A map's optional
+ *        "kind" row gives its display name. An additional memory with a
+ *        known capacity can be reported as "mem\tlabel\tfree\ttotal[\tunmounted]".
+ * @return the length written to @p out, or 0 where the platform has no maps.
  */
 int tiku_sys_memory_map(char *out, size_t max);
 
