@@ -106,7 +106,12 @@ start(tiku_fs_t *fs, tiku_op_t op, const char *const *paths, int n,
             }
         }
         fs->qexpanded[fs->qcount] = 0;
-        snprintf(fs->queue[fs->qcount++], TIKU_PATH_MAX, "%s", paths[i]);
+        /* Empty Trash supplies paths in queue order. A skipped item
+         * moves later paths to earlier slots during this pass. */
+        if (paths[i] != fs->queue[fs->qcount]) {
+            snprintf(fs->queue[fs->qcount], TIKU_PATH_MAX, "%s", paths[i]);
+        }
+        fs->qcount++;
     }
     fs->qcursor = 0;
     fs->policy = policy;

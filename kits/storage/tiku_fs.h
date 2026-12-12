@@ -261,7 +261,7 @@ int tiku_fs_restore(tiku_fs_t *fs, const char *const *paths, int n,
 int tiku_fs_original_path(tiku_fs_t *fs, const char *path, char *out,
                               size_t max);
 
-/** @brief Empty the Trash.  @return Number removed. */
+/** @brief Start emptying the Trash.  @return Number queued for deletion. */
 int tiku_fs_empty_trash(tiku_fs_t *fs);
 
 /**

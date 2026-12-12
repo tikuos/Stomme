@@ -365,43 +365,41 @@ int
 fop_fs_empty_trash(tiku_fs_t *fs)
 {
     char dirs[TIKU_VOLUME_MAX][TIKU_PATH_MAX];
-    char paths[FS_QUEUE_MAX][TIKU_PATH_MAX];
     const char *sel[FS_QUEUE_MAX];
     int n = 0;
     int nd, k;
 
-    if (fs == NULL) {
+    if (fs == NULL || fop_fs_busy(fs)) {
         return 0;
     }
-    /* Every volume's Trash at once, the set the union window lists
-     * (FS-048, PVN-027); a read-only volume has none.  The Trash folders
-     * stay: only what is in them is queued. */
+    /* The caller holds the engine lock. Stage the children of each
+     * writable Trash in the idle queue until deletion starts. */
     nd = tiku_fs_trash_dirs(fs, dirs, TIKU_VOLUME_MAX);
-    for (k = 0; k < nd; k++) {
+    for (k = 0; k < nd && n < FS_QUEUE_MAX; k++) {
         DIR *d = opendir(dirs[k]);
         struct dirent *e;
 
         if (d == NULL) {
             continue;
         }
-        while ((e = readdir(d)) != NULL && n < FS_QUEUE_MAX) {
+        while (n < FS_QUEUE_MAX && (e = readdir(d)) != NULL) {
+            int length;
+
             if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) {
                 continue;
             }
-            if ((int)snprintf(paths[n], sizeof paths[n], "%s/%s", dirs[k],
-                              e->d_name) >= (int)sizeof paths[n]) {
-                continue;               /* a name that cannot be addressed */
+            length = snprintf(fs->queue[n], TIKU_PATH_MAX, "%s/%s",
+                              dirs[k], e->d_name);
+            if (length < 0 || (size_t)length >= TIKU_PATH_MAX) {
+                continue;
             }
-            sel[n] = paths[n];
+            sel[n] = fs->queue[n];
             n++;
         }
         (void)closedir(d);
     }
-    if (n == 0) {
+    if (n == 0 || fop_fs_delete(fs, sel, n) != 0) {
         return 0;
     }
-    /* Deleted, not trashed: a trashing drops anything inside the Trash
-     * (FS-043, FS-048). */
-    (void)tiku_fs_delete(fs, sel, n);
-    return n;
+    return fs->qcount;
 }
