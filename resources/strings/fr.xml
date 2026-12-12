@@ -308,6 +308,16 @@
   <string name="prefs.page.windows">Fenêtres</string>
   <string name="prefs.page.volumes">Icônes de volume</string>
   <string name="prefs.page.mount">Montage des disques</string>
+  <string name="prefs.tracker.browsing">Navigation</string>
+  <string name="prefs.tracker.separate">Fenêtres séparées</string>
+  <string name="prefs.tracker.single">Fenêtre unique</string>
+  <string name="prefs.tracker.files">Fichiers</string>
+  <string name="prefs.tracker.folders_first">Dossiers d'abord</string>
+  <string name="prefs.tracker.hidden_files">Fichiers cachés</string>
+  <string name="prefs.tracker.thumbnails">Miniatures</string>
+  <string name="prefs.tracker.windows">Fenêtres</string>
+  <string name="prefs.tracker.full_path">Chemin complet</string>
+  <string name="prefs.tracker.top_menu">Barre en haut</string>
 
   <!-- Opérateurs et mois -->
   <string name="op.contains">contient</string>

@@ -350,6 +350,16 @@
   <string name="prefs.page.windows">Windows</string>
   <string name="prefs.page.volumes">Volume icons</string>
   <string name="prefs.page.mount">Disk mount</string>
+  <string name="prefs.tracker.browsing">Browsing</string>
+  <string name="prefs.tracker.separate">Separate windows</string>
+  <string name="prefs.tracker.single">Single window</string>
+  <string name="prefs.tracker.files">Files</string>
+  <string name="prefs.tracker.folders_first">Folders first</string>
+  <string name="prefs.tracker.hidden_files">Hidden files</string>
+  <string name="prefs.tracker.thumbnails">Thumbnails</string>
+  <string name="prefs.tracker.windows">Windows</string>
+  <string name="prefs.tracker.full_path">Full path</string>
+  <string name="prefs.tracker.top_menu">Top menu bar</string>
 
   <!-- Operators and months -->
   <string name="op.contains">contains</string>

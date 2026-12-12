@@ -3,8 +3,8 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * tiku_trk_prefs_window.h - the Tracker preferences window: the list of
- * pages, the settings of the page shown, and Defaults and Revert.
+ * tiku_trk_prefs_window.h - the Tracker preferences window: browsing mode,
+ * file listing options, window chrome tiles, and Defaults and Revert.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -16,18 +16,21 @@
 #include "tiku_trk_prefs.h"
 #include "tiku_window.h"
 
+/** @brief Preferred width of the Tracker preferences window in pixels. */
+#define TIKU_TRK_PREFS_WIN_W 430
+
 /** @brief Preferences state together with the one window that edits it. */
 typedef struct {
-    tiku_trk_prefs_t       model;
+    tiku_trk_prefs_t  model;
     tiku_workspace_t *workspace;
     tiku_window_t    *window;
-    tiku_trk_page_t        page;       /**< the page shown */
-    char                   path[TIKU_PATH_MAX];  /**< the settings file */
-    int                   *dirty;
-    const int             *blocked;    /**< set: no pointer events taken */
-    int                    screen_w;
-    int                    screen_h;
-    tiku_press_t           press;      /* 1 Defaults, 2 Revert, while held */
+    tiku_trk_page_t   page;       /**< requested page from callers */
+    char              path[TIKU_PATH_MAX];  /**< the settings file */
+    int              *dirty;
+    const int        *blocked;    /**< set: no pointer events taken */
+    int               screen_w;
+    int               screen_h;
+    tiku_press_t      press;      /**< active tile or button press */
 } tiku_trk_prefs_window_t;
 
 /**
