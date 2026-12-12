@@ -157,6 +157,115 @@ static void embedded_decisions(desktop_t *app)
     check(!desktop_window_resource_perform(app,native,TIKU_TRK_WINDOW_CLOSE,0,0)&&!slot->running&&!native->open&&fixture.stops==2,"resource close honors embedded owner completion");
 }
 
+/** @brief Whether menu @p menu contains an item labelled @p label. */
+static int
+menu_has_label(const tiku_menu_t *menu, const char *label)
+{
+    int i;
+
+    for (i = 0; menu != NULL && i < menu->count; i++) {
+        if (strcmp(menu->item[i].label, label) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/** @brief Right-clicking or holding on the desktop while a list-view folder
+ *         window is focused keeps the desktop menu intact under the global bar. */
+static void
+desktop_context_menu(desktop_t *app, const char *path)
+{
+    folder_t *fl;
+    tiku_rect_t damage;
+    tiku_event_t ev;
+    int before_count, before_h, hold_h;
+
+    tiku_trk_cwmenu_init(&app->menus);
+    tiku_trk_types_init(&app->types);
+    tiku_trk_folder_menu_init(&app->folder_menu, &app->menus, &app->clip,
+                              app->backend, app->fs, &app->types, NULL,
+                              &app->bar_fl, &app->bar_open);
+    app->gbar_on = 1;
+    app->gbar_open = -1;
+    app->bar_fl = NULL;
+    app->bar_open = -1;
+    desktop_folders_attach(app);
+
+    fl = open_folder(app, path);
+    check(fl != NULL && fl->win != NULL, "focused folder window opens");
+    if (fl == NULL || fl->win == NULL) {
+        app->gbar_on = 0;
+        return;
+    }
+    fl->win->frame = (tiku_rect_t){ 200, 80, 240, 180 };
+    tiku_trk_poseview_set_mode(fl->view, TIKU_TRK_MODE_LIST);
+
+    ev = (tiku_event_t){ .type = TIKU_EVENT_POINTER_DOWN, .button = 3u,
+                         .x = 10, .y = DESK_H - 10 };
+    (void)app->folders_responder.press(app, &ev, &damage);
+    ev.type = TIKU_EVENT_POINTER_UP;
+    (void)app->folders_responder.release(app, &ev, &damage);
+
+    before_count = (app->popup != NULL) ? app->popup->count : 0;
+    before_h = app->popup_frame.h;
+    check(app->popup == &app->menus.window_ctx &&
+          app->popup_fl == desktop_folder(app) && before_count > 0 &&
+          menu_has_label(app->popup, "Icon size") &&
+          menu_has_label(app->popup, "Mount"),
+          "desktop right-click opens the desktop context menu");
+
+    desktop_draw_bars(app);
+    tiku_menu_measure(app->popup);
+    check(app->popup == &app->menus.window_ctx &&
+          app->popup->count == before_count &&
+          app->popup->height + 2 == before_h &&
+          menu_has_label(app->popup, "Icon size") &&
+          menu_has_label(app->popup, "Mount"),
+          "drawing the global bar preserves the desktop context menu and height");
+    check(app->gbar.count >= 3,
+          "drawing the global bar publishes the focused folder menus");
+
+    app->popup = NULL;
+    app->popup_sub = NULL;
+    app->popup_fl = NULL;
+    app->press.down = 1;
+    app->press.menu = 0;
+    app->press.folder = desktop_folder(app);
+    app->press.window = NULL;
+    app->press.row = -1;
+    app->press.x = 10;
+    app->press.y = DESK_H - 10;
+    app->press.at = tiku_trk_now() - TIKU_TRK_CLICK_SPEED_US - 10000;
+    desktop_press_hold(app);
+    hold_h = app->popup_frame.h;
+    check(app->popup == &app->menus.window_ctx &&
+          app->popup_fl == desktop_folder(app),
+          "long press on the desktop records the desktop as popup owner");
+    desktop_draw_bars(app);
+    tiku_menu_measure(app->popup);
+    check(app->popup == &app->menus.window_ctx &&
+          app->popup->count == before_count &&
+          app->popup->height + 2 == hold_h,
+          "drawing the global bar preserves a long-press desktop menu");
+
+    app->popup = NULL;
+    app->popup_sub = NULL;
+    app->popup_fl = NULL;
+    app->gbar_open = 1;
+    desktop_draw_bars(app);
+    check(app->popup == app->gbar.menu[1],
+          "an open global bar menu stays bound to the global bar");
+
+    app->gbar_open = -1;
+    app->gbar.open = -1;
+    app->popup = NULL;
+    app->popup_sub = NULL;
+    app->popup_fl = NULL;
+    app->gbar_on = 0;
+    close_window(app, fl->win);
+}
+
 int
 main(void)
 {
@@ -256,6 +365,7 @@ main(void)
           "a window reusing the object is no folder's");
 
     embedded_decisions(app);
+    desktop_context_menu(app, a);
     for (i = 0; i < app->folder_count; i++) {
         tiku_trk_poseview_free(app->folders[i].view);
     }

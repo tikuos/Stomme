@@ -271,6 +271,7 @@ strip_menu(desktop_t *app, folder_t *tfl, tiku_window_t *w,
     app->bar_fl = NULL;
     app->bar_open = -1;
     app->menus.bar.open = -1;
+    app->popup_fl = tfl;
     app->popup = &app->menus.attributes;
     app->popup_sub = NULL;
     app->popup_frame = tiku_menu_place(app->popup, ev->x, ev->y,

@@ -221,10 +221,14 @@ desktop_press_hold(desktop_t *app)
         commit_rename(app, 1);    /* a mouse-opened menu commits (CW-029) */
         (void)tiku_trk_poseview_context_click(pfl->view, app->press.row);
         c = menu_ctx(app, pfl, 0u);
+        app->popup_fl = pfl;
         build_open_with(app, pfl);
         build_per_type(app, pfl);
         app->popup = tiku_trk_cwmenu_context(&app->menus,
                         (p != NULL) ? &p->model : NULL, &c);
+        app->bar_fl = NULL;
+        app->bar_open = -1;
+        app->menus.bar.open = -1;
         app->popup_sub = NULL;
         app->popup_frame = tiku_menu_place(app->popup, app->press.x,
             app->press.y, (tiku_rect_t){ 0, 0, app->surf->w,

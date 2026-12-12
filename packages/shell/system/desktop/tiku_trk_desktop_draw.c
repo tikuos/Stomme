@@ -927,37 +927,15 @@ desktop_draw_popup(desktop_t *app)
 }
 
 /**
- * @brief Rebuild the shared menu model for the folder that owns the open
- *        menu, and draw the global bar from the focused folder's published
- *        menus.
+ * @brief Draw the global bar from the focused folder's published menus, then
+ *        rebuild the shared menu model for the folder that owns any open
+ *        popup or per-window menu.
  */
 void
 desktop_draw_bars(desktop_t *app)
 {
-    /* Drawing another folder rebuilt the one shared menu model for that
-     * folder: rebuild it for the folder that owns the popup, before it is
-     * drawn or hit. */
-    if (app->bar_fl == NULL && app->bar_open < 0 && app->popup != NULL &&
-        app->popup_fl != NULL) {
-        tiku_trk_sc_ctx_t c;
+    int gbar_menu_open = (app->gbar_on == 1 && app->gbar_open >= 0);
 
-        build_open_with(app, app->popup_fl);
-        build_per_type(app, app->popup_fl);
-        c = menu_ctx(app, app->popup_fl, 0u);
-        tiku_trk_cwmenu_rebuild(&app->menus, &c);
-    }
-    if (app->bar_fl != NULL && app->bar_open >= 0) {
-        tiku_trk_sc_ctx_t c;
-
-        build_open_with(app, app->bar_fl);
-        build_per_type(app, app->bar_fl);
-        c = menu_ctx(app, app->bar_fl, 0u);
-        tiku_trk_cwmenu_rebuild(&app->menus, &c);
-        app->menus.bar.open = app->bar_open;
-        if (app->bar_open < app->menus.bar.count) {
-            app->popup = app->menus.bar.menu[app->bar_open];
-        }
-    }
     if (app->gbar_on == 1) {
         /* The focused folder's menus are rebuilt and published, and the
          * strip draws only what was published: the same data an
@@ -980,12 +958,36 @@ desktop_draw_bars(desktop_t *app)
         tiku_fill(app->surf, strip, TIKU_C_PANEL);
         tiku_hline(app->surf, strip.x, strip.y + strip.h - 1,
                         strip.w, tiku_tint(TIKU_C_PANEL, 1.40f));
-                tiku_menubar_draw(&app->gbar, app->surf, strip);
+        tiku_menubar_draw(&app->gbar, app->surf, strip);
         global_bar_status_draw(app, strip);
         if (app->gbar_open >= 0 && app->gbar_open < app->gbar.count) {
             app->popup = app->gbar.menu[app->gbar_open];
             app->popup_frame = tiku_menubar_panel(&app->gbar, strip,
                 (tiku_rect_t){ 0, 0, app->surf->w, app->surf->h });
+        }
+    }
+    /* Drawing another folder or publishing the focused folder's menus
+     * rebuilt the one shared menu model: rebuild it for the folder that owns
+     * an open popup or per-window menu before it is drawn or hit. */
+    if (!gbar_menu_open && app->bar_fl == NULL && app->bar_open < 0 &&
+        app->popup != NULL && app->popup_fl != NULL) {
+        tiku_trk_sc_ctx_t c;
+
+        build_open_with(app, app->popup_fl);
+        build_per_type(app, app->popup_fl);
+        c = menu_ctx(app, app->popup_fl, 0u);
+        tiku_trk_cwmenu_rebuild(&app->menus, &c);
+    }
+    if (!gbar_menu_open && app->bar_fl != NULL && app->bar_open >= 0) {
+        tiku_trk_sc_ctx_t c;
+
+        build_open_with(app, app->bar_fl);
+        build_per_type(app, app->bar_fl);
+        c = menu_ctx(app, app->bar_fl, 0u);
+        tiku_trk_cwmenu_rebuild(&app->menus, &c);
+        app->menus.bar.open = app->bar_open;
+        if (app->bar_open < app->menus.bar.count) {
+            app->popup = app->menus.bar.menu[app->bar_open];
         }
     }
 }

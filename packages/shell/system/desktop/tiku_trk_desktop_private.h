@@ -1443,6 +1443,7 @@ int tiku_shell_touch_fit(int x0, int x1, int y0, int y1);
 int tiku_shell_touch_keep(void);
 void tiku_shell_touch_revert(void);
 #endif
+void desktop_draw_bars(desktop_t *app);
 void desktop_focus_paint(desktop_t *app);
 void desktop_idle_work(desktop_t *app);
 void desktop_screenshot_tick(desktop_t *app);
