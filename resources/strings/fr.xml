@@ -49,6 +49,7 @@
   <string name="menu.graphics">Graphisme et conception</string>
   <string name="menu.audio">Audio</string>
   <string name="menu.utilities">Utilitaires</string>
+  <string name="menu.widgets">Widgets</string>
   <string name="menu.development">Développement</string>
   <string name="menu.device_tools">Outils pour appareils</string>
   <string name="menu.demos">Démonstrations</string>

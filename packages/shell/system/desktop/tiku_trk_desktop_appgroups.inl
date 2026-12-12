@@ -13,9 +13,9 @@
 
 /**
  * @brief The Deskbar group for manifest category @p category: device tools,
- *        programming (or development), documents, graphics, audio, demos,
- *        else applications.  The category places the row only; it does not
- *        change how the application runs.
+ *        programming (or development), documents, graphics, audio, widgets,
+ *        demos, else applications.  The category places the row only; it does
+ *        not change how the application runs.
  */
 static int installed_group(const char *category)
 {
@@ -27,6 +27,7 @@ static int installed_group(const char *category)
     if (!strcmp(category, "documents")) return TIKU_TRK_DB_GROUP_DOCUMENTS;
     if (!strcmp(category, "graphics")) return TIKU_TRK_DB_GROUP_GRAPHICS;
     if (!strcmp(category, "audio")) return TIKU_TRK_DB_GROUP_AUDIO;
+    if (!strcmp(category, "widgets")) return TIKU_TRK_DB_GROUP_WIDGETS;
     if (!strcmp(category, "demos")) return TIKU_TRK_DB_GROUP_DEMOS;
     return TIKU_TRK_DB_GROUP_APPS;
 }

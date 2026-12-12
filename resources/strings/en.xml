@@ -65,6 +65,7 @@
   <string name="menu.graphics">Graphics &amp; Design</string>
   <string name="menu.audio">Audio</string>
   <string name="menu.utilities">Utilities</string>
+  <string name="menu.widgets">Widgets</string>
   <string name="menu.development">Development</string>
   <string name="menu.device_tools">Device Tools</string>
   <string name="menu.demos">Demos</string>

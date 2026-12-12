@@ -226,8 +226,9 @@ static void categories(tiku_surface_t *s)
     /* The groups in the menu's order, Audio after Graphics & Design. */
     static const int order[] = {
         TIKU_TRK_DB_GROUP_DOCUMENTS, TIKU_TRK_DB_GROUP_GRAPHICS, TIKU_TRK_DB_GROUP_AUDIO,
-        TIKU_TRK_DB_GROUP_UTILITIES, TIKU_TRK_DB_GROUP_DEVELOPMENT,
-        TIKU_TRK_DB_GROUP_DEVICE_TOOLS, TIKU_TRK_DB_GROUP_DEMOS
+        TIKU_TRK_DB_GROUP_UTILITIES, TIKU_TRK_DB_GROUP_WIDGETS,
+        TIKU_TRK_DB_GROUP_DEVELOPMENT, TIKU_TRK_DB_GROUP_DEVICE_TOOLS,
+        TIKU_TRK_DB_GROUP_DEMOS
     };
     int seen = 0;
     for (int i = 0; i < db->leaf_count; i++) {

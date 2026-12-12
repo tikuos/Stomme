@@ -224,6 +224,7 @@ db_build_leaf(tiku_trk_deskbar_t *db)
             {TIKU_TRK_DB_GROUP_GRAPHICS, "menu.graphics"},
             {TIKU_TRK_DB_GROUP_AUDIO, "menu.audio"},
             {TIKU_TRK_DB_GROUP_UTILITIES, "menu.utilities"},
+            {TIKU_TRK_DB_GROUP_WIDGETS, "menu.widgets"},
             {TIKU_TRK_DB_GROUP_DEVELOPMENT, "menu.development"},
             {TIKU_TRK_DB_GROUP_DEVICE_TOOLS, "menu.device_tools"},
             {TIKU_TRK_DB_GROUP_DEMOS, "menu.demos"}
