@@ -99,6 +99,10 @@
   <string name="prefs.deskbar.auto_raise">Auto-raise</string>
   <string name="prefs.deskbar.auto_hide">Auto-hide</string>
   <string name="prefs.deskbar.dock_location">Dock location</string>
+  <string name="prefs.deskbar.location">Location</string>
+  <string name="prefs.deskbar.options">Options</string>
+  <string name="prefs.deskbar.on_top">On top</string>
+  <string name="prefs.deskbar.clock">Clock</string>
   <string name="prefs.deskbar.dock_n">Dock: %d</string>
   <string name="prefs.deskbar.edit_in_tracker">Edit in File Manager…</string>
 

@@ -3,11 +3,8 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * tiku_trk_deskbar_prefs_window.h - the Deskbar preferences window.
- *
- * A row per setting, a monitor that picks the dock, and the Defaults,
- * Revert and Edit in TikuTracker buttons.  A change to a row is applied to
- * the bar and saved at once.
+ * tiku_trk_deskbar_prefs_window.h - the Deskbar preferences window:
+ * dock placement, icon size and visibility tiles.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -18,8 +15,8 @@
 #include "tiku_trk_deskbar_prefs.h"
 #include "tiku_window.h"
 
-#define TIKU_TRK_DB_PREFS_W 470    /**< the window's frame width */
-#define TIKU_TRK_DB_PREFS_H 580    /**< the window's frame height */
+#define TIKU_TRK_DB_PREFS_W 430    /**< the window's frame width */
+#define TIKU_TRK_DB_PREFS_H 340    /**< nominal window height */
 
 /** @brief Opens @p path, the menu folder, in a Tracker window. */
 typedef void (*tiku_trk_deskbar_prefs_open_fn)(void *context,
@@ -41,7 +38,8 @@ typedef struct {
     char menu_dir[TIKU_PATH_MAX];     /**< the Deskbar's menu folder */
     tiku_trk_deskbar_prefs_open_fn open_path;  /**< opens menu_dir */
     void *open_context;
-    tiku_press_t press;     /**< 1 Defaults, 2 Revert, 3 the menu folder */
+    tiku_trk_db_dock_t opened_dock;   /**< dock when the window opened */
+    tiku_press_t press;               /**< armed tile or action button */
 } tiku_trk_deskbar_prefs_window_t;
 
 /**
