@@ -3,16 +3,14 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * tiku_trk_fonts_window.c - the Fonts preferences window: the family list,
- * the size stepper, a sample of the face, and Defaults, Revert and Done,
- * laid out as grouped boxes over the shared dialog controls.
+ * tiku_trk_fonts_window.c - the Fonts preferences window: family and size
+ * tiles, a live specimen card, and Defaults and Revert.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #include "tiku_font.h"
-#include "tiku_list_paint.h"
-#include "tiku_preferences_layout.h"
+#include "tiku_gfx.h"
 #include "tiku_strings.h"
 #include "tiku_text_layout_paint.h"
 #include "tiku_trk_deskbar_prefs.h"
@@ -21,114 +19,201 @@
 #include <stdio.h>
 #include <string.h>
 
-enum { FAMILY = 1, MINUS, PLUS, DEFAULTS, REVERT, DONE };
+#define PAD 12
+#define GAP 6
+#define FAMILY_PAGE 4
+#define SIZE_COUNT 4
+
+static const int font_sizes[SIZE_COUNT] = { 10, 12, 14, 16 };
+
+enum {
+    FAMILY_TILE = 1,
+    SIZE_TILE = FAMILY_TILE + FAMILY_PAGE,
+    FAMILY_PREV = SIZE_TILE + SIZE_COUNT,
+    FAMILY_NEXT,
+    DEFAULTS,
+    REVERT
+};
+
 typedef struct {
-    tiku_rect_t family, list, size, minus, number, plus, preview, paper;
-    tiku_rect_t help, defaults, revert, done;
+    tiku_rect_t families, prev, next, sizes, preview, status, defaults, revert;
 } font_layout_t;
 
-/**
- * @brief The panel's body height, from the face alone; the family list
- *        scrolls.
- */
-static int body_height(void)
-{ return 300 + 7 * tiku_font_plain()->height; }
-
-/**
- * @brief Where every control sits in the content @p c, read by the drawing
- *        and the input alike at every face size.
- */
-static font_layout_t layout(tiku_rect_t c)
+/** @brief Lay out the family tiles, size tiles, specimen card and buttons. */
+static font_layout_t
+panel_layout(tiku_rect_t content, int has_status)
 {
-    font_layout_t l;
-    int fh = tiku_font_plain()->height, bh = tiku_ui_button_h();
-    int top = c.y + fh + 34, left = 216;
-    int bottom = c.y + c.h - bh - (18 - TIKU_WINDOW_BORDER);
-    l.family = (tiku_rect_t){c.x + 18, top, left, bottom - top - 72};
-    l.list = tiku_preferences_group_body(l.family);
-    l.size = (tiku_rect_t){c.x + left + 34, top, c.w - left - 52, bh + fh + 42};
-    tiku_rect_t inner = tiku_preferences_group_body(l.size);
-    l.minus = (tiku_rect_t){inner.x, inner.y, 42, bh};
-    l.plus = (tiku_rect_t){inner.x + inner.w - 42, inner.y, 42, bh};
-    l.number = (tiku_rect_t){l.minus.x + 50, inner.y, inner.w - 100, bh};
-    l.preview = (tiku_rect_t){l.size.x, l.size.y + l.size.h + 16,
-        l.size.w, l.family.y + l.family.h - l.size.y - l.size.h - 16};
-    l.paper = tiku_preferences_group_body(l.preview);
-    l.help = (tiku_rect_t){c.x + 18, l.family.y + l.family.h + 14,
-        c.w - 36, 2 * (fh + 3)};
-    tiku_preferences_action_t leading = {tiku_str("button.defaults"), 112};
-    tiku_preferences_action_t trailing[] = {
-        {tiku_str("button.revert"), 100}, {tiku_str("prefs.fonts.done"), 88}
+    font_layout_t r;
+    int bold = tiku_font_bold()->height;
+    int plain = tiku_font_plain()->height;
+    int tile_h = 34 + plain + 8;
+    int btn_h = tiku_ui_button_h();
+    int x = content.x + PAD;
+    int width = content.w - 2 * PAD;
+    int y = content.y + PAD + bold + 4;
+
+    r.prev = (tiku_rect_t){ x + width - 48, content.y + PAD - 2, 22, bold + 4 };
+    r.next = (tiku_rect_t){ x + width - 22, content.y + PAD - 2, 22, bold + 4 };
+    r.families = (tiku_rect_t){ x, y, width, tile_h };
+    y += r.families.h + PAD + bold + 4;
+    r.sizes = (tiku_rect_t){ x, y, width, tile_h };
+    y += r.sizes.h + PAD + bold + 4;
+    r.preview = (tiku_rect_t){ x, y, width, bold + plain + 20 };
+    y += r.preview.h + (has_status ? 6 : PAD);
+    r.status = (tiku_rect_t){ x, y, width, has_status ? plain + 4 : 0 };
+    if (has_status) {
+        y += r.status.h + 6;
+    }
+    r.defaults = (tiku_rect_t){
+        x, y, tiku_ui_button_w(tiku_str("button.defaults"), 95), btn_h
     };
-    tiku_rect_t buttons[2];
-    tiku_preferences_actions((tiku_rect_t){c.x + 18, bottom, c.w - 36, bh},
-        &leading, trailing, 2, 12, &l.defaults, buttons);
-    l.revert = buttons[0]; l.done = buttons[1];
-    return l;
+    r.revert = (tiku_rect_t){
+        x + r.defaults.w + GAP, y,
+        tiku_ui_button_w(tiku_str("button.revert"), 90), btn_h
+    };
+    return r;
 }
 
-/** @brief The frame's height: the body, the title tab and the border. */
-static int window_height(void)
-{ return body_height() + tiku_window_tab_h() + TIKU_WINDOW_BORDER; }
-
-/**
- * @brief Fit the window's height to the face, keeping its top-left corner
- *        in place.
- */
-static void refit(tiku_trk_fonts_window_t *p)
+/** @brief Divide a row into equal hit targets separated by gutters. */
+static tiku_rect_t
+cell(tiku_rect_t row, int i, int count)
 {
-    if (!p->window || !p->window->open) return;
-    tiku_rect_t old = p->window->frame, frame = old;
-    frame.h = window_height();
-    frame.w = TIKU_TRK_FONTS_W;
-    frame = tiku_trk_deskbar_fit_panel(p->deskbar, p->screen_w, p->screen_h, frame);
-    if (memcmp(&frame, &old, sizeof frame) != 0) {
-        p->window->frame = frame;
-        if (p->dirty) *p->dirty = 1;
+    int stride = row.w + GAP;
+    int x = stride * i / count;
+
+    return (tiku_rect_t){
+        row.x + x, row.y, stride * (i + 1) / count - x - GAP, row.h
+    };
+}
+
+/** @brief Centre a rectangle of the requested dimensions inside @p box. */
+static tiku_rect_t
+center(tiku_rect_t box, int w, int h)
+{
+    return (tiku_rect_t){
+        box.x + (box.w - w) / 2, box.y + (box.h - h) / 2, w, h
+    };
+}
+
+/** @brief Whether (@p x, @p y) lies within @p r. */
+static int
+inside(tiku_rect_t r, int x, int y)
+{
+    return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+}
+
+/** @brief Request a desktop repaint when a dirty flag is bound. */
+static void
+redraw(tiku_trk_fonts_window_t *p)
+{
+    if (p->dirty != NULL) {
+        *p->dirty = 1;
     }
 }
 
-/**
- * @brief Give the dialog its controls at their layout rectangles, each
- *        enabled when it can act; the drawing and the hit testing both read
- *        them.
- */
-static void controls(tiku_trk_fonts_window_t *p, font_layout_t l)
+/** @brief Return the current save status message, or "". */
+static const char *
+status_text(const tiku_trk_fonts_window_t *p)
 {
-    tiku_dialog_begin(&p->dialog, DONE, DONE);
-    tiku_dialog_add(&p->dialog, FAMILY, l.list, TIKU_DIALOG_INPUT,
-                    p->offer.count > 0);
-    tiku_dialog_add(&p->dialog, MINUS, l.minus, TIKU_DIALOG_BUTTON,
-        p->model.value.size > TIKU_TRK_FONT_MIN);
-    tiku_dialog_add(&p->dialog, PLUS, l.plus, TIKU_DIALOG_BUTTON,
-        p->model.value.size < TIKU_TRK_FONT_MAX);
-    tiku_dialog_add(&p->dialog, DEFAULTS, l.defaults, TIKU_DIALOG_BUTTON,
-        tiku_trk_fontprefs_defaultable(&p->model));
-    tiku_dialog_add(&p->dialog, REVERT, l.revert, TIKU_DIALOG_BUTTON,
-        tiku_trk_fontprefs_revertable(&p->model));
-    tiku_dialog_add(&p->dialog, DONE, l.done, TIKU_DIALOG_BUTTON, 1);
-    tiku_dialog_end(&p->dialog);
+    const char *s = p->save_status ? p->save_status(p->save_context) : "";
+
+    return (s != NULL) ? s : "";
 }
 
-/**
- * @brief Save the font preferences, apply them through the Deskbar's
- *        settings, put a dropped-in family in force, and refit the window.
- */
+/** @brief How many family tiles are visible on the current page. */
+static int
+visible_families(const tiku_trk_fonts_window_t *p)
+{
+    int left = p->offer.count - p->page;
+
+    if (left <= 0) {
+        return 0;
+    }
+    return left < FAMILY_PAGE ? left : FAMILY_PAGE;
+}
+
+/** @brief Keep the leading edge reachable when a frame exceeds the space. */
+static int
+fit_origin(int position, int start, int space, int size)
+{
+    if (position > start + space - size) {
+        position = start + space - size;
+    }
+    return position < start ? start : position;
+}
+
+/** @brief Compute the frame that fits the current controls and work area. */
+static tiku_rect_t
+fitted_frame(const tiku_trk_fonts_window_t *p, const tiku_rect_t *previous)
+{
+    tiku_rect_t area = tiku_trk_deskbar_work_area(
+        p->deskbar, p->screen_w, p->screen_h);
+    int has_status = status_text(p)[0] != '\0';
+    font_layout_t r = panel_layout(
+        (tiku_rect_t){ 0, 0, TIKU_TRK_FONTS_W - TIKU_WINDOW_BORDER * 2, 0 },
+        has_status);
+    tiku_rect_t frame;
+
+    if (area.w <= 0 || area.h <= 0) {
+        area = (tiku_rect_t){ 0, 0, p->screen_w, p->screen_h };
+    }
+    frame.h = r.defaults.y + r.defaults.h + PAD + tiku_window_tab_h() +
+              TIKU_WINDOW_BORDER;
+    frame.w = area.w < TIKU_TRK_FONTS_W ? area.w : TIKU_TRK_FONTS_W;
+    if (frame.h > area.h) {
+        frame.h = area.h;
+    }
+    frame.x = previous != NULL ? previous->x : area.x + (area.w - frame.w) / 2;
+    frame.y = previous != NULL ? previous->y : area.y + (area.h - frame.h) / 3;
+    frame.x = fit_origin(frame.x, area.x, area.w, frame.w);
+    frame.y = fit_origin(frame.y, area.y, area.h, frame.h);
+    return frame;
+}
+
+/** @brief Refit after the font size, status line or work area changes. */
+static void
+refit(tiku_trk_fonts_window_t *p)
+{
+    tiku_rect_t old, frame;
+
+    if (p->window == NULL || !p->window->open) {
+        return;
+    }
+    old = p->window->frame;
+    frame = fitted_frame(p, &old);
+    if (old.x != frame.x || old.y != frame.y ||
+        old.w != frame.w || old.h != frame.h) {
+        p->window->frame = frame;
+        redraw(p);
+    }
+}
+
+/** @brief Keep the active family visible on the current page. */
+static void
+reveal_chosen(tiku_trk_fonts_window_t *p)
+{
+    int chosen = tiku_trk_fontprefs_chosen(&p->model, &p->offer);
+
+    if (chosen < 0) {
+        p->page = 0;
+        return;
+    }
+    p->page = (chosen / FAMILY_PAGE) * FAMILY_PAGE;
+}
+
+/** @brief Save the font settings, apply them through the Deskbar, and refit. */
 static void
 apply(tiku_trk_fonts_window_t *controller)
 {
-    if (controller->submit_save) {
-        (void)controller->submit_save(controller->save_context);
-        if (controller->dirty) *controller->dirty = 1;
-        return;
-    }
     tiku_trk_deskbar_prefs_t record;
 
+    if (controller->submit_save != NULL) {
+        (void)controller->submit_save(controller->save_context);
+        redraw(controller);
+        return;
+    }
     (void)tiku_trk_fontprefs_save(&controller->model, controller->store);
     (void)tiku_store_flush(controller->store);
-    /* Applied through the Deskbar, which holds the settings everything
-     * else is applied from; a stale copy there would put the old face
-     * back on its next change. */
     tiku_trk_deskbar_prefs_init(&record);
     if (controller->store != NULL) {
         (void)tiku_trk_deskbar_prefs_load(&record, controller->store);
@@ -137,146 +222,301 @@ apply(tiku_trk_fonts_window_t *controller)
         record.value.font_size = controller->model.value.size;
     }
     tiku_trk_deskbar_apply_settings(controller->deskbar, &record.value);
-    /* Last, because the Deskbar's apply puts a baked family in force and
-     * a dropped-in family must override it. */
     tiku_trk_fontprefs_apply(&controller->model);
     refit(controller);
-    if (controller->dirty != NULL) {
-        *controller->dirty = 1;
-    }
+    redraw(controller);
 }
 
-/** @brief The name of the family on @p row, for the list; "" past the end. */
-static const char *family_name(void *ctx, int row)
+/** @brief Place the section heading directly above its control row. */
+static void
+heading(tiku_surface_t *s, tiku_rect_t row, const char *label)
 {
-    tiku_trk_fonts_window_t *p = ctx;
-    return row >= 0 && row < p->offer.count ? p->offer.name[row] : "";
+    const tiku_font_t *bold = tiku_font_bold();
+
+    tiku_text(s, bold, row.x, row.y - 4 - bold->height + bold->ascent,
+              label, TIKU_C_TEXT);
 }
 
-/** @brief Draw the buttons, each disabled, focused or pressed as the
- *         dialog says. */
-static void buttons_draw(tiku_trk_fonts_window_t *p, tiku_surface_t *s)
+/** @brief Draw the selection border and pressed face of a choice tile. */
+static void
+tile(tiku_surface_t *s, tiku_rect_t r, int selected, int held)
 {
-    const char *labels[] = {"", "", "-", "+", tiku_str("button.defaults"),
-        tiku_str("button.revert"), tiku_str("prefs.fonts.done")};
-    for (int i = 0; i < p->dialog.count; i++) {
-        const tiku_dialog_control_t *c = &p->dialog.control[i];
-        if (c->id == FAMILY) continue;
-        unsigned flags = c->enabled ? 0 : TIKU_S_DISABLED;
-        if (tiku_dialog_focused(&p->dialog, c->id)) flags |= TIKU_S_FOCUS;
-        if (tiku_dialog_pressed(&p->dialog, c->id)) flags |= TIKU_S_PRESSED;
-        tiku_ui_button(s, c->rect, labels[c->id], flags);
-    }
+    tiku_fill(s, r, selected ? TIKU_C_SELECT : TIKU_C_PANEL);
+    tiku_frame(s, r, selected ? TIKU_C_FOCUS
+                              : tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2));
+    tiku_fill(s, tiku_inset(r, 3), held ? TIKU_C_PANEL : TIKU_C_DOC);
 }
 
-/**
- * @brief Draw the panel: the family list, the size stepper, a sample of the
- *        face, the help text and the buttons, refitting the window first.
- */
-static void draw(tiku_window_t *window, tiku_surface_t *s,
-                 tiku_rect_t content, void *ctx)
+/** @brief Draw a typographic specimen glyph for family slot @p index. */
+static void
+draw_family_glyph(tiku_surface_t *s, tiku_rect_t art, int index, int dropped)
 {
-    tiku_trk_fonts_window_t *p = ctx;
-    refit(p); content = tiku_window_content(window);
-    font_layout_t l = layout(content);
-    controls(p, l);
-    tiku_fill(s, content, TIKU_C_PANEL);
-    tiku_text_line_draw(s, (tiku_rect_t){content.x + 18, content.y + 8,
-        content.w - 36, tiku_font_plain()->height + 12},
-        TIKU_MEASURE_PLAIN, tiku_str("prefs.fonts.subtitle"), TIKU_C_TEXT);
-    tiku_ui_group(s, l.family, tiku_str("prefs.fonts.family"));
-    tiku_ui_group(s, l.size, tiku_str("prefs.fonts.size"));
-    tiku_ui_group(s, l.preview, tiku_str("prefs.fonts.preview"));
-    tiku_fill(s, l.list, TIKU_C_DOC);
-    tiku_frame(s, l.list, tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2));
-    tiku_list_set_count(&p->families, p->offer.count);
-    tiku_list_draw(&p->families, s, l.list, family_name, p);
-    if (tiku_dialog_focused(&p->dialog, FAMILY))
-        tiku_frame(s, l.list, TIKU_C_SELECT);
-    char number[24];
-    snprintf(number, sizeof number, "%d px", p->model.value.size);
-    tiku_text_centered(s, tiku_font_plain(), l.number, number, TIKU_C_TEXT);
-    tiku_fill(s, l.paper, TIKU_C_DOC);
-    tiku_frame(s, l.paper, tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2));
-    tiku_rect_t title = {l.paper.x + 12, l.paper.y + 8, l.paper.w - 24,
-                         tiku_font_bold()->height + 10};
-    tiku_text_line_draw(s, title, TIKU_MEASURE_BOLD,
-        tiku_str("prefs.fonts.sample_title"), TIKU_C_TEXT);
-    tiku_text_block_draw(s, (tiku_rect_t){title.x, title.y + title.h + 8,
-        title.w, l.paper.h - title.h - 28}, TIKU_MEASURE_PLAIN,
-        tiku_str("prefs.fonts.sample_body"), TIKU_C_TEXT, 3);
-    const char *status = p->save_status ? p->save_status(p->save_context) : "";
-    tiku_text_block_draw(s, l.help, TIKU_MEASURE_PLAIN,
-                         status && *status ? status
-                                           : tiku_str("prefs.fonts.help"),
-                         TIKU_C_TEXT, 3);
-    buttons_draw(p, s);
-}
+    tiku_rect_t g = center(art, 34, 22);
+    tiku_rgb_t ink = TIKU_C_TEXT;
+    int ax = g.x + 2;
+    int ay = g.y + 3;
 
-/**
- * @brief Carry out a button: Done closes the window; the size steps,
- *        Defaults and Revert are applied, and the list then selects and
- *        reveals the chosen family.
- */
-static void activate(tiku_trk_fonts_window_t *p, int command)
-{
-    int changed = 0;
-    if (command == DONE) { tiku_trk_fonts_window_close(p); return; }
-    if (command == MINUS || command == PLUS)
-        changed = tiku_trk_fontprefs_step_size(&p->model, command == PLUS);
-    if (command == DEFAULTS) {
-        tiku_trk_fontprefs_defaults(&p->model); changed = 1;
-    }
-    if (command == REVERT) {
-        tiku_trk_fontprefs_revert(&p->model); changed = 1;
-    }
-    if (changed) apply(p);
-    tiku_list_select_only(&p->families,
-        tiku_trk_fontprefs_chosen(&p->model, &p->offer));
-    tiku_list_reveal(&p->families,
-        layout(tiku_window_content(p->window)).list);
-}
+    if (dropped) {
+        /* Custom font file badge. */
+        tiku_rect_t card = center(art, 28, 22);
 
-/**
- * @brief A key moves the focused family list, a button acts on a release
- *        over it, a press on the list picks a family, and the wheel scrolls
- *        the list.
- * @return 1 when taken.
- */
-static int event(tiku_window_t *window, const tiku_event_t *ev, void *ctx)
-{
-    tiku_trk_fonts_window_t *p = ctx;
-    font_layout_t l = layout(tiku_window_content(window));
-    controls(p, l);
-    /* Keys with Cmd or Option, Tab, Escape and Return do not reach the
-     * list: Cmd-A would pick the first family and redraw the desktop in
-     * it.  The dialog gives Return and Escape to Done. */
-    if (p->dialog.focus == FAMILY && ev->type == TIKU_EVENT_KEY_DOWN &&
-        !(ev->modifiers & (TIKU_MOD_CMD | TIKU_MOD_OPTION)) &&
-        ev->key != TIKU_KEY_TAB && ev->key != TIKU_KEY_ESCAPE &&
-        ev->key != TIKU_KEY_RETURN) {
-        tiku_list_key(&p->families, ev->key, ev->modifiers, l.list);
-        if (tiku_trk_fontprefs_choose(&p->model, &p->offer,
-                                      p->families.cursor)) apply(p);
-        if (p->dirty) *p->dirty = 1;
-        return 1;
+        tiku_fill(s, card, TIKU_C_PANEL);
+        tiku_frame(s, card, ink);
+        (void)tiku_text_centered(s, tiku_font_at(16), card, "Aa", ink);
+        return;
     }
-    tiku_dialog_result_t result = tiku_dialog_event(&p->dialog, ev);
-    if (result.activated != TIKU_DIALOG_NONE) activate(p, result.activated);
-    if (ev->type == TIKU_EVENT_POINTER_DOWN && ev->button == 1) {
-        int row = tiku_list_at(&p->families, l.list, ev->x, ev->y);
-        if (row >= 0) {
-            tiku_list_select_only(&p->families, row);
-            if (tiku_trk_fontprefs_choose(&p->model, &p->offer, row)) apply(p);
-            result.taken = 1;
+    if (index == 2) {
+        /* Monospace specimen with an amber block cursor. */
+        tiku_rect_t badge = center(art, 34, 20);
+        tiku_rect_t text = { badge.x + 2, badge.y, badge.w - 10, badge.h };
+
+        tiku_fill(s, badge, TIKU_C_PANEL);
+        tiku_frame(s, badge, tiku_dim(ink, TIKU_C_PANEL));
+        (void)tiku_text_centered(s, tiku_font_mono(0), text, "Aa", ink);
+        tiku_fill(s, (tiku_rect_t){ badge.x + badge.w - 8, badge.y + 3, 5, 14 },
+                  TIKU_C_TAB);
+        return;
+    }
+    /* Geometric 'A' for Sans (0) or serifed 'A' with feet and cap for Serif (1). */
+    for (int row = 0; row < 16; row++) {
+        int spread = (row * 6) / 15;
+        int lx = ax + 7 - spread;
+        int rx = ax + 8 + spread;
+
+        tiku_fill(s, (tiku_rect_t){ lx, ay + row, 2, 1 }, ink);
+        tiku_fill(s, (tiku_rect_t){ rx, ay + row, 2, 1 }, ink);
+    }
+    tiku_fill(s, (tiku_rect_t){ ax + 4, ay + 10, 9, 2 }, ink);
+    if (index == 1) {
+        tiku_hline(s, ax + 5, ay, 7, ink);
+        tiku_fill(s, (tiku_rect_t){ ax - 1, ay + 15, 6, 2 }, ink);
+        tiku_fill(s, (tiku_rect_t){ ax + 12, ay + 15, 6, 2 }, ink);
+    }
+    /* Companion lowercase 'a'. */
+    {
+        int bx = ax + 20;
+        int by = ay + 5;
+
+        tiku_fill(s, (tiku_rect_t){ bx + 1, by, 7, 2 }, ink);
+        tiku_fill(s, (tiku_rect_t){ bx + 7, by + 1, 2, 10 }, ink);
+        tiku_fill(s, (tiku_rect_t){ bx + 1, by + 5, 7, 2 }, ink);
+        tiku_fill(s, (tiku_rect_t){ bx, by + 6, 2, 4 }, ink);
+        tiku_fill(s, (tiku_rect_t){ bx + 1, by + 9, 7, 2 }, ink);
+        if (index == 1) {
+            tiku_fill(s, (tiku_rect_t){ bx + 7, by + 9, 4, 2 }, ink);
         }
     }
-    if (ev->type == TIKU_EVENT_WHEEL) {
-        tiku_list_scroll_to(&p->families, p->families.top + ev->dy * 3, l.list);
-        result.taken = 1;
+}
+
+/** @brief Draw the family tiles, size tiles, specimen card and buttons. */
+static void
+draw(tiku_window_t *window, tiku_surface_t *s, tiku_rect_t content, void *ctx)
+{
+    tiku_trk_fonts_window_t *p = ctx;
+    const tiku_font_t *plain = tiku_font_plain();
+    const tiku_font_t *bold = tiku_font_bold();
+    const char *status = status_text(p);
+    int chosen = tiku_trk_fontprefs_chosen(&p->model, &p->offer);
+    int shown = visible_families(p);
+    char heading_buf[64], num[16];
+    font_layout_t r;
+
+    refit(p);
+    content = tiku_window_content(window);
+    r = panel_layout(content, status[0] != '\0');
+    tiku_fill(s, content, TIKU_C_PANEL);
+
+    heading(s, r.families, tiku_str("prefs.fonts.family"));
+    if (p->offer.count > FAMILY_PAGE) {
+        tiku_ui_button(s, r.prev, "<",
+                       (p->page > 0 ? 0u : TIKU_S_DISABLED) |
+                           (tiku_press_held(&p->press, FAMILY_PREV)
+                                ? TIKU_S_PRESSED : 0u));
+        tiku_ui_button(s, r.next, ">",
+                       (p->page + FAMILY_PAGE < p->offer.count
+                            ? 0u : TIKU_S_DISABLED) |
+                           (tiku_press_held(&p->press, FAMILY_NEXT)
+                                ? TIKU_S_PRESSED : 0u));
     }
-    if (result.taken && p->dirty) *p->dirty = 1;
-    return result.taken;
+    for (int i = 0; i < shown; i++) {
+        int idx = p->page + i;
+        tiku_rect_t box = cell(r.families, i, shown);
+        tiku_rect_t in = tiku_inset(box, 3);
+        tiku_rect_t art = { in.x, in.y + 1, in.w, 33 };
+        tiku_rect_t text = { in.x + 2, in.y + 34, in.w - 4, plain->height + 2 };
+
+        tile(s, box, idx == chosen,
+             tiku_press_held(&p->press, FAMILY_TILE + i));
+        draw_family_glyph(s, art, idx, p->offer.dropped[idx]);
+        (void)tiku_text_centered(s, plain, text, p->offer.name[idx],
+                                 TIKU_C_TEXT);
+    }
+
+    snprintf(heading_buf, sizeof heading_buf, "%s (%d px)",
+             tiku_str("prefs.fonts.size"), p->model.value.size);
+    heading(s, r.sizes, heading_buf);
+    for (int i = 0; i < SIZE_COUNT; i++) {
+        tiku_rect_t box = cell(r.sizes, i, SIZE_COUNT);
+        tiku_rect_t in = tiku_inset(box, 3);
+        tiku_rect_t art = { in.x, in.y + 1, in.w, 33 };
+        tiku_rect_t text = { in.x + 2, in.y + 34, in.w - 4, plain->height + 2 };
+
+        tile(s, box, p->model.value.size == font_sizes[i],
+             tiku_press_held(&p->press, SIZE_TILE + i));
+        (void)tiku_text_centered(s, tiku_font_at(font_sizes[i]), art, "Aa",
+                                 TIKU_C_TEXT);
+        snprintf(num, sizeof num, "%d", font_sizes[i]);
+        (void)tiku_text_centered(s, plain, text, num, TIKU_C_TEXT);
+    }
+
+    heading(s, r.preview, tiku_str("prefs.fonts.preview"));
+    tiku_fill(s, r.preview, TIKU_C_DOC);
+    tiku_frame(s, r.preview, tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2));
+    {
+        tiku_rect_t title = { r.preview.x + 10, r.preview.y + 6,
+                              r.preview.w - 20, bold->height + 2 };
+        tiku_rect_t body = { title.x, title.y + title.h + 4,
+                             title.w, plain->height + 2 };
+
+        tiku_text_line_draw(s, title, TIKU_MEASURE_BOLD,
+                            tiku_str("prefs.fonts.sample_title"), TIKU_C_TEXT);
+        tiku_text_line_draw(s, body, TIKU_MEASURE_PLAIN,
+                            tiku_str("prefs.fonts.sample_body"), TIKU_C_TEXT);
+    }
+
+    if (status[0] != '\0') {
+        tiku_text_line_draw(s, r.status, TIKU_MEASURE_PLAIN, status,
+                            TIKU_C_TEXT);
+    }
+
+    tiku_ui_button(s, r.defaults, tiku_str("button.defaults"),
+                   (tiku_trk_fontprefs_defaultable(&p->model)
+                        ? 0u : TIKU_S_DISABLED) |
+                       (tiku_press_held(&p->press, DEFAULTS)
+                            ? TIKU_S_PRESSED : 0u));
+    tiku_ui_button(s, r.revert, tiku_str("button.revert"),
+                   (tiku_trk_fontprefs_revertable(&p->model)
+                        ? 0u : TIKU_S_DISABLED) |
+                       (tiku_press_held(&p->press, REVERT)
+                            ? TIKU_S_PRESSED : 0u));
+}
+
+/** @brief Identify the tile or button under (@p x, @p y), or 0. */
+static int
+hit_control(tiku_trk_fonts_window_t *p, tiku_rect_t content, int x, int y)
+{
+    font_layout_t r = panel_layout(content, status_text(p)[0] != '\0');
+    int shown = visible_families(p);
+
+    if (p->offer.count > FAMILY_PAGE) {
+        if (inside(r.prev, x, y) && p->page > 0) {
+            return FAMILY_PREV;
+        }
+        if (inside(r.next, x, y) && p->page + FAMILY_PAGE < p->offer.count) {
+            return FAMILY_NEXT;
+        }
+    }
+    for (int i = 0; i < shown; i++) {
+        if (inside(cell(r.families, i, shown), x, y)) {
+            return FAMILY_TILE + i;
+        }
+    }
+    for (int i = 0; i < SIZE_COUNT; i++) {
+        if (inside(cell(r.sizes, i, SIZE_COUNT), x, y)) {
+            return SIZE_TILE + i;
+        }
+    }
+    if (inside(r.defaults, x, y) && tiku_trk_fontprefs_defaultable(&p->model)) {
+        return DEFAULTS;
+    }
+    if (inside(r.revert, x, y) && tiku_trk_fontprefs_revertable(&p->model)) {
+        return REVERT;
+    }
+    return 0;
+}
+
+/** @brief Apply the control chosen on pointer release or key press. */
+static void
+activate(tiku_trk_fonts_window_t *p, int id)
+{
+    if (id >= FAMILY_TILE && id < FAMILY_TILE + FAMILY_PAGE) {
+        int idx = p->page + (id - FAMILY_TILE);
+
+        if (tiku_trk_fontprefs_choose(&p->model, &p->offer, idx)) {
+            apply(p);
+        }
+        return;
+    }
+    if (id >= SIZE_TILE && id < SIZE_TILE + SIZE_COUNT) {
+        int want = font_sizes[id - SIZE_TILE];
+
+        if (p->model.value.size != want) {
+            p->model.value.size = want;
+            apply(p);
+        }
+        return;
+    }
+    if (id == FAMILY_PREV && p->page > 0) {
+        p->page -= FAMILY_PAGE;
+        if (p->page < 0) { p->page = 0; }
+        redraw(p);
+        return;
+    }
+    if (id == FAMILY_NEXT && p->page + FAMILY_PAGE < p->offer.count) {
+        p->page += FAMILY_PAGE;
+        redraw(p);
+        return;
+    }
+    if (id == DEFAULTS) {
+        tiku_trk_fontprefs_defaults(&p->model);
+        reveal_chosen(p);
+        apply(p);
+        return;
+    }
+    if (id == REVERT) {
+        tiku_trk_fontprefs_revert(&p->model);
+        reveal_chosen(p);
+        apply(p);
+    }
+}
+
+/** @brief Arm controls on press, apply on release, and close on Escape. */
+static int
+event(tiku_window_t *window, const tiku_event_t *ev, void *ctx)
+{
+    tiku_trk_fonts_window_t *p = ctx;
+    tiku_rect_t content = tiku_window_content(window);
+    int target;
+
+    if (ev->type == TIKU_EVENT_KEY_DOWN && ev->key == TIKU_KEY_ESCAPE) {
+        tiku_trk_fonts_window_close(p);
+        return 1;
+    }
+    target = hit_control(p, content, ev->x, ev->y);
+    if (ev->type == TIKU_EVENT_POINTER_DOWN) {
+        if (ev->button != 1 || target == 0) {
+            return 0;
+        }
+        (void)tiku_press_arm(&p->press, target);
+        redraw(p);
+        return 1;
+    }
+    if (ev->type == TIKU_EVENT_POINTER_MOVE) {
+        if (tiku_press_track(&p->press, target)) {
+            redraw(p);
+        }
+        return p->press.id != 0;
+    }
+    if (ev->type == TIKU_EVENT_POINTER_UP && p->press.id != 0) {
+        int id = tiku_press_release(&p->press, target);
+
+        redraw(p);
+        if (id != 0) {
+            activate(p, id);
+        }
+        return 1;
+    }
+    return 0;
 }
 
 void
@@ -294,8 +534,6 @@ tiku_trk_fonts_window_init(tiku_trk_fonts_window_t *controller,
     controller->screen_h = screen_h;
     controller->dirty = dirty;
     tiku_trk_fontprefs_init(&controller->model);
-    tiku_dialog_init(&controller->dialog);
-    tiku_list_init(&controller->families, 1);
 }
 
 void
@@ -305,10 +543,8 @@ tiku_trk_fonts_window_close(tiku_trk_fonts_window_t *controller)
         tiku_workspace_close(controller->workspace, controller->window);
     }
     controller->window = NULL;
-    tiku_dialog_init(&controller->dialog);
-    if (controller->dirty != NULL) {
-        *controller->dirty = 1;
-    }
+    controller->press = (tiku_press_t){ 0 };
+    redraw(controller);
 }
 
 void
@@ -323,40 +559,23 @@ tiku_trk_fonts_window_open(tiku_trk_fonts_window_t *controller)
     tiku_rect_t frame;
 
     if (controller->window != NULL && controller->window->open) {
-        tiku_workspace_activate(controller->workspace,
-                                     controller->window);
+        tiku_workspace_activate(controller->workspace, controller->window);
         return;
     }
-    /* Read afresh: the Deskbar's preferences also change the size, and a
-     * stale model would put the old size back. */
     (void)tiku_trk_fontprefs_load(&controller->model, controller->store);
     tiku_trk_fontprefs_mark_opened(&controller->model);
-    /* The fonts folder is read on every open, so a face dropped in while
-     * the window was shut is offered. */
     (void)tiku_trk_fontprefs_offer(&controller->offer);
+    reveal_chosen(controller);
+    controller->press = (tiku_press_t){ 0 };
 
-    tiku_dialog_init(&controller->dialog);
-    tiku_list_init(&controller->families, 1);
-    tiku_list_set_count(&controller->families, controller->offer.count);
-    tiku_list_select_only(&controller->families,
-        tiku_trk_fontprefs_chosen(&controller->model, &controller->offer));
-    frame.w = TIKU_TRK_FONTS_W;
-    frame.h = window_height();
-    frame.x = (controller->screen_w - frame.w) / 2;
-    frame.y = (controller->screen_h - frame.h) / 3;
-    frame = tiku_trk_deskbar_fit_panel(controller->deskbar,
-        controller->screen_w, controller->screen_h, frame);
+    frame = fitted_frame(controller, NULL);
     controller->window = tiku_workspace_open(controller->workspace,
         tiku_str("title.fonts"), frame, draw, controller, NULL);
     if (controller->window != NULL) {
         tiku_window_set_size_controls(controller->window, 0, 0);
         tiku_window_set_handlers(controller->window, event, NULL, NULL);
-        tiku_list_reveal(&controller->families,
-            layout(tiku_window_content(controller->window)).list);
     }
-    if (controller->dirty != NULL) {
-        *controller->dirty = 1;
-    }
+    redraw(controller);
 }
 
 tiku_window_t *

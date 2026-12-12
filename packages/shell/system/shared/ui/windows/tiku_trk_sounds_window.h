@@ -3,12 +3,8 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * tiku_trk_sounds_window.h - the Sounds preferences: a row per moment
- * with its on/off, which sound it plays and a Test button, and one
- * volume under them.
- *
- * Every change is saved to the settings file and applied to the kit at
- * once; there is no OK button.
+ * tiku_trk_sounds_window.h - the Sounds preferences window: volume level
+ * with mute, event toggle tiles, and Defaults, Revert and Test.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -19,7 +15,7 @@
 #include "tiku_trk_soundprefs.h"
 #include "tiku_window.h"
 
-#define TIKU_TRK_SOUNDS_W 500    /**< the window's frame width */
+#define TIKU_TRK_SOUNDS_W 430    /**< the window's frame width */
 
 /** @brief Asks the shell to put up a file panel for @p event's sound. */
 typedef void (*tiku_trk_sounds_choose_fn)(void *context,
@@ -31,6 +27,7 @@ typedef struct {
     tiku_trk_sounds_choose_fn choose; /* the shell's file panel, or NULL */
     void             *choose_ctx;
     int               tracking;     /* the volume knob is held */
+    int               unmuted_volume; /* volume restored on unmute */
     char              path[512];    /* the file they are saved to, or "" */
     tiku_workspace_t *workspace;
     tiku_window_t    *window;
@@ -41,9 +38,7 @@ typedef struct {
     int               opened[TIKU_SOUND_EVENTS]; /* the enables at open */
     char              opened_clip[TIKU_SOUND_EVENTS][TIKU_TRK_PREF_TEXT_MAX];
     int               opened_volume;             /* the volume at open */
-    /* The button held: 3i+1 clip, 3i+2 choose, 3i+3 test, 100 Defaults,
-     * 101 Revert. */
-    tiku_press_t      press;
+    tiku_press_t      press;        /* active tile or button press */
 } tiku_trk_sounds_window_t;
 
 /**

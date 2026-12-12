@@ -157,6 +157,11 @@
   <!-- Sounds window: the moments, in the kit's order. -->
   <string name="prefs.sounds.event">Sound</string>
   <string name="prefs.sounds.volume">Volume</string>
+  <string name="prefs.sounds.events">Sounds</string>
+  <string name="prefs.sounds.startup">Startup</string>
+  <string name="prefs.sounds.alert">Alert</string>
+  <string name="prefs.sounds.windows">Windows</string>
+  <string name="prefs.sounds.shutdown">Shutdown</string>
   <string name="button.test">Test</string>
   <string name="sound.builtin">Built-in</string>
   <string name="sound.choose">...</string>

@@ -132,6 +132,12 @@
   <string name="prefs.fonts.size">Taille</string>
   <string name="prefs.fonts.sample_title">File Manager</string>
   <string name="prefs.fonts.sample_body">Élégant café 0123456789</string>
+  <string name="prefs.sounds.volume">Volume</string>
+  <string name="prefs.sounds.events">Sons</string>
+  <string name="prefs.sounds.startup">Démarrage</string>
+  <string name="prefs.sounds.alert">Alerte</string>
+  <string name="prefs.sounds.windows">Fenêtres</string>
+  <string name="prefs.sounds.shutdown">Arrêt</string>
 
   <!-- Commandes -->
   <string name="button.cancel">Annuler</string>

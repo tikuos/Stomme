@@ -229,59 +229,90 @@ static int start_save(struct desktop_startup *p)
     return 1;
 }
 
-/** @brief A row's height, from the font. */
-static int start_row(void) { return tiku_font_plain()->height + 12; }
+/** @brief Startup panel metrics and tile grid geometry. */
+#define START_WIN_W 430
+#define START_PAD 12
+#define START_GAP 6
+#define START_COLS 3
+#define START_GRID_ROWS 2
 
 typedef struct {
-    tiku_rect_t group, restore, fallback, list;
-    tiku_rect_t previous, next, clear, cancel, save;
-    int heading, note;
-    int rows; /**< visible list rows on each page */
+    tiku_rect_t session, restore, fallback, grid;
+    tiku_rect_t previous, next, status, clear, cancel, save;
+    int rows; /**< visible app tiles on each page */
 } start_layout_t;
 
+/** @brief Divide @p row into equal cells separated by START_GAP. */
+static tiku_rect_t start_cell(tiku_rect_t row, int i, int count)
+{
+    int stride = row.w + START_GAP;
+    int x = stride * i / count;
+
+    return (tiku_rect_t){
+        row.x + x, row.y, stride * (i + 1) / count - x - START_GAP, row.h
+    };
+}
+
+/** @brief Centre a rectangle of (@p w, @p h) inside @p box. */
+static tiku_rect_t start_center(tiku_rect_t box, int w, int h)
+{
+    return (tiku_rect_t){
+        box.x + (box.w - w) / 2, box.y + (box.h - h) / 2, w, h
+    };
+}
+
 /** @brief The window's layout, shared by drawing and input. */
-static start_layout_t start_layout(tiku_rect_t c)
+static start_layout_t start_layout(tiku_rect_t c, int app_count, int has_status)
 {
     start_layout_t l;
-    int row = start_row(), button = tiku_ui_button_h();
-    int y = c.y + 2 * tiku_font_plain()->height + 32;
-    l.group = (tiku_rect_t){c.x + 18, y, c.w - 36,
-        2 * row + 2 * tiku_font_plain()->height + 10};
-    l.restore = tiku_preferences_group_body(l.group);
-    l.restore.h = row;
-    l.fallback = l.restore;
-    l.fallback.y += row;
-    l.heading = y + l.group.h + 24;
-    l.list = (tiku_rect_t){c.x + 18, l.heading + 10,
-                         c.w - 36, 0};
-    int overhead = l.list.y - c.y + 8 + 8 + 2 * button +
-        tiku_font_plain()->height + 28 + 12;
-    l.rows = START_PAGE;
-    if (c.h > 0 && c.h < overhead + l.rows * row) {
-        l.rows = (c.h - overhead) / row;
-        if (l.rows < 1) l.rows = 1;
+    int bold = tiku_font_bold()->height;
+    int plain = tiku_font_plain()->height;
+    int tile_h = 36 + plain + 10;
+    int btn_h = tiku_ui_button_h();
+    int x = c.x + START_PAD;
+    int width = c.w - 2 * START_PAD;
+    int y = c.y + START_PAD + bold + 4;
+    int grid_rows = app_count > START_COLS ? START_GRID_ROWS : 1;
+
+    l.session = (tiku_rect_t){ x, y, width, tile_h };
+    l.restore = start_cell(l.session, 0, 2);
+    l.fallback = start_cell(l.session, 1, 2);
+    y += l.session.h + START_PAD;
+    l.previous = (tiku_rect_t){ x + width - 48, y - 2, 22, bold + 4 };
+    l.next = (tiku_rect_t){ x + width - 22, y - 2, 22, bold + 4 };
+    y += bold + 4;
+    l.rows = START_COLS * START_GRID_ROWS;
+    l.grid = (tiku_rect_t){
+        x, y, width,
+        app_count > 0 ? grid_rows * tile_h + (grid_rows - 1) * START_GAP
+                      : plain + 20
+    };
+    y += l.grid.h + (has_status ? 6 : START_PAD);
+    l.status = (tiku_rect_t){ x, y, width, has_status ? plain + 4 : 0 };
+    if (has_status) {
+        y += l.status.h + 6;
     }
-    l.list.h = l.rows * row + 8;
-    y = l.list.y + l.list.h + 8;
-    l.previous = (tiku_rect_t){c.x + c.w - 82, y, 28, button};
-    l.next = (tiku_rect_t){c.x + c.w - 46, y, 28, button};
-    l.note = y + button + 12 + tiku_font_plain()->ascent;
-    y += button + tiku_font_plain()->height + 28;
-    tiku_preferences_action_t utility = {"Open nothing", 112};
-    tiku_preferences_action_t actions[] = {{"Cancel", 82}, {"Save", 82}};
+    tiku_preferences_action_t utility = { "Clear", 76 };
+    tiku_preferences_action_t actions[] = { { "Cancel", 82 }, { "Save", 82 } };
     tiku_rect_t buttons[2];
-    (void)tiku_preferences_actions((tiku_rect_t){c.x + 18, y, c.w - 36,
-        button}, &utility, actions, 2, 12, &l.clear, buttons);
+    (void)tiku_preferences_actions((tiku_rect_t){ x, y, width, btn_h },
+        &utility, actions, 2, START_GAP, &l.clear, buttons);
     l.cancel = buttons[0];
     l.save = buttons[1];
     return l;
 }
 
-/** @brief List row @p visible, inset from the list's bevel. */
-static tiku_rect_t start_app_row(start_layout_t l, int visible)
+/** @brief Tile rectangle for visible app slot @p visible on the current page. */
+static tiku_rect_t start_app_tile(start_layout_t l, int visible)
 {
-    return (tiku_rect_t){l.list.x + 8,
-        l.list.y + 4 + visible * start_row(), l.list.w - 16, start_row()};
+    int plain = tiku_font_plain()->height;
+    int tile_h = 36 + plain + 10;
+    int row = visible / START_COLS;
+    int col = visible % START_COLS;
+    tiku_rect_t band = { l.grid.x, l.grid.y + row * (tile_h + START_GAP),
+                         l.grid.w, tile_h };
+
+    return start_cell(band, col, START_COLS);
 }
 
 enum { START_PREVIOUS = 40, START_NEXT, START_CLEAR, START_CANCEL, START_SAVE };
@@ -293,12 +324,14 @@ static void start_controls(struct desktop_startup *p, start_layout_t l)
     tiku_dialog_add(&p->dialog, 0, l.restore, TIKU_DIALOG_TOGGLE, 1);
     tiku_dialog_add(&p->dialog, 1, l.fallback, TIKU_DIALOG_TOGGLE, 1);
     for (int i = p->page; i < p->count && i < p->page + l.rows; i++)
-        tiku_dialog_add(&p->dialog, i + 2, start_app_row(l, i - p->page),
+        tiku_dialog_add(&p->dialog, i + 2, start_app_tile(l, i - p->page),
                         TIKU_DIALOG_TOGGLE, 1);
-    tiku_dialog_add(&p->dialog, START_PREVIOUS, l.previous,
-                    TIKU_DIALOG_BUTTON, p->page > 0);
-    tiku_dialog_add(&p->dialog, START_NEXT, l.next, TIKU_DIALOG_BUTTON,
-                    p->page + l.rows < p->count);
+    if (p->count > l.rows) {
+        tiku_dialog_add(&p->dialog, START_PREVIOUS, l.previous,
+                        TIKU_DIALOG_BUTTON, p->page > 0);
+        tiku_dialog_add(&p->dialog, START_NEXT, l.next, TIKU_DIALOG_BUTTON,
+                        p->page + l.rows < p->count);
+    }
     tiku_dialog_add(&p->dialog, START_CLEAR, l.clear, TIKU_DIALOG_BUTTON, 1);
     tiku_dialog_add(&p->dialog, START_CANCEL, l.cancel, TIKU_DIALOG_BUTTON, 1);
     tiku_dialog_add(&p->dialog, START_SAVE, l.save, TIKU_DIALOG_BUTTON, 1);
@@ -312,86 +345,142 @@ static unsigned start_flags(struct desktop_startup *p, int id)
            (tiku_dialog_pressed(&p->dialog, id) ? TIKU_S_PRESSED : 0);
 }
 
-/** @brief Paint one checkbox. */
-static void start_check(tiku_surface_t *s, tiku_rect_t r,
-                       const char *label, int on, int focused)
+/** @brief Draw the selection border and pressed face of a startup tile. */
+static void start_tile(tiku_surface_t *s, tiku_rect_t r, int on, int focused,
+                       int held)
 {
-    tiku_ui_checkbox(s, r, label, (on ? TIKU_S_ON : 0) |
-                                 (focused ? TIKU_S_FOCUS : 0));
+    tiku_fill(s, r, on ? TIKU_C_SELECT : TIKU_C_PANEL);
+    tiku_frame(s, r, (on || focused) ? TIKU_C_FOCUS
+                                     : tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2));
+    tiku_fill(s, tiku_inset(r, 3), held ? TIKU_C_PANEL : TIKU_C_DOC);
 }
 
-/** @brief Draw an application's name, clipped to its row. */
-static void start_app_label(tiku_surface_t *s, tiku_rect_t r,
-                            const char *label)
+/** @brief Draw a section heading directly above @p row. */
+static void start_heading(tiku_surface_t *s, tiku_rect_t row, const char *label)
 {
-    tiku_text_line_draw(s, (tiku_rect_t){r.x + 48, r.y, r.w - 48, r.h},
-                       TIKU_MEASURE_PLAIN, label, TIKU_C_TEXT);
+    const tiku_font_t *bold = tiku_font_bold();
+
+    tiku_text(s, bold, row.x, row.y - 4 - bold->height + bold->ascent,
+              label, TIKU_C_TEXT);
+}
+
+/** @brief Draw two windows with a reopen arrow for Restore folders. */
+static void start_restore_glyph(tiku_surface_t *s, tiku_rect_t art)
+{
+    tiku_rect_t g = start_center(art, 42, 26);
+    tiku_rgb_t row_ink = tiku_dim(TIKU_C_TEXT, TIKU_C_DOC);
+    tiku_rect_t w1 = { g.x, g.y + 4, 24, 17 };
+    tiku_rect_t w2 = { g.x + 14, g.y + 8, 26, 17 };
+
+    tiku_fill(s, (tiku_rect_t){ g.x, g.y, 11, 5 }, TIKU_C_TAB_IDLE);
+    tiku_frame(s, (tiku_rect_t){ g.x, g.y, 11, 5 }, TIKU_C_TEXT);
+    tiku_fill(s, w1, TIKU_C_PANEL);
+    tiku_frame(s, w1, TIKU_C_TEXT);
+
+    tiku_fill(s, (tiku_rect_t){ w2.x, w2.y - 4, 13, 5 }, TIKU_C_TAB);
+    tiku_frame(s, (tiku_rect_t){ w2.x, w2.y - 4, 13, 5 }, TIKU_C_TEXT);
+    tiku_fill(s, w2, TIKU_C_DOC);
+    tiku_frame(s, w2, TIKU_C_TEXT);
+    tiku_fill(s, (tiku_rect_t){ w2.x + 4, w2.y + 5, 14, 2 }, row_ink);
+    tiku_fill(s, (tiku_rect_t){ w2.x + 4, w2.y + 10, 10, 2 }, row_ink);
+}
+
+/** @brief Draw a folder on a desktop screen for Default folders. */
+static void start_default_glyph(tiku_surface_t *s, tiku_rect_t art)
+{
+    tiku_rect_t g = start_center(art, 38, 26);
+    tiku_rect_t in = tiku_inset(g, 1);
+
+    tiku_fill(s, g, TIKU_C_BACKDROP);
+    tiku_frame(s, g, TIKU_C_TEXT);
+    tiku_fill(s, (tiku_rect_t){ in.x + 9, in.y + 5, 8, 3 }, TIKU_C_TAB);
+    tiku_fill(s, (tiku_rect_t){ in.x + 9, in.y + 8, 18, 11 }, TIKU_C_TAB);
+    tiku_frame(s, (tiku_rect_t){ in.x + 9, in.y + 8, 18, 11 }, TIKU_C_TEXT);
 }
 
 /**
- * @brief Draw the window: the folder choices, a page of the applications'
- *        checklist, the counts and the buttons.
+ * @brief Draw the window: session tiles, application icon tiles and buttons.
  */
 static void start_draw(tiku_window_t *w, tiku_surface_t *s,
                        tiku_rect_t c, void *ctx)
 {
     struct desktop_startup *p = ctx;
     const tiku_font_t *f = tiku_font_plain();
-    start_layout_t l = start_layout(c);
-    int i, enabled = 0;
-    char count[64];
+    start_layout_t l = start_layout(c, p->count, p->status[0] != '\0');
+    int i;
     tiku_rgb_t quiet = tiku_dim(TIKU_C_TEXT, TIKU_C_PANEL);
     (void)w;
     start_controls(p, l);
     tiku_fill(s, c, TIKU_C_PANEL);
-    tiku_icon_paint(s, "application", c.x + 20, c.y + 14, 32);
-    tiku_text(s, tiku_font_bold(), c.x + 66, c.y + f->ascent + 12,
-              "At startup", TIKU_C_TEXT);
-    tiku_text(s, f, c.x + 66, c.y + f->height + f->ascent + 16,
-              "Choose what opens with your desktop.", quiet);
-    (void)tiku_ui_group(s, l.group, "Windows");
-    start_check(s, l.restore, "Reopen my previous folders", p->restore,
-                tiku_dialog_focused(&p->dialog, 0));
-    start_check(s, l.fallback, "Open default folders if none reopen",
-                p->fallback, tiku_dialog_focused(&p->dialog, 1));
-    tiku_text(s, tiku_font_bold(), l.list.x, l.heading,
-              "Open these applications", TIKU_C_TEXT);
-    tiku_ui_sunken(s, l.list, TIKU_C_DOC);
-    for (i = p->page; i < p->count && i < p->page + l.rows; i++) {
-        tiku_rect_t r = start_app_row(l, i - p->page);
-        start_check(s, r, NULL, p->items[i].enabled,
-                    tiku_dialog_focused(&p->dialog, i + 2));
-        const char *icon = "application";
-        for (int k = 0; k < p->app->apps.count; k++) {
-            const tiku_trk_app_t *a = &p->app->apps.app[k];
-            if (!strcmp(a->module, p->items[i].path) && a->icon[0])
-                icon = a->icon;
-        }
-        tiku_icon_paint(s, icon, r.x + 24,
-                        r.y + (r.h - 16) / 2, 16);
-        start_app_label(s, r, p->items[i].label);
+
+    start_heading(s, l.session, "Session");
+    {
+        tiku_rect_t in = tiku_inset(l.restore, 3);
+        tiku_rect_t art = { in.x, in.y + 2, in.w, 32 };
+        tiku_rect_t text = { in.x + 2, in.y + 34, in.w - 4, f->height + 4 };
+
+        start_tile(s, l.restore, p->restore,
+                   tiku_dialog_focused(&p->dialog, 0),
+                   tiku_dialog_pressed(&p->dialog, 0));
+        start_restore_glyph(s, art);
+        (void)tiku_text_centered(s, f, text, "Restore folders", TIKU_C_TEXT);
+
+        in = tiku_inset(l.fallback, 3);
+        art = (tiku_rect_t){ in.x, in.y + 2, in.w, 32 };
+        text = (tiku_rect_t){ in.x + 2, in.y + 34, in.w - 4, f->height + 4 };
+        start_tile(s, l.fallback, p->fallback,
+                   tiku_dialog_focused(&p->dialog, 1),
+                   tiku_dialog_pressed(&p->dialog, 1));
+        start_default_glyph(s, art);
+        (void)tiku_text_centered(s, f, text, "Default folders", TIKU_C_TEXT);
     }
-    if (!p->count) tiku_text(s, f, l.list.x + 16,
-        l.list.y + 14 + f->ascent, "No applications installed.", quiet);
-    for (i = 0; i < p->count; i++) enabled += p->items[i].enabled != 0;
-    snprintf(count, sizeof count, "%d selected", enabled);
-    tiku_text(s, f, l.list.x, l.next.y + f->ascent + 4, count, quiet);
+
+    start_heading(s, l.grid, "Applications");
     if (p->count > l.rows) {
-        snprintf(count, sizeof count, "%d / %d", p->page / l.rows + 1,
-                 (p->count + l.rows - 1) / l.rows);
-        tiku_text(s, f, l.previous.x - tiku_text_width(f, count) - 12,
-                  l.next.y + f->ascent + 4, count, quiet);
         tiku_ui_button(s, l.previous, "<", start_flags(p, START_PREVIOUS) |
                        (p->page ? 0 : TIKU_S_DISABLED));
         tiku_ui_button(s, l.next, ">",
             start_flags(p, START_NEXT) |
             (p->page + l.rows < p->count ? 0 : TIKU_S_DISABLED));
     }
-    tiku_text_line_draw(s, (tiku_rect_t){c.x + 18, l.note - f->ascent,
-        c.w - 36, f->height}, TIKU_MEASURE_PLAIN, p->status[0] ? p->status :
-        TIKU_SHELL_RESTART_SETTINGS_MESSAGE, quiet);
+    if (!p->count) {
+        tiku_fill(s, l.grid, TIKU_C_DOC);
+        tiku_frame(s, l.grid, tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2));
+        (void)tiku_text_centered(s, f, l.grid, "No applications", quiet);
+    } else {
+        for (i = p->page; i < p->count && i < p->page + l.rows; i++) {
+            tiku_rect_t r = start_app_tile(l, i - p->page);
+            tiku_rect_t in = tiku_inset(r, 3);
+            tiku_rect_t art = { in.x, in.y + 2, in.w, 32 };
+            tiku_rect_t text = { in.x + 2, in.y + 34, in.w - 4, f->height + 4 };
+            const char *icon = "application";
+
+            start_tile(s, r, p->items[i].enabled,
+                       tiku_dialog_focused(&p->dialog, i + 2),
+                       tiku_dialog_pressed(&p->dialog, i + 2));
+            for (int k = 0; k < p->app->apps.count; k++) {
+                const tiku_trk_app_t *a = &p->app->apps.app[k];
+                if (!strcmp(a->module, p->items[i].path) && a->icon[0])
+                    icon = a->icon;
+            }
+            if (!tiku_icon_paint(s, icon, art.x + (art.w - 24) / 2,
+                                 art.y + (art.h - 24) / 2, 24))
+                (void)tiku_icon_paint(s, "application",
+                                      art.x + (art.w - 24) / 2,
+                                      art.y + (art.h - 24) / 2, 24);
+            if (tiku_text_width(f, p->items[i].label) <= text.w)
+                (void)tiku_text_centered(s, f, text, p->items[i].label,
+                                         TIKU_C_TEXT);
+            else
+                tiku_text_line_draw(s, text, TIKU_MEASURE_PLAIN,
+                                    p->items[i].label, TIKU_C_TEXT);
+        }
+    }
+    if (p->status[0] != '\0') {
+        tiku_text_line_draw(s, l.status, TIKU_MEASURE_PLAIN, p->status, quiet);
+    }
+    tiku_ui_button(s, l.clear, "Clear", start_flags(p, START_CLEAR));
     tiku_ui_button(s, l.cancel, "Cancel", start_flags(p, START_CANCEL));
-    tiku_ui_button(s, l.clear, "Open nothing", start_flags(p, START_CLEAR));
     tiku_ui_button(s, l.save, "Save",
                    TIKU_S_DEFAULT | start_flags(p, START_SAVE));
 }
@@ -412,12 +501,10 @@ static int start_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
 {
     struct desktop_startup *p = ctx;
     tiku_rect_t c = tiku_window_content(w);
-    start_layout_t l = start_layout(c);
+    start_layout_t l = start_layout(c, p->count, p->status[0] != '\0');
     int id;
     start_controls(p, l);
     id = tiku_dialog_event(&p->dialog, ev).activated;
-    /* The status line clears on every activation, so a failed save's
-     * message does not outlast the next action. */
     if (id >= 0) p->status[0] = '\0';
     if (ev->type == TIKU_EVENT_KEY_DOWN && (ev->modifiers & TIKU_MOD_CMD)) {
         if (ev->key == 's') id = START_SAVE;
@@ -468,11 +555,11 @@ void desktop_startup_open(desktop_t *app)
     p->page = 0;
     tiku_dialog_init(&p->dialog);
     p->status[0] = 0;
-    r.w = tiku_text_width(tiku_font_plain(),
-        TIKU_SHELL_RESTART_SETTINGS_MESSAGE) + 48;
-    if (r.w < 480) r.w = 480;
-    l = start_layout((tiku_rect_t){0, 0, r.w, 0});
-    r.h = l.save.y + l.save.h + 44;
+    r.w = START_WIN_W;
+    l = start_layout((tiku_rect_t){ 0, 0, r.w - TIKU_WINDOW_BORDER * 2, 0 },
+                     p->count, 0);
+    r.h = l.save.y + l.save.h + START_PAD + tiku_window_tab_h() +
+          2 * TIKU_WINDOW_BORDER;
     r.x = (app->surf->w - r.w) / 2;
     r.y = (app->surf->h - r.h) / 3;
     r = tiku_trk_deskbar_fit_panel(app->deskbar, app->surf->w, app->surf->h, r);

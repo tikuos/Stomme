@@ -3,38 +3,37 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * tiku_trk_fonts_window.h - the Fonts preferences window: the family and
- * the size of the interface's face, with a sample.
+ * tiku_trk_fonts_window.h - the Fonts preferences window: family and size
+ * tiles, a live specimen card, and Defaults and Revert.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 #ifndef TIKU_TRK_FONTS_WINDOW_H_
 #define TIKU_TRK_FONTS_WINDOW_H_
 
-#include "tiku_dialog.h"
-#include "tiku_list.h"
+#include "tiku_press.h"
 #include "tiku_trk_deskbar.h"
 #include "tiku_trk_fontprefs.h"
 #include "tiku_window.h"
 
-#define TIKU_TRK_FONTS_W 620    /**< the window's frame width */
+#define TIKU_TRK_FONTS_W 430    /**< the window's frame width */
 
 /** @brief The Fonts preferences window and the settings it edits. */
 typedef struct {
     tiku_trk_fontprefs_t       model;
     tiku_trk_fontprefs_offer_t offer;   /**< the families on offer */
-    tiku_dialog_t dialog;       /* shared focus and pointer capture */
-    tiku_list_t families;       /* the family list, which scrolls */
-    tiku_workspace_t *workspace;
-    tiku_window_t    *window;
-    tiku_trk_deskbar_t    *deskbar;
-    tiku_store_t      *store;
-    int                    screen_w;
-    int                    screen_h;
-    int                   *dirty;
-    void *save_context;
-    int (*submit_save)(void *);
-    const char *(*save_status)(void *);
+    int                        page;    /**< first family tile shown */
+    tiku_press_t               press;   /**< active tile or button press */
+    tiku_workspace_t          *workspace;
+    tiku_window_t             *window;
+    tiku_trk_deskbar_t        *deskbar;
+    tiku_store_t              *store;
+    int                        screen_w;
+    int                        screen_h;
+    int                       *dirty;
+    void                      *save_context;
+    int                      (*submit_save)(void *);
+    const char              *(*save_status)(void *);
 } tiku_trk_fonts_window_t;
 
 /**
