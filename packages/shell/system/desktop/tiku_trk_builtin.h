@@ -50,5 +50,13 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count);
  *        drawn for it.
  */
 void tiku_trk_builtin_damage(tiku_window_t *window, tiku_rect_t rect);
+/**
+ * @brief Open the desktop's file panel for a built-in application to choose
+ *        a file starting at @p start (or HOME when NULL); calls @p picked
+ *        with the selected path.
+ */
+void tiku_trk_builtin_pick_file(const char *start,
+                                void (*picked)(void *ctx, const char *path),
+                                void *ctx);
 
 #endif /* TIKU_TRK_BUILTIN_H_ */

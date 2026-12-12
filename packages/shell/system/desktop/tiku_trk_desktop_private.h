@@ -676,7 +676,7 @@ typedef struct desktop {
      * carries only a (target, command) pair; the rest of the application's
      * request is kept here. */
     struct {
-        int                   kind;     /**< 0 none, 1 hosted, 2 remote */
+        int                   kind;     /**< 0 none, 1 hosted, 2 remote, 3 builtin */
         struct desktop_embed *slot;     /**< hosted: which one */
         int                   session;  /**< remote: which session */
         uint32_t              window;   /**< the window that asked */
@@ -684,6 +684,8 @@ typedef struct desktop {
          * apart. */
         uint64_t              generation;
         int                   local;    /**< return host filenames only */
+        void                (*picked)(void *ctx, const char *path);
+        void                 *picked_ctx;
     } pending_pick; /**< the application's pick request */
     /** The panels devices described. Each form names its controls and the paths
      * they show; the desktop reads and writes those paths and draws the

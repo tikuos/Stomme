@@ -1135,10 +1135,14 @@ deliver_pick(desktop_t *app, const char *path)
     uint32_t window = app->pending_pick.window;
     uint64_t generation = app->pending_pick.generation;
     int local_only = app->pending_pick.local;
+    void (*picked)(void *ctx, const char *path) = app->pending_pick.picked;
+    void *picked_ctx = app->pending_pick.picked_ctx;
     char local[TIKU_PATH_MAX];
 
     app->pending_pick.kind = 0;
     app->pending_pick.slot = NULL;
+    app->pending_pick.picked = NULL;
+    app->pending_pick.picked_ctx = NULL;
     if (path == NULL) {
         return;
     }
@@ -1168,6 +1172,9 @@ deliver_pick(desktop_t *app, const char *path)
             (void)tiku_remote_tell(&app->remote, session, m);
             tiku_msg_free(m);
         }
+    } else if (kind == 3 && picked != NULL) {
+        picked(picked_ctx, path);
+        desktop_damage_all(app);
     }
 }
 

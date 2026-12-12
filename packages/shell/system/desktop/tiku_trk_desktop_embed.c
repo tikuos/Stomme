@@ -95,6 +95,38 @@ tiku_trk_builtin_damage(tiku_window_t *window, tiku_rect_t rect)
     desktop_damage_rect(app, (tiku_rect_t){ x0, y0, x1 - x0, y1 - y0 });
 }
 
+void
+tiku_trk_builtin_pick_file(const char *start,
+                           void (*picked)(void *ctx, const char *path),
+                           void *ctx)
+{
+    desktop_t *app = builtin_desktop;
+
+    if (app == NULL || picked == NULL) {
+        return;
+    }
+    if (panel_asks_desktop(app) ||
+        (app->pending_pick.kind != 0 &&
+         !(app->pending_pick.kind == 3 &&
+           app->pending_pick.picked == picked &&
+           app->pending_pick.picked_ctx == ctx))) {
+        return;
+    }
+    if (start == NULL || start[0] == '\0') {
+        const char *home = getenv("HOME");
+
+        start = (home != NULL && home[0] != '\0') ? home : "/";
+    }
+    app->pending_pick.kind = 3;
+    app->pending_pick.slot = NULL;
+    app->pending_pick.local = 0;
+    app->pending_pick.picked = picked;
+    app->pending_pick.picked_ctx = ctx;
+    tiku_trk_panel_window_open_file(&app->file_panel, &app->pending_pick,
+                                    TIKU_TRK_CMD_APP_PICK, start, NULL);
+    desktop_damage_all(app);
+}
+
 /**
  * @brief The launcher's host for built-in applications: open built-in @p a
  *        on each of @p paths, or alone when there are none, below the

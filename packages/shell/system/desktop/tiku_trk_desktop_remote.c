@@ -808,6 +808,8 @@ pick_sweep(desktop_t *app)
         app->file_panel.target != &app->pending_pick) {
         app->pending_pick.kind = 0;
         app->pending_pick.slot = NULL;
+        app->pending_pick.picked = NULL;
+        app->pending_pick.picked_ctx = NULL;
     }
 }
 
