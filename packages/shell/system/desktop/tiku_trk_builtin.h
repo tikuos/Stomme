@@ -59,4 +59,84 @@ void tiku_trk_builtin_pick_file(const char *start,
                                 void (*picked)(void *ctx, const char *path),
                                 void *ctx);
 
+/** @brief One open window captured by tiku_trk_builtin_shell_snapshot(). */
+typedef struct {
+    uint32_t    id;
+    tiku_rect_t frame;
+    uint8_t     focused;
+    uint8_t     minimized;
+    uint8_t     resizable;
+    uint8_t     zoomed;
+    char        title[48];
+} tiku_trk_builtin_win_t;
+
+/** @brief Live snapshot of desktop shell state, read on the desktop thread. */
+typedef struct {
+    int                    theme;
+    int                    deskbar_dock;
+    int                    deskbar_clock;
+    tiku_rect_t            deskbar_frame;
+    int                    screen_w;
+    int                    screen_h;
+    int                    font_size;
+    int                    global_menubar;
+    int                    reduce_motion;
+    int                    icon_size;
+    char                   font_family[40];
+    char                   font_offers[160];
+    char                   wallpaper[128];
+    char                   wallpapers[256];
+    char                   tray_text[384];
+    char                   clipboard[256];
+    uint32_t               focused_id;
+    int                    win_count;
+    tiku_trk_builtin_win_t wins[TIKU_WINDOW_MAX];
+} tiku_trk_builtin_shell_snapshot_t;
+
+/** @brief Optional per-turn product hook invoked on the desktop thread. */
+void tiku_trk_builtin_turn_hook(void);
+/** @brief Populate @p out with current desktop state; returns 1 on success. */
+int tiku_trk_builtin_shell_snapshot(tiku_trk_builtin_shell_snapshot_t *out);
+/** @brief Switch theme mode (0 light, 1 dark, 2 mono); returns 1 on success. */
+int tiku_trk_builtin_shell_set_theme(int mode);
+/** @brief Set desktop wallpaper image path, or "" / "none" for solid backdrop. */
+int tiku_trk_builtin_shell_set_wallpaper(const char *path);
+/** @brief Set Deskbar dock edge (0..5); returns 1 on success. */
+int tiku_trk_builtin_shell_set_deskbar_dock(int dock);
+/** @brief Show or hide the Deskbar clock; returns 1 on success. */
+int tiku_trk_builtin_shell_set_deskbar_clock(int visible);
+/** @brief Pin @p path into the Deskbar tray under @p label; returns 1 on success. */
+int tiku_trk_builtin_shell_tray_add(const char *label, const char *path);
+/** @brief Remove tray replicant @p id from the Deskbar; returns 1 on success. */
+int tiku_trk_builtin_shell_tray_drop(int id);
+/** @brief Launch a registered built-in application or widget by @p id. */
+int tiku_trk_builtin_shell_launch(const char *id);
+/** @brief Open folder or file @p path in Tracker or its registered app. */
+int tiku_trk_builtin_shell_open_path(const char *path);
+/** @brief Save the live desktop framebuffer as a PNG at @p path. */
+int tiku_trk_builtin_shell_screenshot(const char *path);
+/** @brief Set interface font size (10..16 even px); returns 1 on success. */
+int tiku_trk_builtin_shell_set_font_size(int size);
+/** @brief Set interface font family by offered name; returns 1 on success. */
+int tiku_trk_builtin_shell_set_font_family(const char *name);
+/** @brief Set GlobalMenuBar or ReduceMotion boolean preference. */
+int tiku_trk_builtin_shell_set_pref(const char *key, int value);
+/** @brief Set Desktop icon size in pixels; returns 1 on success. */
+int tiku_trk_builtin_shell_set_icon_size(int size);
+/** @brief Replace the desktop clipboard text; returns 1 on success. */
+int tiku_trk_builtin_shell_set_clipboard(const char *text, size_t len);
+/** @brief Show an informational desktop notification alert. */
+int tiku_trk_builtin_shell_notify(const char *text);
+/** @brief Move and resize window @p id to @p frame. */
+int tiku_trk_builtin_shell_window_frame(uint32_t id, tiku_rect_t frame);
+/** @brief Restore and activate window @p id. */
+int tiku_trk_builtin_shell_window_focus(uint32_t id);
+/** @brief Minimize (@p minimized != 0) or restore window @p id. */
+int tiku_trk_builtin_shell_window_minimize(uint32_t id, int minimized);
+/** @brief Maximize (@p zoomed != 0) or restore window @p id. */
+int tiku_trk_builtin_shell_window_zoom(uint32_t id, int zoomed);
+/** @brief Request close of window @p id. */
+int tiku_trk_builtin_shell_window_close(uint32_t id);
+
 #endif /* TIKU_TRK_BUILTIN_H_ */
+

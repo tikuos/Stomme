@@ -18,6 +18,7 @@
 
 /* The product's built-in applications, when it links any. */
 extern const tiku_trk_builtin_t *tiku_trk_builtins(int *count) __attribute__((weak));
+extern void tiku_trk_builtin_turn_hook(void) __attribute__((weak));
 
 /** @brief The product's built-in applications, @p *count of them. */
 static const tiku_trk_builtin_t *
@@ -70,6 +71,9 @@ desktop_builtins_turn(desktop_t *app)
         if (list[i].tick != NULL) {
             list[i].tick(tiku_trk_now());
         }
+    }
+    if (tiku_trk_builtin_turn_hook != NULL) {
+        tiku_trk_builtin_turn_hook();
     }
 }
 
@@ -125,6 +129,550 @@ tiku_trk_builtin_pick_file(const char *start,
     tiku_trk_panel_window_open_file(&app->file_panel, &app->pending_pick,
                                     TIKU_TRK_CMD_APP_PICK, start, NULL);
     desktop_damage_all(app);
+}
+
+/** @brief Locate open window matching generation @p id, or NULL. */
+static tiku_window_t *
+builtin_find_window(desktop_t *app, uint32_t id)
+{
+    int n;
+
+    if (app == NULL || app->desk == NULL || id == 0u) {
+        return NULL;
+    }
+    n = tiku_workspace_count(app->desk);
+    for (int i = 0; i < n; i++) {
+        tiku_window_t *w = tiku_workspace_at(app->desk, i);
+
+        if (w != NULL && w->open && (uint32_t)w->generation == id) {
+            return w;
+        }
+    }
+    return NULL;
+}
+
+/** @brief Append available wallpaper paths into @p out. */
+static void
+builtin_fill_wallpapers(desktop_t *app, char *out, size_t cap)
+{
+    static char cached[256];
+    static int primed;
+    const char *dirs[2];
+    int ndirs = 0;
+
+    if (!primed && app != NULL) {
+        static tiku_trk_deskprefs_pictures_t pics;
+        size_t pos = 0u;
+
+        if (app->desktop_prefs_window.pictures_dir[0] != '\0') {
+            dirs[ndirs++] = app->desktop_prefs_window.pictures_dir;
+        }
+        if (ndirs == 0 || strcmp(dirs[0], "/system/wallpapers") != 0) {
+            dirs[ndirs++] = "/system/wallpapers";
+        }
+        memset(&pics, 0, sizeof pics);
+        (void)tiku_trk_deskprefs_pictures(&pics, dirs, ndirs);
+        cached[0] = '\0';
+        for (int i = 0; i < pics.count && pos + 2u < sizeof cached; i++) {
+            int w = snprintf(cached + pos, sizeof cached - pos, "%s\n",
+                             pics.picture[i]);
+
+            if (w > 0 && (size_t)w < sizeof cached - pos) pos += (size_t)w;
+        }
+        primed = 1;
+    }
+    snprintf(out, cap, "%s", cached);
+}
+
+int
+tiku_trk_builtin_shell_snapshot(tiku_trk_builtin_shell_snapshot_t *out)
+{
+    desktop_t *app = builtin_desktop;
+    tiku_trk_folder_window_t *desk;
+    tiku_trk_prefs_t *prefs;
+    tiku_window_t *focused;
+    const char *clip;
+    int n;
+
+    if (app == NULL || out == NULL || app->desk == NULL) {
+        return 0;
+    }
+    memset(out, 0, sizeof *out);
+    out->theme = app->theme_mode;
+    if (app->surf != NULL) {
+        out->screen_w = app->surf->w;
+        out->screen_h = app->surf->h;
+    }
+    if (app->deskbar != NULL) {
+        size_t pos = 0u;
+        tiku_trk_replicant_t rep;
+
+        out->deskbar_dock = (int)tiku_trk_deskbar_dock(app->deskbar);
+        out->deskbar_clock = tiku_trk_deskbar_clock_visible(app->deskbar) != 0;
+        out->deskbar_frame = tiku_trk_deskbar_frame(app->deskbar);
+        for (int i = 0; tiku_trk_deskbar_replicant_at(app->deskbar, i, &rep) == 0;
+             i++) {
+            int w = snprintf(out->tray_text + pos, sizeof out->tray_text - pos,
+                             "%d\t%s\t%s\t%s\n", rep.id, rep.label, rep.path,
+                             rep.valid ? rep.value : "-");
+
+            if (w <= 0 || (size_t)w >= sizeof out->tray_text - pos) break;
+            pos += (size_t)w;
+        }
+    }
+    out->font_size = tiku_font_size();
+    {
+        static tiku_trk_fontprefs_offer_t offer;
+        int chosen;
+        size_t pos = 0u;
+
+        (void)tiku_trk_fontprefs_offer(&offer);
+        chosen = tiku_trk_fontprefs_chosen(&app->fonts_window.model, &offer);
+        if (chosen >= 0 && chosen < offer.count) {
+            snprintf(out->font_family, sizeof out->font_family, "%s",
+                     offer.name[chosen]);
+        } else if (offer.count > 0) {
+            snprintf(out->font_family, sizeof out->font_family, "%s",
+                     offer.name[0]);
+        }
+        for (int i = 0; i < offer.count && pos + 2u < sizeof out->font_offers; i++) {
+            int w = snprintf(out->font_offers + pos,
+                             sizeof out->font_offers - pos, "%s%s",
+                             i > 0 ? "," : "", offer.name[i]);
+
+            if (w <= 0 || (size_t)w >= sizeof out->font_offers - pos) break;
+            pos += (size_t)w;
+        }
+    }
+    prefs = prefs_model(app);
+    if (prefs != NULL) {
+        out->global_menubar = tiku_trk_prefs_get(prefs, "GlobalMenuBar") != 0;
+        out->reduce_motion = tiku_trk_prefs_get(prefs, "ReduceMotion") != 0;
+    }
+    desk = tiku_trk_desktop_view_folder(&app->desktop_view);
+    if (desk != NULL && desk->view != NULL) {
+        out->icon_size = tiku_trk_poseview_icon_size(desk->view);
+    }
+    if (desk != NULL && desk->bg_drawn && desk->bg_shown[0] != '\0') {
+        snprintf(out->wallpaper, sizeof out->wallpaper, "%s", desk->bg_shown);
+    } else if (app->desktop_prefs_window.model.value.have_bg &&
+               app->desktop_prefs_window.model.value.bg.path[0] != '\0') {
+        snprintf(out->wallpaper, sizeof out->wallpaper, "%s",
+                 app->desktop_prefs_window.model.value.bg.path);
+    }
+    builtin_fill_wallpapers(app, out->wallpapers, sizeof out->wallpapers);
+    clip = tiku_clipboard_text();
+    if (clip != NULL && clip[0] != '\0') {
+        snprintf(out->clipboard, sizeof out->clipboard, "%s", clip);
+    }
+    focused = tiku_workspace_focused(app->desk);
+    if (focused != NULL && focused->open) {
+        out->focused_id = (uint32_t)focused->generation;
+    }
+    n = tiku_workspace_count(app->desk);
+    for (int i = 0; i < n && out->win_count < TIKU_WINDOW_MAX; i++) {
+        tiku_window_t *w = tiku_workspace_at(app->desk, i);
+        tiku_trk_builtin_win_t *dst;
+
+        if (w == NULL || !w->open) {
+            continue;
+        }
+        dst = &out->wins[out->win_count++];
+        dst->id = (uint32_t)w->generation;
+        dst->frame = w->frame;
+        dst->focused = (uint8_t)(w == focused);
+        dst->minimized = (uint8_t)(w->minimized != 0);
+        dst->resizable = (uint8_t)(w->resizable != 0);
+        dst->zoomed = (uint8_t)(w->zoom_valid != 0);
+        snprintf(dst->title, sizeof dst->title, "%s", w->title);
+    }
+    return 1;
+}
+
+int
+tiku_trk_builtin_shell_set_theme(int mode)
+{
+    desktop_t *app = builtin_desktop;
+    tiku_trk_prefs_t *prefs;
+
+    if (app == NULL || mode < 0 || mode > 2) {
+        return 0;
+    }
+    prefs = prefs_model(app);
+    tiku_trk_prefs_set(prefs, "DarkMode", mode);
+    if (app->prefs_window.path[0] != '\0') {
+        (void)tiku_trk_prefs_submit(prefs, app->prefs_window.path);
+    }
+    sync_folder_preferences(app);
+    tiku_workspace_cache_forget(app->desk, NULL);
+    desktop_damage_all(app);
+    return 1;
+}
+
+int
+tiku_trk_builtin_shell_set_wallpaper(const char *path)
+{
+    desktop_t *app = builtin_desktop;
+    tiku_trk_folder_window_t *desk;
+
+    if (app == NULL) {
+        return 0;
+    }
+    if (path == NULL || path[0] == '\0' || strcmp(path, "none") == 0 ||
+        strcmp(path, "solid") == 0) {
+        tiku_trk_deskprefs_clear_picture(&app->desktop_prefs_window.model);
+    } else {
+        if (strlen(path) >= sizeof app->desktop_prefs_window.model.value.bg.path ||
+            !tiku_image_is_image(path)) {
+            return 0;
+        }
+        tiku_trk_deskprefs_set_picture(&app->desktop_prefs_window.model, path);
+    }
+    if (app->desktop_settings != NULL) {
+        (void)tiku_trk_desktop_settings_submit(app->desktop_settings);
+    } else if (app->desktop_prefs_window.store != NULL &&
+               app->desktop_prefs_window.node[0] != '\0') {
+        (void)tiku_trk_deskprefs_save(&app->desktop_prefs_window.model,
+                                      app->desktop_prefs_window.store,
+                                      app->desktop_prefs_window.node);
+        (void)tiku_store_flush(app->desktop_prefs_window.store);
+    }
+    desk = tiku_trk_desktop_view_folder(&app->desktop_view);
+    if (desk != NULL) {
+        tiku_trk_folder_window_forget(desk);
+    }
+    desktop_damage_all(app);
+    return 1;
+}
+
+int
+tiku_trk_builtin_shell_set_deskbar_dock(int dock)
+{
+    desktop_t *app = builtin_desktop;
+
+    if (app == NULL || app->deskbar == NULL ||
+        dock < 0 || dock >= (int)TIKU_TRK_DB_DOCKS) {
+        return 0;
+    }
+    tiku_trk_deskbar_set_dock(app->deskbar, (tiku_trk_db_dock_t)dock);
+    (void)tiku_trk_desktop_view_ensure_visible(&app->desktop_view);
+    desktop_damage_all(app);
+    return 1;
+}
+
+int
+tiku_trk_builtin_shell_set_deskbar_clock(int visible)
+{
+    desktop_t *app = builtin_desktop;
+
+    if (app == NULL || app->deskbar == NULL) {
+        return 0;
+    }
+    app->deskbar_prefs_window.model.value.show_clock = visible != 0;
+    tiku_trk_deskbar_set_clock_visible(app->deskbar, visible != 0);
+    if (app->record_settings != NULL) {
+        (void)tiku_trk_record_settings_submit(app->record_settings, 0);
+    }
+    desktop_damage_all(app);
+    return 1;
+}
+
+int
+tiku_trk_builtin_shell_tray_add(const char *label, const char *path)
+{
+    desktop_t *app = builtin_desktop;
+    char resolved[TIKU_PATH_MAX];
+    const char *target = path;
+    static tiku_model_t model;
+
+    if (app == NULL || app->deskbar == NULL || app->backend == NULL ||
+        label == NULL || label[0] == '\0' || path == NULL || path[0] != '/') {
+        return 0;
+    }
+    if (app->backend->ops->stat(app->backend, path, &model) != 0) {
+        int slots = tiku_mount_slots(app->backend);
+
+        target = NULL;
+        for (int i = 0; i < slots; i++) {
+            const char *prefix = tiku_mount_prefix_at(app->backend, i);
+
+            if (prefix != NULL && strncmp(prefix, "/devices/", 9) == 0 &&
+                snprintf(resolved, sizeof resolved, "%s%s", prefix, path) <
+                    (int)sizeof resolved &&
+                app->backend->ops->stat(app->backend, resolved, &model) == 0) {
+                target = resolved;
+                break;
+            }
+        }
+        if (target == NULL) {
+            return 0;
+        }
+    }
+    tiku_trk_deskbar_set_show_replicants(app->deskbar, 1);
+    if (tiku_trk_deskbar_add_replicant(app->deskbar, label, target) < 0) {
+        return 0;
+    }
+    (void)tiku_trk_deskbar_refresh(app->deskbar);
+    desktop_damage_all(app);
+    return 1;
+}
+
+int
+tiku_trk_builtin_shell_tray_drop(int id)
+{
+    desktop_t *app = builtin_desktop;
+
+    if (app == NULL || app->deskbar == NULL || id <= 0) {
+        return 0;
+    }
+    if (!tiku_trk_deskbar_drop_replicant(app->deskbar, id)) {
+        return 0;
+    }
+    desktop_damage_all(app);
+    return 1;
+}
+
+int
+tiku_trk_builtin_shell_launch(const char *id)
+{
+    desktop_t *app = builtin_desktop;
+    char module[TIKU_PATH_MAX];
+
+    if (app == NULL || id == NULL || id[0] == '\0') {
+        return 0;
+    }
+    if (snprintf(module, sizeof module, "%s%s", TIKU_TRK_LAUNCH_BUILTIN, id) >=
+        (int)sizeof module) {
+        return 0;
+    }
+    return desktop_launch_builtin_path(app, module);
+}
+
+int
+tiku_trk_builtin_shell_open_path(const char *path)
+{
+    desktop_t *app = builtin_desktop;
+    int ok;
+
+    if (app == NULL || path == NULL || path[0] != '/') {
+        return 0;
+    }
+    ok = desktop_app_open_path(app, path);
+    if (ok) {
+        desktop_damage_all(app);
+    }
+    return ok;
+}
+
+int
+tiku_trk_builtin_shell_screenshot(const char *path)
+{
+    desktop_t *app = builtin_desktop;
+
+    if (app == NULL || app->surf == NULL || path == NULL || path[0] != '/') {
+        return 0;
+    }
+    return tiku_surface_png(app->surf, path) == 0;
+}
+
+int
+tiku_trk_builtin_shell_set_font_size(int size)
+{
+    desktop_t *app = builtin_desktop;
+
+    if (app == NULL || size < TIKU_TRK_FONT_MIN || size > TIKU_TRK_FONT_MAX ||
+        ((size - TIKU_TRK_FONT_MIN) % TIKU_TRK_FONT_STEP) != 0) {
+        return 0;
+    }
+    app->fonts_window.model.value.size = size;
+    tiku_trk_fontprefs_apply(&app->fonts_window.model);
+    if (app->record_settings != NULL) {
+        (void)tiku_trk_record_settings_submit(app->record_settings, 1);
+    }
+    tiku_workspace_cache_forget(app->desk, NULL);
+    desktop_damage_all(app);
+    return 1;
+}
+
+int
+tiku_trk_builtin_shell_set_font_family(const char *name)
+{
+    desktop_t *app = builtin_desktop;
+    static tiku_trk_fontprefs_offer_t offer;
+
+    if (app == NULL || name == NULL || name[0] == '\0') {
+        return 0;
+    }
+    (void)tiku_trk_fontprefs_offer(&offer);
+    for (int i = 0; i < offer.count; i++) {
+        if (strcmp(offer.name[i], name) == 0) {
+            (void)tiku_trk_fontprefs_choose(&app->fonts_window.model, &offer, i);
+            tiku_trk_fontprefs_apply(&app->fonts_window.model);
+            if (app->record_settings != NULL) {
+                (void)tiku_trk_record_settings_submit(app->record_settings, 1);
+            }
+            tiku_workspace_cache_forget(app->desk, NULL);
+            desktop_damage_all(app);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int
+tiku_trk_builtin_shell_set_pref(const char *key, int value)
+{
+    desktop_t *app = builtin_desktop;
+    tiku_trk_prefs_t *prefs;
+
+    if (app == NULL || key == NULL) {
+        return 0;
+    }
+    if (strcmp(key, "GlobalMenuBar") != 0 && strcmp(key, "ReduceMotion") != 0) {
+        return 0;
+    }
+    prefs = prefs_model(app);
+    tiku_trk_prefs_set(prefs, key, value != 0);
+    if (app->prefs_window.path[0] != '\0') {
+        (void)tiku_trk_prefs_submit(prefs, app->prefs_window.path);
+    }
+    sync_folder_preferences(app);
+    desktop_damage_all(app);
+    return 1;
+}
+
+int
+tiku_trk_builtin_shell_set_icon_size(int size)
+{
+    desktop_t *app = builtin_desktop;
+    tiku_trk_folder_window_t *desk;
+    int valid = 0;
+
+    if (app == NULL) {
+        return 0;
+    }
+    for (int i = 0; i < TIKU_TRK_DESK_ICON_STEPS; i++) {
+        if (tiku_trk_deskprefs_icon_step(i) == size) {
+            valid = 1;
+            break;
+        }
+    }
+    if (!valid) {
+        return 0;
+    }
+    app->desktop_prefs_window.model.value.icon_size = size;
+    if (app->desktop_settings != NULL) {
+        (void)tiku_trk_desktop_settings_submit(app->desktop_settings);
+    }
+    desk = tiku_trk_desktop_view_folder(&app->desktop_view);
+    if (desk != NULL && desk->view != NULL) {
+        tiku_trk_poseview_set_icon_size(desk->view, size);
+        tiku_trk_folder_window_forget(desk);
+    }
+    desktop_damage_all(app);
+    return 1;
+}
+
+int
+tiku_trk_builtin_shell_set_clipboard(const char *text, size_t len)
+{
+    if (builtin_desktop == NULL || text == NULL) {
+        return 0;
+    }
+    return tiku_clipboard_import(text, len) != 0;
+}
+
+int
+tiku_trk_builtin_shell_notify(const char *text)
+{
+    desktop_t *app = builtin_desktop;
+
+    if (app == NULL || text == NULL || text[0] == '\0') {
+        return 0;
+    }
+    tiku_alert_open(alert_model(app), TIKU_ALERT_INFO, TIKU_TRK_ALERT_TAG_NONE,
+                    text, "OK");
+    desktop_damage_all(app);
+    return 1;
+}
+
+int
+tiku_trk_builtin_shell_window_frame(uint32_t id, tiku_rect_t frame)
+{
+    desktop_t *app = builtin_desktop;
+    tiku_window_t *w = builtin_find_window(app, id);
+
+    if (w == NULL || frame.w <= 0 || frame.h <= 0) {
+        return 0;
+    }
+    if (desktop_window_resource_perform(app, w, TIKU_TRK_WINDOW_MOVE,
+                                        frame.x, frame.y) != TIKU_RESOURCE_OK) {
+        return 0;
+    }
+    if (w->resizable &&
+        (frame.w != w->frame.w || frame.h != w->frame.h)) {
+        (void)desktop_window_resource_perform(app, w, TIKU_TRK_WINDOW_RESIZE,
+                                              frame.w, frame.h);
+    }
+    tiku_workspace_cache_forget(app->desk, w);
+    desktop_damage_all(app);
+    return 1;
+}
+
+int
+tiku_trk_builtin_shell_window_focus(uint32_t id)
+{
+    desktop_t *app = builtin_desktop;
+    tiku_window_t *w = builtin_find_window(app, id);
+
+    if (w == NULL) {
+        return 0;
+    }
+    return desktop_window_resource_perform(app, w, TIKU_TRK_WINDOW_FOCUS,
+                                           0, 0) == TIKU_RESOURCE_OK;
+}
+
+int
+tiku_trk_builtin_shell_window_minimize(uint32_t id, int minimized)
+{
+    desktop_t *app = builtin_desktop;
+    tiku_window_t *w = builtin_find_window(app, id);
+
+    if (w == NULL) {
+        return 0;
+    }
+    return desktop_window_resource_perform(
+               app, w,
+               minimized ? TIKU_TRK_WINDOW_MINIMIZE : TIKU_TRK_WINDOW_RESTORE,
+               0, 0) == TIKU_RESOURCE_OK;
+}
+
+int
+tiku_trk_builtin_shell_window_zoom(uint32_t id, int zoomed)
+{
+    desktop_t *app = builtin_desktop;
+    tiku_window_t *w = builtin_find_window(app, id);
+
+    if (w == NULL || !w->zoomable) {
+        return 0;
+    }
+    return desktop_window_resource_perform(
+               app, w,
+               zoomed ? TIKU_TRK_WINDOW_MAXIMIZE : TIKU_TRK_WINDOW_RESTORE,
+               0, 0) == TIKU_RESOURCE_OK;
+}
+
+int
+tiku_trk_builtin_shell_window_close(uint32_t id)
+{
+    desktop_t *app = builtin_desktop;
+    tiku_window_t *w = builtin_find_window(app, id);
+
+    if (w == NULL) {
+        return 0;
+    }
+    return desktop_window_resource_perform(app, w, TIKU_TRK_WINDOW_CLOSE,
+                                           0, 0) == TIKU_RESOURCE_OK;
 }
 
 /**
