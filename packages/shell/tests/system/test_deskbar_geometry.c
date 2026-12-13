@@ -81,7 +81,7 @@ scrolled_list(void)
     tiku_trk_deskbar_draw(db, s);
     f = tiku_trk_deskbar_frame(db);
     ly = db_list_y(db);
-    lb = db_tray_top(db) - PAD;
+    lb = db_list_bottom(db);
     pick = click(db, f.x + 20, ly + team_h(db) / 2, TIKU_TRK_MOD_CMD, 1);
     check(pick.what == TIKU_TRK_DB_SHOW_ALL && pick.team == db->order[2],
           "D-062", "a click on the top row picks the third application");
@@ -89,7 +89,7 @@ scrolled_list(void)
                                    &which) == TIKU_TRK_DB_DROP_TEAM &&
           which == db->order[2], "D-062",
           "and a drop there is handed to the third application");
-    for (int y = lb; y < f.y + f.h - PAD; y++) {
+    for (int y = lb; y < f.y + f.h - 2; y++) {
         painted += tiku_peek(s, f.x + 3, y) != TIKU_C_PANEL;
     }
     check(painted == 0, "D-062",
@@ -143,11 +143,9 @@ left_dock_popups(void)
     tiku_surface_t *s = tiku_surface_new(1000, 680, TIKU_C_BACKDROP);
     tiku_trk_deskbar_t *db = fixture(s, TIKU_TRK_DB_LEFT_EXPANDED, 2);
     tiku_rect_t f = tiku_trk_deskbar_frame(db);
-    tiku_rect_t r;
+    tiku_rect_t r, cl, cm;
     tiku_trk_db_pick_t pick;
     int rowh = tiku_font_plain()->height + 6;
-    int clock_y = f.y + f.h - 4;
-    int menu_y = f.y + f.h - db_clock_row() - 32;
 
     printf("\npopups beside a bar docked left (D-064)\n");
     (void)click(db, f.x + 20, db_list_y(db) + team_h(db) / 2, 0u, 3);
@@ -155,14 +153,16 @@ left_dock_popups(void)
     check(db->win_menu_team >= 0 && r.x >= f.x + f.w && r.x + r.w <= 1000,
           "D-064", "the window menu opens right of the bar, on screen");
     tiku_trk_deskbar_close_menu(db);
-    (void)click(db, f.x + 4, clock_y, 0u, 1);
+    cl = db_clock_rect(db);
+    (void)click(db, cl.x + cl.w / 2, cl.y + cl.h / 2, 0u, 1);
     r = db_calendar_rect(db);
     check(tiku_trk_deskbar_calendar_open(db) && r.x >= f.x + f.w &&
           r.x + r.w <= 1000, "D-064",
           "the calendar opens right of the bar, on screen");
     tiku_trk_deskbar_close_calendar(db);
-    (void)click(db, f.x + 4, clock_y, 0u, 3);
-    pick = click(db, f.x + f.w + 100, menu_y + 10, 0u, 1);
+    (void)click(db, cl.x + cl.w / 2, cl.y + cl.h / 2, 0u, 3);
+    cm = db_clock_menu_rect(db);
+    pick = click(db, cm.x + 20, cm.y + 10, 0u, 1);
     check(pick.what == TIKU_TRK_DB_CLOCK_HIDE, "D-064",
           "the clock menu's first row answers right of the bar");
     tiku_trk_deskbar_free(db);
@@ -319,40 +319,48 @@ hidden_top_dock(void)
     tiku_surface_free(s);
 }
 
-/** @brief D-204, D-205: the tray's drop zone and its secondary click start
- *         at the tray's top, not at the switch strip. */
+/** @brief D-204, D-205: the recessed tray well sits between the leaf button
+ *         and the application list, with a dotted drag grip on the outer
+ *         edge; secondary clicks on replicants open the clock menu while
+ *         secondary clicks on the theme switch do not. */
 static void
 tray_rows(void)
 {
     tiku_surface_t *s = tiku_surface_new(1000, 680, TIKU_C_BACKDROP);
     tiku_trk_deskbar_t *db = fixture(s, TIKU_TRK_DB_RIGHT_EXPANDED, 2);
-    tiku_rect_t f;
-    int top, strip, which = -1;
+    tiku_rect_t f, well, grip, sw;
+    int which = -1;
 
-    printf("\nthe tray above the switch strip (D-204, D-205)\n");
+    printf("\nthe recessed tray well above the app list (D-204, D-205)\n");
     (void)tiku_trk_deskbar_add_replicant(db, "one", "/sys/one");
     (void)tiku_trk_deskbar_add_replicant(db, "two", "/sys/two");
     tiku_trk_deskbar_draw(db, s);
     f = tiku_trk_deskbar_frame(db);
-    top = db_tray_top(db);
-    strip = top + db_tray_h(db);
-    check(tiku_trk_deskbar_drop_at(db, f.x + 20, top + 4, &which) ==
+    well = db_tray_well_rect(db);
+    grip = tiku_trk_deskbar_grip_rect(db);
+    sw = tiku_trk_deskbar_switch_rect(db);
+    check(well.y > f.y + db_leaf_row() && well.y + well.h < db_list_y(db),
+          "D-204", "the recessed tray well sits below the leaf and above the app list");
+    check(grip.x >= well.x + well.w && grip.x + grip.w <= f.x + f.w &&
+          grip.y == well.y && grip.h == well.h, "D-204",
+          "the dotted drag grip sits along the outer edge beside the tray well");
+    check(tiku_trk_deskbar_drop_at(db, well.x + 20, well.y + 4, &which) ==
           TIKU_TRK_DB_DROP_TRAY, "D-204",
-          "a drop on the first replicant row is a subscription");
-    (void)click(db, f.x + 20, strip - TRAY_ROW / 2, 0u, 3);
+          "a drop on the tray well is a subscription");
+    (void)click(db, well.x + 20, well.y + well.h - WELL_BORDER - TRAY_ROW / 2,
+                0u, 3);
     check(db->clock_menu_open, "D-205",
-          "a secondary click on the replicant row above the strip opens "
-          "the clock menu");
+          "a secondary click on a replicant row opens the clock menu");
     tiku_trk_deskbar_close_calendar(db);
-    (void)click(db, f.x + 20, strip + SWITCH_ROW / 2, 0u, 3);
+    (void)click(db, sw.x + sw.w / 2, sw.y + sw.h / 2, 0u, 3);
     check(!db->clock_menu_open, "D-205",
-          "a secondary click on the switch strip does not");
+          "a secondary click on the theme switch does not");
     tiku_trk_deskbar_free(db);
     tiku_surface_free(s);
 }
 
-/** @brief D-206: the down arrow sits at the list's bottom, not on the
- *         tray's first row. */
+/** @brief D-206: the down arrow sits at the list's bottom and clicks in the
+ *         tray well above do not scroll the list. */
 static void
 down_arrow(void)
 {
@@ -366,14 +374,14 @@ down_arrow(void)
     tiku_trk_deskbar_draw(db, s);
     f = tiku_trk_deskbar_frame(db);
     top = db_tray_top(db);
-    lb = top - PAD;
+    lb = db_list_bottom(db);
     cx = f.x + f.w / 2;
     check(tiku_trk_deskbar_scrollable(db) &&
           tiku_peek(s, cx, lb - 5) == TIKU_C_TEXT, "D-206",
           "the down arrow is drawn at the list's bottom");
-    (void)click(db, cx, top + 10, 0u, 1);
+    (void)click(db, cx, top + WELL_BORDER + db_status_row() + 4, 0u, 1);
     check(tiku_trk_deskbar_scroll_at(db) == 0, "D-206",
-          "a click on the tray's first row does not scroll the list");
+          "a click on a replicant row inside the tray well does not scroll the list");
     (void)tiku_trk_deskbar_scroll(db, -5);
     (void)click(db, cx, lb - 4, 0u, 1);
     check(tiku_trk_deskbar_scroll_at(db) == 1, "D-206",

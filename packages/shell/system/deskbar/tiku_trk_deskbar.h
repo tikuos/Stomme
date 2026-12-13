@@ -25,7 +25,8 @@
 #define TIKU_TRK_DB_TEAMS_MAX   8       /**< applications in the list     */
 #define TIKU_TRK_DB_WINS_MAX   16       /**< windows under one entry      */
 #define TIKU_TRK_DB_TRAY_MAX    8       /**< replicants in the tray       */
-#define TIKU_TRK_DB_TRAYICONS_MAX 8     /**< applications' own tray icons */
+#define TIKU_TRK_DB_TRAYICONS_MAX 12    /**< applications' own tray icons */
+#define TIKU_TRK_DB_TRAY_OWNER_SHELL UINT64_MAX /**< shell-owned tray items */
 #define TIKU_TRK_DB_LABEL_MAX  48       /**< a name, a title, a row label */
 #define TIKU_TRK_DB_MAX_REPLICANT_H 12  /**< tallest replicant, in px     */
 
@@ -926,6 +927,9 @@ tiku_rect_t tiku_trk_deskbar_leaf_button_rect(const tiku_trk_deskbar_t *db);
 
 /** @brief Where the theme switch sits, as last laid out. */
 tiku_rect_t tiku_trk_deskbar_switch_rect(const tiku_trk_deskbar_t *db);
+
+/** @brief Where the Deskbar's dotted drag grip sits, as last laid out. */
+tiku_rect_t tiku_trk_deskbar_grip_rect(const tiku_trk_deskbar_t *db);
 
 /** @brief Whether the clock's calendar is showing. */
 int tiku_trk_deskbar_calendar_open(const tiku_trk_deskbar_t *db);

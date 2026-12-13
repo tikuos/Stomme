@@ -79,16 +79,33 @@ tiku_trk_deskbar_click(tiku_trk_deskbar_t *db, int x, int y, unsigned mods,
         }
     }
     if (!tiku_trk_deskbar_vertical(db->dock)) {
-        /* The horizontal strip: the leaf keeps its own width, and the
-         * rest of the bar is application buttons (DB-033). */
+        tiku_rect_t sw = tiku_trk_deskbar_switch_rect(db);
+        tiku_rect_t cl = db_clock_rect(db);
+
+        /* The horizontal strip: the leaf keeps its own width, then the
+         * application buttons, then the recessed tray well (DB-033). */
         if (x < db->frame.x + 2 + HLEAF_W) {
             tiku_trk_deskbar_open_menu(db);
             return 1;
         }
-        if (x >= db->frame.x + db->frame.w - SWITCH_W - 10) {
-            /* The strip's far end is the theme switch: the whole
-             * reserved end answers. */
+        if (!secondary && x >= sw.x - 2 && x < sw.x + sw.w + 2) {
             pick->what = TIKU_TRK_DB_TOGGLE_DARK;
+            return 1;
+        }
+        if (cl.w > 0 && x >= cl.x && x < cl.x + cl.w) {
+            if (secondary) {
+                db->clock_menu_open = 1;
+                db_reset_menu_hots(db);
+            } else {
+                time_t now = (db->fixed_now != 0) ? db->fixed_now : time(NULL);
+                struct tm tmv;
+
+                (void)localtime_r(&now, &tmv);
+                db->calendar_year = 1900 + tmv.tm_year;
+                db->calendar_month = 1 + tmv.tm_mon;
+                db->calendar_day = tmv.tm_mday;
+                db->calendar_open = 1;
+            }
             return 1;
         }
         if (!tiku_trk_deskbar_mini(db->dock) && db->hbutton_w > 0) {
@@ -110,37 +127,67 @@ tiku_trk_deskbar_click(tiku_trk_deskbar_t *db, int x, int y, unsigned mods,
                             pick);
                 return 1;
             }
-            if (db->hoverflow) {
+            if (db->hoverflow && x < db_hstrip_right(db)) {
                 (void)tiku_trk_deskbar_scroll(db, astep);
                 return 1;
             }
         }
         return 1;
     }
-    if (y < db->frame.y + db_leaf_row() + 2) {
+    if (y < db->frame.y + db_leaf_row() + 4) {
         tiku_trk_deskbar_open_menu(db);
         return 1;
     }
-    if (tiku_trk_deskbar_mini(db->dock) &&
-        y < db->frame.y + db_leaf_row() + 4 + db_team_row()) {
-        /* The second icon: the running-apps menu (DB-037). */
-        db->apps_menu_open = 1;
-        db_reset_menu_hots(db);
-        return 1;
-    }
-    {
-        /* The theme switch's strip, checked before anything below it so
-         * the mini dock reaches it too; a primary click anywhere on the
-         * row answers. */
+    if (y >= db_tray_top(db) && y < db_tray_bottom(db)) {
+        /* Inside the recessed tray well: theme toggle on the left, clock on
+         * the right, and replicant rows beneath (DB-043, DB-070). */
         tiku_rect_t sw = tiku_trk_deskbar_switch_rect(db);
+        tiku_rect_t cl = db_clock_rect(db);
+        tiku_rect_t well = db_tray_well_rect(db);
+        int rep_h = db_tray_rows(db) * TRAY_ROW;
+        int rep_top = well.y + well.h - WELL_BORDER - rep_h;
 
-        if (!secondary && y >= sw.y - (SWITCH_ROW - SWITCH_H) / 2 &&
-            y < sw.y + sw.h + (SWITCH_ROW - SWITCH_H) / 2) {
-            pick->what = TIKU_TRK_DB_TOGGLE_DARK;
+        if (x >= sw.x - 2 && x < sw.x + sw.w + 2 &&
+            y >= well.y + WELL_BORDER &&
+            y < well.y + WELL_BORDER + db_status_row()) {
+            if (!secondary) {
+                pick->what = TIKU_TRK_DB_TOGGLE_DARK;
+            }
             return 1;
         }
+        if (cl.w > 0 && x >= cl.x && x < cl.x + cl.w &&
+            y >= cl.y && y < cl.y + cl.h) {
+            if (secondary) {
+                db->clock_menu_open = 1;
+                db_reset_menu_hots(db);
+            } else {
+                time_t now = (db->fixed_now != 0) ? db->fixed_now : time(NULL);
+                struct tm tmv;
+
+                (void)localtime_r(&now, &tmv);
+                db->calendar_year = 1900 + tmv.tm_year;
+                db->calendar_month = 1 + tmv.tm_mon;
+                db->calendar_day = tmv.tm_mday;
+                db->calendar_open = 1;
+            }
+            return 1;
+        }
+        if (secondary && rep_h > 0 && y >= rep_top &&
+            y < well.y + well.h - WELL_BORDER) {
+            db->clock_menu_open = 1;
+            db_reset_menu_hots(db);
+        }
+        return 1;
     }
     if (tiku_trk_deskbar_mini(db->dock)) {
+        tiku_rect_t ab = db_mini_button_rect(db);
+
+        if (y >= ab.y && y < ab.y + ab.h) {
+            /* The mini dock's running-apps button sits below the tray
+             * strip (DB-037). */
+            db->apps_menu_open = 1;
+            db_reset_menu_hots(db);
+        }
         return 1;
     }
 
@@ -166,30 +213,6 @@ tiku_trk_deskbar_click(tiku_trk_deskbar_t *db, int x, int y, unsigned mods,
     if ((r = db_click_list(db, x, y, mods, button, clicks, pick, secondary,
         &ry)) >= 0) {
         return r;
-    }
-    /* The clock: a secondary click opens its menu and a primary one the
-     * calendar (DB-043, DB-070); a secondary click on the tray row above
-     * the switch strip opens the menu too. */
-    if (db->settings.show_clock && y >= db->frame.y + db->frame.h -
-        db_clock_row() - PAD) {
-        if (secondary) {
-            db->clock_menu_open = 1;
-        db_reset_menu_hots(db);
-        } else {
-            time_t now = (db->fixed_now != 0) ? db->fixed_now : time(NULL);
-            struct tm tmv;
-
-            (void)localtime_r(&now, &tmv);
-            db->calendar_year = 1900 + tmv.tm_year;
-            db->calendar_month = 1 + tmv.tm_mon;
-            db->calendar_day = tmv.tm_mday;
-            db->calendar_open = 1;
-        }
-    } else if (secondary &&
-               y >= db_tray_top(db) + db_tray_h(db) - TRAY_ROW &&
-               y < db_tray_top(db) + db_tray_h(db)) {
-        db->clock_menu_open = 1;
-        db_reset_menu_hots(db);
     }
     return 1;
 }
@@ -299,9 +322,7 @@ db_click_apps_menu(tiku_trk_deskbar_t *db, int x, int y, unsigned mods,
         const tiku_font_t *fm = tiku_font_plain();
         int rowh = fm->height + 6;
         int n = (db->team_count > 0) ? db->team_count : 1;
-        tiku_rect_t ab = { db->frame.x + 2,
-                                db->frame.y + 2 + db_leaf_row() + 2,
-                                db->frame.w - 4, db_team_row() };
+        tiku_rect_t ab = db_mini_button_rect(db);
         tiku_rect_t am;
         int idx;
 
@@ -496,10 +517,11 @@ db_click_calendar(tiku_trk_deskbar_t *db, int x, int y, unsigned mods,
     (void)clicks;
     (void)pick;
     if (db->calendar_open) {
+        tiku_rect_t cl = db_clock_rect(db);
+
         /* A click on the clock keeps the calendar open (DB-045). */
-        if (db->settings.show_clock &&
-            x >= db->frame.x && x < db->frame.x + db->frame.w &&
-            y >= db->frame.y + db->frame.h - db_clock_row() - PAD) {
+        if (cl.w > 0 && x >= cl.x && x < cl.x + cl.w &&
+            y >= cl.y && y < cl.y + cl.h) {
             return 1;
         }
         {

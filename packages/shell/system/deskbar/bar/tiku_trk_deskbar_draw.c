@@ -15,6 +15,7 @@
 #include <strings.h>
 
 /* Used before they are defined. */
+static tiku_rgb_t db_hi(void);
 static void fit_label(const tiku_font_t *f, const char *src, int budget,
                       char *out, size_t max);
 void db_draw_calendar(tiku_trk_deskbar_t *db, tiku_surface_t *s,
@@ -352,9 +353,11 @@ tiku_trk_deskbar_motion(tiku_trk_deskbar_t *db, int x, int y)
         tiku_rect_t am;
         int ahot = -1;
 
+        tiku_rect_t ab = db_mini_button_rect(db);
+
         am.w = 176;
         am.h = nn * mrowh + 4;
-        am.y = db->frame.y + 2 + db_leaf_row() + 2;
+        am.y = ab.y;
         am.x = (db->frame.x > 0) ? db->frame.x - am.w - 2
                                  : db->frame.x + db->frame.w + 2;
         if (x >= am.x && x < am.x + am.w && y >= am.y + 2 &&
@@ -387,33 +390,38 @@ tiku_trk_deskbar_motion(tiku_trk_deskbar_t *db, int x, int y)
         int tip_y = -1;
         /* A tray icon under the pointer takes the tip first. */
         changed |= tray_hover(db, x, y, tip, sizeof tip, &tip_y);
-        if (tip_y < 0 && !db->menu_open && db->win_menu_team < 0 &&
-            !db->clock_menu_open && db->settings.show_clock &&
-            !db->calendar_open && x >= db->frame.x &&
-            x < db->frame.x + db->frame.w &&
-            y >= db->frame.y + db->frame.h - db_clock_row() - PAD &&
-            y < db->frame.y + db->frame.h) {
-            /* The clock's tip is the long-form date (DB-044), from the
-             * clock the display reads, frozen or not, and the clock's
-             * standing when it is not current. */
-            time_t now = (db->fixed_now != 0) ? db->fixed_now : time(NULL);
-            struct tm tmv;
-            int state = db_clock_state();
+        {
+            tiku_rect_t cl = db_clock_rect(db);
 
-            (void)localtime_r(&now, &tmv);
-            if (state == TIKU_TRK_CLOCK_UNSET) {
-                snprintf(tip, sizeof tip, "Clock not set");
-            } else {
-                size_t used = strftime(tip, sizeof tip, "%A, %B %-e, %Y", &tmv);
+            if (tip_y < 0 && !db->menu_open && db->win_menu_team < 0 &&
+                !db->clock_menu_open && !db->calendar_open && cl.w > 0 &&
+                x >= cl.x && x < cl.x + cl.w &&
+                y >= cl.y && y < cl.y + cl.h) {
+                /* The clock's tip is the long-form date (DB-044), from the
+                 * clock the display reads, frozen or not, and the clock's
+                 * standing when it is not current. */
+                time_t now = (db->fixed_now != 0) ? db->fixed_now : time(NULL);
+                struct tm tmv;
+                int state = db_clock_state();
 
-                if (state == TIKU_TRK_CLOCK_RESUMED && used < sizeof tip) {
-                    snprintf(tip + used, sizeof tip - used, " (not current)");
+                (void)localtime_r(&now, &tmv);
+                if (state == TIKU_TRK_CLOCK_UNSET) {
+                    snprintf(tip, sizeof tip, "Clock not set");
+                } else {
+                    size_t used = strftime(tip, sizeof tip,
+                                           "%A, %B %-e, %Y", &tmv);
+
+                    if (state == TIKU_TRK_CLOCK_RESUMED && used < sizeof tip) {
+                        snprintf(tip + used, sizeof tip - used,
+                                 " (not current)");
+                    }
                 }
+                tip_y = cl.y;
             }
-            tip_y = db->frame.y + db->frame.h - db_clock_row() - PAD;
-        } else if (tip_y < 0 && !db->menu_open && db->win_menu_team < 0 &&
-            !db->clock_menu_open && x >= db->frame.x &&
-            x < db->frame.x + db->frame.w) {
+        }
+        if (tip_y < 0 && !db->menu_open && db->win_menu_team < 0 &&
+            !db->clock_menu_open && tiku_trk_deskbar_vertical(db->dock) &&
+            x >= db->frame.x && x < db->frame.x + db->frame.w) {
             int i, ry = db_list_y(db);
             int team_h = (db->settings.icon_size + 4 > db_team_row())
                              ? db->settings.icon_size + 4 : db_team_row();
@@ -1020,20 +1028,24 @@ tiku_trk_deskbar_draw(tiku_trk_deskbar_t *db, tiku_surface_t *s)
         }
     }
 
-    /* A shadow beneath, a hairline frame, square corners. */
+    /* A shadow beneath, a hairline frame, square corners and raised edge. */
     tiku_shadow(s, db->frame, 12, 0, 0.35f);
     tiku_fill(s, db->frame, TIKU_C_PANEL);
-    tiku_frame(s, db->frame, tiku_tint(TIKU_C_PANEL, 1.40f));
+    tiku_frame(s, db->frame, tiku_tint(TIKU_C_PANEL, 1.45f));
+    if (!tiku_trk_deskbar_shown(db)) {
+        return;
+    }
+    tiku_bevel(s, tiku_inset(db->frame, 1),
+               db_hi(),
+               tiku_tint(TIKU_C_PANEL, 1.25f));
 
     db_draw_leaf(db, s, fb, dark, &leaf);
-
-    db_draw_mini(db, s, f);
-
-    db_draw_teams(db, s, f, team_h, &y);
-
     db_draw_tray(db, s, f, &y);
     db_draw_switch(db, s);
     db_draw_clock(db, s, f, &y);
+
+    db_draw_mini(db, s, f);
+    db_draw_teams(db, s, f, team_h, &y);
 
     db_draw_leaf_menu(db, s, f);
     db_draw_win_menu(db, s, f);
@@ -1319,45 +1331,176 @@ db_draw_leaf_menu(tiku_trk_deskbar_t *db, tiku_surface_t *s,
     }
 }
 
+/** @brief Theme-aware highlight colour for bevels, grooves, and grip dots. */
+static tiku_rgb_t
+db_hi(void)
+{
+    unsigned lum = (unsigned)(TIKU_C_PANEL & 0xFFu);
+
+    return (lum < 128u) ? tiku_tint(TIKU_C_PANEL, 0.78f)
+                        : tiku_tint(TIKU_C_PANEL, TIKU_LIGHTEN_MAX);
+}
+
+/** @brief Subtle highlight for inner rows so they stay soft in dark mode. */
+static tiku_rgb_t
+db_soft_hi(void)
+{
+    unsigned lum = (unsigned)(TIKU_C_PANEL & 0xFFu);
+
+    return (lum < 128u) ? tiku_tint(TIKU_C_PANEL, 0.88f)
+                        : tiku_tint(TIKU_C_PANEL, 0.55f);
+}
+
+/** @brief Crisp 2-pixel horizontal groove (shadow over highlight). */
+static void
+db_draw_groove(tiku_surface_t *s, int x, int y, int w)
+{
+    if (w <= 0) { return; }
+    tiku_hline(s, x, y, w, tiku_tint(TIKU_C_PANEL, 1.38f));
+    tiku_hline(s, x, y + 1, w, db_hi());
+}
+
+/** @brief Classic flat BeOS row background with crisp 1 px bevel. */
+static void
+db_paint_row(tiku_surface_t *s, tiku_rect_t r, int selected)
+{
+    tiku_rgb_t face = selected ? tiku_tint(TIKU_C_PANEL, 1.16f) : TIKU_C_PANEL;
+
+    if (r.w <= 0 || r.h <= 0) { return; }
+    tiku_fill(s, r, face);
+    if (selected) {
+        tiku_bevel(s, r, tiku_tint(TIKU_C_PANEL, 1.40f), db_soft_hi());
+    } else {
+        tiku_bevel(s, r, db_soft_hi(), tiku_tint(TIKU_C_PANEL, 1.18f));
+    }
+}
+
+/** @brief Vertical column of 2x2 beveled knurl dots for the drag grip. */
+static void
+db_draw_grip(const tiku_trk_deskbar_t *db, tiku_surface_t *s)
+{
+    tiku_rect_t g = tiku_trk_deskbar_grip_rect(db);
+    tiku_rgb_t dark = tiku_tint(TIKU_C_PANEL, 1.48f);
+    tiku_rgb_t light = db_hi();
+    int gx;
+
+    if (g.w < 2 || g.h < 4) { return; }
+    gx = g.x + (g.w - 2) / 2;
+    for (int py = g.y + 2; py + 2 <= g.y + g.h - 2; py += 3) {
+        tiku_pixel(s, gx, py, dark);
+        tiku_pixel(s, gx + 1, py + 1, light);
+    }
+}
+
+/** @brief Compact time-only string for the narrow side-dock tray well. */
+static void
+db_well_clock_text(const tiku_trk_deskbar_settings_t *settings, time_t now,
+                   int state, char *clock, size_t cap)
+{
+    struct tm tmv;
+
+    if (settings->show_day_of_week || settings->show_timezone) {
+        db_clock_text(settings, now, state, clock, cap);
+        return;
+    }
+    if (state == TIKU_TRK_CLOCK_UNSET) {
+        snprintf(clock, cap, "%s", settings->show_seconds ? "--:--:--" : "--:--");
+        return;
+    }
+    (void)localtime_r(&now, &tmv);
+    if (strftime(clock, cap, settings->show_seconds ? "%H:%M:%S" : "%H:%M",
+                 &tmv) == 0) {
+        snprintf(clock, cap, "%02d:%02d", tmv.tm_hour, tmv.tm_min);
+    }
+    if (state == TIKU_TRK_CLOCK_RESUMED) {
+        size_t used = strlen(clock);
+
+        if (used + 1u < cap) {
+            clock[used] = '?';
+            clock[used + 1u] = '\0';
+        }
+    }
+}
+
 /**
- * @brief The clock: in its own row down a side edge, before the theme
- *        switch along a top or bottom edge.  Down a side edge @p y is
- *        moved past the switch's strip first.
+ * @brief The clock: right-aligned inside the recessed tray well beside the
+ *        theme toggle (side docks) or after the switch (horizontal docks).
  */
 void
 db_draw_clock(tiku_trk_deskbar_t *db, tiku_surface_t *s, const tiku_font_t *f,
               int *y)
 {
     char clock[64];
-    int cw, state;
+    tiku_rect_t cl;
+    tiku_rect_t saved_clip;
+    tiku_rect_t clip;
+    int cw, state, tx, ty;
 
-    if (tiku_trk_deskbar_vertical(db->dock)) {
-        (*y) += SWITCH_ROW;
-    }
+    (void)y;
     if (!db->settings.show_clock) {
         return;
     }
-    state = db_clock_state();
-    db_clock_text(&db->settings, db->fixed_now != 0 ? db->fixed_now : time(NULL),
-                  state, clock, sizeof clock);
-    cw = tiku_text_width(f, clock);
-    if (!tiku_trk_deskbar_vertical(db->dock)) {
-        /* Along an edge: inside the bar, after the tray's icons and
-         * before the theme switch. */
-        tiku_text(s, f, db->frame.x + db->frame.w - (SWITCH_W + 14) -
-                  db_hclock_w(db) + 6, db->frame.y +
-                  (db->frame.h - f->height) / 2 + f->ascent, clock,
-                  db_clock_ink(state));
+    cl = db_clock_rect(db);
+    if (cl.w <= 0 || cl.h <= 0) {
         return;
     }
-    tiku_text(s, f, db->frame.x + (db->frame.w - cw) / 2,
-              (*y) + (db_clock_row() - f->height) / 2 + f->ascent,
-              clock, db_clock_ink(state));
+    state = db_clock_state();
+    if (tiku_trk_deskbar_vertical(db->dock)) {
+        db_well_clock_text(&db->settings,
+                           db->fixed_now != 0 ? db->fixed_now : time(NULL),
+                           state, clock, sizeof clock);
+    } else {
+        db_clock_text(&db->settings,
+                      db->fixed_now != 0 ? db->fixed_now : time(NULL),
+                      state, clock, sizeof clock);
+    }
+    cw = tiku_text_width(f, clock);
+    tx = cl.x + cl.w - 4 - cw;
+    if (tx < cl.x + 1) { tx = cl.x + 1; }
+    ty = cl.y + (cl.h - f->height) / 2 + f->ascent;
+    saved_clip = s->clip;
+    clip = cl;
+    if (clip.x < saved_clip.x) {
+        clip.w -= saved_clip.x - clip.x;
+        clip.x = saved_clip.x;
+    }
+    if (clip.y < saved_clip.y) {
+        clip.h -= saved_clip.y - clip.y;
+        clip.y = saved_clip.y;
+    }
+    if (clip.x + clip.w > saved_clip.x + saved_clip.w) {
+        clip.w = saved_clip.x + saved_clip.w - clip.x;
+    }
+    if (clip.y + clip.h > saved_clip.y + saved_clip.h) {
+        clip.h = saved_clip.y + saved_clip.h - clip.y;
+    }
+    if (clip.w > 0 && clip.h > 0) {
+        tiku_clip_set(s, clip);
+        tiku_text(s, f, tx, ty, clock, db_clock_ink(state));
+        tiku_clip_set(s, saved_clip);
+    }
+}
+
+/** @brief The room the clock takes inside a side-dock recessed tray well,
+ *         with its padding; 0 when horizontal or off. */
+int
+db_vclock_w(const tiku_trk_deskbar_t *db)
+{
+    char clock[64];
+
+    if (db == NULL || !tiku_trk_deskbar_vertical(db->dock) ||
+        !db->settings.show_clock) {
+        return 0;
+    }
+    db_well_clock_text(&db->settings,
+                       db->fixed_now != 0 ? db->fixed_now : time(NULL),
+                       db_clock_state(), clock, sizeof clock);
+    return tiku_text_width(tiku_font_plain(), clock) + 8;
 }
 
 /** @brief The room the clock takes along a top or bottom edge, with its
- *         margins; none down a side edge, where it has a row of its own,
- *         or when it is off. */
+ *         margins; none down a side edge, where it shares the recessed
+ *         well, or when it is off. */
 int
 db_hclock_w(const tiku_trk_deskbar_t *db)
 {
@@ -1368,7 +1511,7 @@ db_hclock_w(const tiku_trk_deskbar_t *db)
     }
     db_clock_text(&db->settings, db->fixed_now != 0 ? db->fixed_now : time(NULL),
                   db_clock_state(), clock, sizeof clock);
-    return tiku_text_width(tiku_font_plain(), clock) + 12;
+    return tiku_text_width(tiku_font_plain(), clock) + 10;
 }
 
 /**
@@ -1387,8 +1530,8 @@ db_draw_trayicons(tiku_trk_deskbar_t *db, tiku_surface_t *s,
             continue;
         }
         if (i == db->trayicon_hot) {
-            tiku_fill(s, (tiku_rect_t){ r.x - 2, r.y, r.w + 4, r.h },
-                      tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2));
+            tiku_fill(s, (tiku_rect_t){ r.x - 1, r.y + 1, r.w + 2, r.h - 2 },
+                      tiku_tint(TIKU_C_PANEL, 1.24f));
         }
         /* DB-018: an icon the set does not have leaves its slot as it
          * is; the text, if any, is still drawn. */
@@ -1401,39 +1544,39 @@ db_draw_trayicons(tiku_trk_deskbar_t *db, tiku_surface_t *s,
 }
 
 /**
- * @brief The tray: the applications' tray icons, then down a side edge a
- *        row per replicant while they are shown, leaving @p y at the
- *        tray's foot.
+ * @brief The recessed tray well, its vertical dotted drag grip, application
+ *        tray icons, and side-dock replicant rows.
  */
 void
 db_draw_tray(tiku_trk_deskbar_t *db, tiku_surface_t *s, const tiku_font_t *f,
              int *y)
 {
+    tiku_rect_t well = db_tray_well_rect(db);
+    tiku_rgb_t well_bg = tiku_tint(TIKU_C_PANEL, 1.12f);
     int i;
 
-    /* Down a side edge the tray is placed up from the bar's foot, as the
-     * switch and the clock are, so it sits below the mini dock's
-     * application button. */
-    (*y) = tiku_trk_deskbar_vertical(db->dock) ? db_tray_top(db)
-                                               : db_tray_y(db);
+    if (well.w > 2 && well.h > 2) {
+        tiku_fill(s, well, well_bg);
+        tiku_bevel(s, well, tiku_tint(TIKU_C_PANEL, 1.45f), db_hi());
+        if (well.w > 4 && well.h > 4) {
+            tiku_bevel(s, tiku_inset(well, 1),
+                       tiku_tint(TIKU_C_PANEL, 1.22f),
+                       tiku_tint(TIKU_C_PANEL, 1.04f));
+        }
+    }
+    db_draw_grip(db, s);
+    db_draw_trayicons(db, s, f);
     if (!tiku_trk_deskbar_vertical(db->dock)) {
-        /* Along a top or bottom edge the tray is its icons only; the
-         * replicant rows and their rule are not drawn. */
-        db_draw_trayicons(db, s, f);
         return;
     }
-    tiku_hline(s, db->frame.x + 4, (*y) - 3, db->frame.w - 8,
-                    tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2));
-    tiku_hline(s, db->frame.x + 4, (*y) - 2, db->frame.w - 8,
-                    tiku_tint(TIKU_C_PANEL,
-                                   TIKU_LIGHTEN_MAX));
-    db_draw_trayicons(db, s, f);
-    (*y) += db_tray_h(db) - db_tray_rows(db) * TRAY_ROW;
+    (*y) = well.y + WELL_BORDER + db_status_row() +
+           db_tray_h(db) - db_tray_rows(db) * TRAY_ROW;
     for (i = 0; i < db_tray_rows(db); i++) {
         const tiku_trk_replicant_t *r = &db->tray[i];
         tiku_rect_t saved_clip = s->clip;
-        tiku_rect_t ink = {db->frame.x, *y + (TRAY_ROW - r->height) / 2,
-                           db->frame.w, r->height};
+        tiku_rect_t ink = {well.x + WELL_BORDER,
+                           *y + (TRAY_ROW - r->height) / 2,
+                           well.w - 2 * WELL_BORDER, r->height};
         int ty = (*y) + (TRAY_ROW - f->height) / 2 + f->ascent;
         char val[32];
         int vw;
@@ -1454,12 +1597,13 @@ db_draw_tray(tiku_trk_deskbar_t *db, tiku_surface_t *s, const tiku_font_t *f,
         ink.w = right > ink.x ? right - ink.x : 0;
         ink.h = bottom > ink.y ? bottom - ink.y : 0;
         tiku_clip_set(s, ink);
-        tiku_text(s, f, db->frame.x + 6, ty, r->label, TIKU_C_TEXT);
-        tiku_text(s, f, db->frame.x + db->frame.w - 6 - vw, ty, val,
+        tiku_text(s, f, well.x + WELL_BORDER + 3, ty, r->label, TIKU_C_TEXT);
+        tiku_text(s, f, well.x + well.w - WELL_BORDER - 4 - vw, ty, val,
                        TIKU_C_TEXT);
         tiku_clip_set(s, saved_clip);
         (*y) += TRAY_ROW;
     }
+    db_draw_groove(s, db->frame.x + 2, db_tray_bottom(db), db->frame.w - 4);
 }
 
 /**
@@ -1485,8 +1629,7 @@ db_draw_teams(tiku_trk_deskbar_t *db, tiku_surface_t *s, const tiku_font_t *f,
         int min_w = 24 + tiku_text_width(f, "abcdefgh");
         int max_w = min_w + min_w / 4;
         int left = db->frame.x + 2 + HLEAF_W + 4;
-        int right = db->frame.x + db->frame.w - (SWITCH_W + 14) -
-                    db_hclock_w(db) - db_trayicons_w(db);  /* tray icons */
+        int right = db_hstrip_right(db);
         int avail = right - left;
         int bw = (n > 0) ? avail / n : max_w;
         int bx, i2, k;
@@ -1512,7 +1655,7 @@ db_draw_teams(tiku_trk_deskbar_t *db, tiku_surface_t *s, const tiku_font_t *f,
             if (bx + bw > right) {
                 break;
             }
-            tiku_deskbar_row_paint(s, b, t->active);
+            db_paint_row(s, b, t->active);
             (void)tiku_icon_paint(s,
                 tiku_trk_deskbar_team_icon(db, db->order[i2]),
                 b.x + 3, b.y + (db_leaf_row() - 16) / 2, 16);
@@ -1561,7 +1704,7 @@ db_draw_teams(tiku_trk_deskbar_t *db, tiku_surface_t *s, const tiku_font_t *f,
             if (db->drop_team == team) {
                 tiku_fill(s, row, TIKU_C_SELECT);
             } else {
-                tiku_deskbar_row_paint(s, row, t->active);
+                db_paint_row(s, row, t->active);
             }
             /* The application's icon: its own, or the generic one
              * (tiku_trk_deskbar_team_icon).  DB-018: when even that is
@@ -1597,7 +1740,7 @@ db_draw_teams(tiku_trk_deskbar_t *db, tiku_surface_t *s, const tiku_font_t *f,
                 if ((*y) + db_win_row() > lb) {
                     break;
                 }
-                tiku_deskbar_row_paint(s, wr, w->current);
+                db_paint_row(s, wr, w->current);
                 tiku_deskbar_window_icon(s, wr.x + WIN_INDENT,
                               (*y) + (db_win_row() - 9) / 2,
                               w->state == TIKU_TRK_DBW_MINIMIZED,
@@ -1621,13 +1764,11 @@ void
 db_draw_mini(tiku_trk_deskbar_t *db, tiku_surface_t *s, const tiku_font_t *f)
 {
     if (tiku_trk_deskbar_mini(db->dock)) {
-        /* The mini dock's second icon: one button under the leaf that
-         * opens the running-apps menu (DB-037). */
-        tiku_rect_t ab = { db->frame.x + 2,
-                                db->frame.y + 2 + db_leaf_row() + 2,
-                                db->frame.w - 4, db_team_row() };
+        /* The mini dock's running-apps button sits below the tray strip
+         * (DB-037). */
+        tiku_rect_t ab = db_mini_button_rect(db);
 
-        tiku_deskbar_row_paint(s, ab, db->apps_menu_open);
+        db_paint_row(s, ab, db->apps_menu_open);
         (void)tiku_icon_paint(s, "application",
                                   ab.x + (ab.w - 16) / 2,
                                   ab.y + (ab.h - 16) / 2, 16);
@@ -1671,62 +1812,56 @@ db_draw_mini(tiku_trk_deskbar_t *db, tiku_surface_t *s, const tiku_font_t *f)
     }
 }
 
-#define LEAF_HELD      1.22f    /* the face while the menu is out */
-#define LEAF_HELD_EDGE 1.55f    /* its top and left edges, held   */
+#define LEAF_HELD      1.18f    /* the face while the menu is out */
+#define LEAF_HELD_EDGE 1.45f    /* its top and left edges, held   */
 #define LEAF_HOVER     0.72f    /* the face under the pointer     */
 
 /**
- * @brief The leaf button: the TikuOS mark and name on the tab colour, held
- *        down while its menu is out.  Sets @p leaf to its rectangle.
+ * @brief The leaf button: centered TikuOS mark and name on classic light-grey
+ *        beveled chrome, recessed while its menu is out.
  */
 void
 db_draw_leaf(tiku_trk_deskbar_t *db, tiku_surface_t *s, const tiku_font_t *fb,
              tiku_rgb_t dark, tiku_rect_t *leaf)
 {
-    /* The leaf is filled with the tab colour.  While its menu is out it is
-     * drawn pressed: a deeper face, the bevel dark on the top and left
-     * edges and light on the far ones, and the mark and label one pixel
-     * down and right. */
     int down = db->menu_open;
     tiku_rgb_t face;
 
+    (void)dark;
     (*leaf) = tiku_trk_deskbar_leaf_button_rect(db);
     /* The button moves when a hidden bar comes back or the bar changes
      * edge, so the hover is worked out again from the last pointer. */
     db->leaf_hover = leaf_button_hovered(db);
-    face = down             ? tiku_tint(TIKU_C_TAB, LEAF_HELD)
-         : db->leaf_hover   ? tiku_tint(TIKU_C_TAB, LEAF_HOVER)
-         :                    TIKU_C_TAB;
+    face = down             ? tiku_tint(TIKU_C_PANEL, LEAF_HELD)
+         : db->leaf_hover   ? tiku_tint(TIKU_C_PANEL, LEAF_HOVER)
+         :                    TIKU_C_PANEL;
     tiku_fill(s, (*leaf), face);
-    tiku_frame(s, (*leaf), dark);
-    tiku_bevel(s, tiku_inset((*leaf), 1),
-                    tiku_tint(TIKU_C_TAB, down ? LEAF_HELD_EDGE
-                                               : TIKU_LIGHTEN_1),
-                    tiku_tint(TIKU_C_TAB, down ? TIKU_LIGHTEN_2
-                                               : TIKU_DARKEN_2));
+    tiku_bevel(s, (*leaf),
+               down ? tiku_tint(TIKU_C_PANEL, LEAF_HELD_EDGE) : db_soft_hi(),
+               down ? db_hi() : tiku_tint(TIKU_C_PANEL, 1.24f));
     {
-        /* The mark, drawn without a ground of its own, then the name
-         * beside it. */
-        int mark = db_leaf_row() - 10;  /* 24 at the default face */
-        tiku_rect_t label = (*leaf);
-        /*
-         * The mark's shade follows the leaf's colour in each theme: 1.0 in
-         * light (near-black edges on amber), 0.35 in dark (lighter edges
-         * on the darker amber), 1.15 without hue (on the mid-grey tab).
-         */
-        float shade = (db->theme == 1) ? 0.35f
-                    : (db->theme == 2) ? 1.15f : 1.0f;
+        /* Center the mark and product name together as one balanced unit. */
+        int mark = db_leaf_row() - 10;
+        int tw = tiku_text_width(fb, TIKU_SHELL_PRODUCT_NAME);
+        int gap = 6;
+        int total = mark + gap + tw;
+        int sx = (*leaf).x + ((*leaf).w - total) / 2;
+        float shade = (db->theme == 1) ? 0.35f : 1.0f;
 
-        tiku_logo_paint_with(s, (tiku_rect_t){ (*leaf).x + 4 + down,
+        if (sx < (*leaf).x + 4) { sx = (*leaf).x + 4; }
+        tiku_logo_paint_with(s, (tiku_rect_t){ sx + down,
                                                (*leaf).y + down +
                                                    ((*leaf).h - mark) / 2,
                                                mark, mark }, 0u, NULL,
                              shade);
-        label.x += mark + 8 + down;
-        label.y += down;
-        label.w -= mark + 8;
-        (void)tiku_text_centered(s, fb, label, TIKU_SHELL_PRODUCT_NAME,
-                                 TIKU_C_TABTEXT);
+        tiku_text(s, fb, sx + mark + gap + down,
+                  (*leaf).y + down + ((*leaf).h - fb->height) / 2 +
+                      fb->ascent,
+                  TIKU_SHELL_PRODUCT_NAME, TIKU_C_TEXT);
+    }
+    if (tiku_trk_deskbar_vertical(db->dock)) {
+        db_draw_groove(s, db->frame.x + 2,
+                       db->frame.y + 2 + db_leaf_row(), db->frame.w - 4);
     }
 }
 
@@ -1738,13 +1873,13 @@ db_draw_leaf(tiku_trk_deskbar_t *db, tiku_surface_t *s, const tiku_font_t *fb,
 void
 db_draw_frame(tiku_trk_deskbar_t *db, tiku_surface_t *s, int *rows)
 {
-    {
-        /* The room the list has once the leaf, the tray, the switch and
-         * the clock have taken theirs.  A longer list makes the bar
-         * scrollable (DB-034). */
-        int room = s->h - db->top_inset - (db_leaf_row() + PAD) -
-                   db_tray_h(db) - SWITCH_ROW -
-                   (db->settings.show_clock ? db_clock_row() : 0) - 2 * PAD;
+    db->frame.w = tiku_trk_deskbar_width(db);
+    /* The bar starts below the top inset, the global menu bar's strip
+     * when that bar is on. */
+    db->frame.y = db->top_inset;
+    if (tiku_trk_deskbar_vertical(db->dock)) {
+        int top_fixed = db_list_y(db) - db->frame.y;
+        int room = s->h - db->top_inset - top_fixed - PAD;
 
         db->overflow = (!tiku_trk_deskbar_mini(db->dock) && (*rows) > room &&
                         room > 0);
@@ -1754,24 +1889,17 @@ db_draw_frame(tiku_trk_deskbar_t *db, tiku_surface_t *s, int *rows)
         if (db->overflow && (*rows) > room) {
             (*rows) = room;
         }
-    }
-    db->frame.w = tiku_trk_deskbar_width(db);
-    /* The bar starts below the top inset, the global menu bar's strip
-     * when that bar is on. */
-    db->frame.y = db->top_inset;
-    if (tiku_trk_deskbar_vertical(db->dock)) {
         db->frame.x = (db->dock == TIKU_TRK_DB_LEFT_EXPANDED ||
                        db->dock == TIKU_TRK_DB_LEFT_MINI)
                           ? 0 : s->w - db->frame.w;
-        db->frame.h = db_leaf_row() + PAD + (*rows) + PAD +
-                      (tiku_trk_deskbar_mini(db->dock) ? db_team_row() + 2
-                                                       : 0) +
-                      db_tray_h(db) + SWITCH_ROW +
-                      (db->settings.show_clock ? db_clock_row() : 0) + PAD;
+        db->frame.h = top_fixed +
+                      (tiku_trk_deskbar_mini(db->dock) ? db_team_row()
+                                                       : (*rows)) + PAD;
     } else {
         /* Along an edge: the bar spans the screen and is as deep as one
          * row needs.  The application strip lives here: buttons that
          * shrink as more launch and grow back as they quit (DB-033). */
+        db->overflow = 0;
         db->frame.x = 0;
         db->frame.w = s->w;
         db->frame.h = db_leaf_row() + PAD;

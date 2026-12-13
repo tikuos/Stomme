@@ -1678,6 +1678,7 @@ int desktop_tray_session(desktop_t *app, uint64_t owner);
 void desktop_publish_teams(desktop_t *app);
 void desktop_tray(desktop_t *app, int session, const tiku_msg_t *msg);
 void desktop_tray_hit(desktop_t *app, uint64_t owner, const char *id);
+void desktop_builtin_tray_hit(desktop_t *app, const char *id);
 #if TIKU_SHELL_BOARD_SERVICES
 
 

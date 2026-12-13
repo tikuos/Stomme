@@ -19,6 +19,7 @@
 /* The product's built-in applications, when it links any. */
 extern const tiku_trk_builtin_t *tiku_trk_builtins(int *count) __attribute__((weak));
 extern void tiku_trk_builtin_turn_hook(void) __attribute__((weak));
+extern int tiku_trk_builtin_tray_hit(const char *id) __attribute__((weak));
 
 /** @brief The product's built-in applications, @p *count of them. */
 static const tiku_trk_builtin_t *
@@ -673,6 +674,132 @@ tiku_trk_builtin_shell_window_close(uint32_t id)
     }
     return desktop_window_resource_perform(app, w, TIKU_TRK_WINDOW_CLOSE,
                                            0, 0) == TIKU_RESOURCE_OK;
+}
+
+int
+tiku_trk_builtin_shell_trayicon_set(const char *id, const char *icon,
+                                    const char *text, const char *tip)
+{
+    desktop_t *app = builtin_desktop;
+    int rc;
+
+    if (app == NULL || app->deskbar == NULL) {
+        return 0;
+    }
+    rc = tiku_trk_deskbar_trayicon_set(app->deskbar,
+                                       TIKU_TRK_DB_TRAY_OWNER_SHELL,
+                                       id, icon, text, tip);
+    if (rc > 0) {
+        desktop_damage_all(app);
+        return 1;
+    }
+    return 0;
+}
+
+int
+tiku_trk_builtin_shell_trayicon_remove(const char *id)
+{
+    desktop_t *app = builtin_desktop;
+
+    if (app == NULL || app->deskbar == NULL) {
+        return 0;
+    }
+    if (tiku_trk_deskbar_trayicon_remove(app->deskbar,
+                                         TIKU_TRK_DB_TRAY_OWNER_SHELL, id)) {
+        desktop_damage_all(app);
+        return 1;
+    }
+    return 0;
+}
+
+int
+tiku_trk_builtin_shell_embed_running(const char *descriptor_id)
+{
+    desktop_t *app = builtin_desktop;
+
+    if (app == NULL || descriptor_id == NULL || descriptor_id[0] == '\0') {
+        return 0;
+    }
+    for (int i = 0; i < TIKU_TRK_EMBED_MAX; i++) {
+        const struct desktop_embed *slot = &app->embeds[i];
+
+        if (slot->running && slot->descriptor != NULL &&
+            slot->descriptor->id != NULL &&
+            strcmp(slot->descriptor->id, descriptor_id) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int
+tiku_trk_builtin_shell_embed_raise(const char *descriptor_id)
+{
+    desktop_t *app = builtin_desktop;
+
+    if (app == NULL || app->desk == NULL || descriptor_id == NULL ||
+        descriptor_id[0] == '\0') {
+        return 0;
+    }
+    for (int i = 0; i < TIKU_TRK_EMBED_MAX; i++) {
+        struct desktop_embed *slot = &app->embeds[i];
+
+        if (slot->running && slot->descriptor != NULL &&
+            slot->descriptor->id != NULL &&
+            strcmp(slot->descriptor->id, descriptor_id) == 0) {
+            for (int j = 0; j < TIKU_TRK_EMBED_WINDOWS; j++) {
+                if (slot->win[j].window != NULL) {
+                    tiku_workspace_restore(app->desk, slot->win[j].window);
+                    tiku_workspace_activate(app->desk, slot->win[j].window);
+                    desktop_damage_all(app);
+                    return 1;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+int
+tiku_trk_builtin_shell_focus_title(const char *title, int prefix)
+{
+    desktop_t *app = builtin_desktop;
+    size_t len;
+    int n;
+
+    if (app == NULL || app->desk == NULL || title == NULL || title[0] == '\0') {
+        return 0;
+    }
+    len = strlen(title);
+    n = tiku_workspace_count(app->desk);
+    for (int i = n - 1; i >= 0; i--) {
+        tiku_window_t *w = tiku_workspace_at(app->desk, i);
+
+        if (w == NULL || !w->open) {
+            continue;
+        }
+        if (prefix ? (strncmp(w->title, title, len) == 0)
+                   : (strcmp(w->title, title) == 0)) {
+            tiku_workspace_restore(app->desk, w);
+            tiku_workspace_activate(app->desk, w);
+            desktop_damage_all(app);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/** @brief Dispatch a click on a shell-owned Deskbar tray utility icon. */
+void
+desktop_builtin_tray_hit(desktop_t *app, const char *id)
+{
+    if (app == NULL || id == NULL || id[0] == '\0') {
+        return;
+    }
+    if (tiku_trk_builtin_tray_hit != NULL && tiku_trk_builtin_tray_hit(id)) {
+        return;
+    }
+    (void)tiku_trk_builtin_shell_launch(id);
 }
 
 /**

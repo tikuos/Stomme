@@ -79,7 +79,7 @@ db_win_menu_rect(const tiku_trk_deskbar_t *db, int rows, int rowh)
     m.h = rows * rowh + 4;
     if (tiku_trk_deskbar_vertical(db->dock)) {
         m.x = popup_x(db, 130, m.w);
-        m.y = db_list_y(db) + db_team_row();
+        m.y = db_list_y(db);
     } else {
         m.x = db->frame.x + HLEAF_W + 8;
         m.y = (db->dock == TIKU_TRK_DB_TOP)
@@ -124,31 +124,55 @@ db_team_action(tiku_trk_deskbar_t *db, int team, unsigned mods, int button,
 }
 
 /**
- * @brief Where the calendar opens: 4 px below the clock, or flipped
- *        above it when that would fall past the screen bottom (DB-070).
+ * @brief Where the calendar opens: beside the recessed tray well on side
+ *        docks, or adjacent to the clock on horizontal docks, clamped on
+ *        screen (DB-070).
  */
 tiku_rect_t
 db_calendar_rect(const tiku_trk_deskbar_t *db)
 {
     tiku_rect_t c = { 0, 0, 186, 148 };
 
-    c.x = popup_x(db, 190, c.w);
-    c.y = db->frame.y + db->frame.h + 4;
+    if (tiku_trk_deskbar_vertical(db->dock)) {
+        c.x = popup_x(db, 190, c.w);
+        c.y = db_tray_top(db);
+    } else {
+        c.x = db->frame.x + db->frame.w - c.w - 4;
+        if (c.x < 0) { c.x = 0; }
+        c.y = (db->dock == TIKU_TRK_DB_TOP) ? db->frame.y + db->frame.h + 4
+                                            : db->frame.y - 4 - c.h;
+    }
     if (db->screen_h > 0 && c.y + c.h > db->screen_h) {
-        c.y = db->frame.y + db->frame.h - db_clock_row() - PAD - 4 - c.h;
+        c.y = db->screen_h - c.h;
+    }
+    if (c.y < db->top_inset) {
+        c.y = db->top_inset;
     }
     return c;
 }
 
-/** @brief Where the clock's four-row menu opens: beside the bar, its
- *         bottom row level with the clock. */
+/** @brief Where the clock's four-row menu opens: beside the tray well on
+ *         side docks, or adjacent to the clock on horizontal docks. */
 tiku_rect_t
 db_clock_menu_rect(const tiku_trk_deskbar_t *db)
 {
-    tiku_rect_t m = { 0, db->frame.y + db->frame.h - db_clock_row() - 32,
-                      170, 4 * 28 };
+    tiku_rect_t m = { 0, 0, 170, 4 * 28 };
 
-    m.x = popup_x(db, 130, m.w);
+    if (tiku_trk_deskbar_vertical(db->dock)) {
+        m.x = popup_x(db, 130, m.w);
+        m.y = db_tray_top(db);
+    } else {
+        m.x = db->frame.x + db->frame.w - m.w - 4;
+        if (m.x < 0) { m.x = 0; }
+        m.y = (db->dock == TIKU_TRK_DB_TOP) ? db->frame.y + db->frame.h + 2
+                                            : db->frame.y - m.h - 2;
+    }
+    if (db->screen_h > 0 && m.y + m.h > db->screen_h) {
+        m.y = db->screen_h - m.h;
+    }
+    if (m.y < db->top_inset) {
+        m.y = db->top_inset;
+    }
     return m;
 }
 

@@ -148,7 +148,7 @@ static void apps_hot_label(tiku_surface_t *s)
     db->apps_menu_open = 1;
     int ax = (db->frame.x > 0) ? db->frame.x - 176 - 2
                                : db->frame.x + db->frame.w + 2;
-    int ay = db->frame.y + 2 + db_leaf_row() + 2 + 2;
+    int ay = db_mini_button_rect(db).y + 2;
     (void)tiku_trk_deskbar_motion(db, ax + 20, ay + h/2);
     assert(db->apps_hot == 0);
     assert(tiku_trk_deskbar_hot_label(db, got, sizeof got));
@@ -367,7 +367,7 @@ static void button_hover(tiku_surface_t *s, int dock)
     tiku_rect_t r = tiku_trk_deskbar_leaf_button_rect(db);
     int x = r.x + r.w - 5, y = r.y + 4;
     tiku_rgb_t normal = tiku_peek(s, x, y);
-    assert(normal == TIKU_C_TAB && !db->leaf_hover);
+    assert(normal == TIKU_C_PANEL && !db->leaf_hover);
     assert(tiku_trk_deskbar_motion(db, x, y));
     tiku_rect_t damage = tiku_trk_deskbar_hover_area(db);
     assert(damage.x == r.x && damage.y == r.y &&
@@ -375,7 +375,7 @@ static void button_hover(tiku_surface_t *s, int dock)
     assert(db->leaf_hover && !db->menu_open);
     tiku_trk_deskbar_draw(db, s);
     tiku_rgb_t over = tiku_peek(s, x, y);
-    assert(over != normal && over == tiku_tint(TIKU_C_TAB, 0.72f));
+    assert(over != normal && over == tiku_tint(TIKU_C_PANEL, 0.72f));
     assert(!tiku_trk_deskbar_motion(db, x - 1, y + 1));
     assert(!tiku_trk_deskbar_hover_area(db).w); /* no repaint for jitter */
     tiku_trk_deskbar_open_menu(db);

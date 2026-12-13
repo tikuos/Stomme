@@ -12,6 +12,7 @@
 #define TIKU_TRK_BUILTIN_H_
 
 #include "tiku_window.h"
+#include "tiku_app.h"
 #include <stdint.h>
 
 /** @brief One application linked into the desktop. */
@@ -35,6 +36,8 @@ typedef struct {
     /** Start a registered program which publishes its own window, returning
      * nonzero on admission. Used when open is NULL. */
     int (*start)(void);
+    /** Application hosted by the desktop, with an optional startup document. */
+    const tiku_app_descriptor_t *descriptor;
 } tiku_trk_builtin_t;
 
 /**
@@ -137,6 +140,21 @@ int tiku_trk_builtin_shell_window_minimize(uint32_t id, int minimized);
 int tiku_trk_builtin_shell_window_zoom(uint32_t id, int zoomed);
 /** @brief Request close of window @p id. */
 int tiku_trk_builtin_shell_window_close(uint32_t id);
+/** @brief Set or update shell-owned Deskbar tray icon @p id; empty @p icon
+ *         and @p text removes it.  Returns 1 when the tray changed. */
+int tiku_trk_builtin_shell_trayicon_set(const char *id, const char *icon,
+                                        const char *text, const char *tip);
+/** @brief Remove shell-owned Deskbar tray icon @p id; returns 1 if removed. */
+int tiku_trk_builtin_shell_trayicon_remove(const char *id);
+/** @brief Nonzero when an embedded application with @p descriptor_id runs. */
+int tiku_trk_builtin_shell_embed_running(const char *descriptor_id);
+/** @brief Restore and activate the running embedded application @p descriptor_id. */
+int tiku_trk_builtin_shell_embed_raise(const char *descriptor_id);
+/** @brief Restore and activate an open window matching @p title (exact when
+ *         @p prefix is 0, prefix match otherwise).  Returns 1 if found. */
+int tiku_trk_builtin_shell_focus_title(const char *title, int prefix);
+/** @brief Optional product callback invoked when a shell-owned Deskbar tray
+ *         icon @p id is clicked; returns nonzero if handled. */
+int tiku_trk_builtin_tray_hit(const char *id);
 
 #endif /* TIKU_TRK_BUILTIN_H_ */
-

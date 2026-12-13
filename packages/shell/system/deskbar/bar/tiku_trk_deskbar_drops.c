@@ -29,8 +29,7 @@ tiku_trk_deskbar_drop_at(const tiku_trk_deskbar_t *db, int x, int y,
     if (!tiku_trk_deskbar_vertical(db->dock)) {
         /* The horizontal strip: the leaf button at the left end, then the
          * application buttons where the last draw put them (DB-033). */
-        int right = f.x + f.w - (SWITCH_W + 14) - db_hclock_w(db) -
-                    db_trayicons_w(db) - (db->hoverflow ? 12 : 0);
+        int right = db_hstrip_right(db) - (db->hoverflow ? 12 : 0);
         int slot;
 
         if (x < f.x + 2 + HLEAF_W) {
@@ -48,11 +47,16 @@ tiku_trk_deskbar_drop_at(const tiku_trk_deskbar_t *db, int x, int y,
         }
         return TIKU_TRK_DB_DROP_BAR;
     }
-    if (y - f.y < db_leaf_row()) {
+    if (y - f.y < db_leaf_row() + 4) {
         return TIKU_TRK_DB_DROP_LEAF;
     }
-    /* The rows as drawn: from the first one shown, down to the list's
-     * bottom (DB-034). */
+    if (y >= db_tray_top(db) && y < db_tray_bottom(db)) {
+        /* The recessed tray well: a dropped node is a subscription request
+         * (DB-038). */
+        return TIKU_TRK_DB_DROP_TRAY;
+    }
+    /* The rows as drawn: below the tray well, down to the list's bottom
+     * (DB-034). */
     ry = db_list_y(db);
     for (i = db_list_first(db); i < db->team_count; i++) {
         int team = db->order[i];
@@ -80,11 +84,6 @@ tiku_trk_deskbar_drop_at(const tiku_trk_deskbar_t *db, int x, int y,
             }
             ry += db_win_row() + SEAM;
         }
-    }
-    if (tiku_trk_deskbar_vertical(db->dock) && y >= db_tray_top(db)) {
-        /* The tray and its clock: a dropped node is a subscription
-         * request (DB-038). */
-        return TIKU_TRK_DB_DROP_TRAY;
     }
     return TIKU_TRK_DB_DROP_BAR;
 }

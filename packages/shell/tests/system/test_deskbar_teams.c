@@ -205,13 +205,15 @@ static void tray_say(desktop_t *app, const char *icon, const char *text)
 }
 
 /** @brief An application's own tray icon: set once and not again for the
- *         same, drawn inside the bar above its clock, clicked, said on
- *         hover, taken away, and swept away with its session. */
+ *         same, drawn inline inside the recessed well beside the switch and
+ *         clock (wrapping into extra rows when full), clicked, said on
+ *         hover, taken away, and swept away with its session while
+ *         shell-owned utility icons remain. */
 static void tray_test(desktop_t *app)
 {
     tiku_trk_db_pick_t pick;
     tiku_trk_trayicon_t t;
-    tiku_rect_t bar, r;
+    tiku_rect_t bar, r, well, sw, cl;
     int before;
 
     app->remote.session[0].used = 1;
@@ -228,8 +230,13 @@ static void tray_test(desktop_t *app)
     tiku_trk_deskbar_draw(app->deskbar, app->surf);
     bar = tiku_trk_deskbar_frame(app->deskbar);
     r = tiku_trk_deskbar_trayicon_rect(app->deskbar, 0);
-    assert(bar.h == before + ICON_ROW && r.w > 16 && r.x >= bar.x &&
-           r.y > bar.y && r.y + r.h < bar.y + bar.h - db_clock_row());
+    well = db_tray_well_rect(app->deskbar);
+    sw = tiku_trk_deskbar_switch_rect(app->deskbar);
+    cl = db_clock_rect(app->deskbar);
+    assert(bar.h == before && r.w > 16 &&
+           r.x >= sw.x + sw.w && r.x + r.w <= cl.x &&
+           r.y >= well.y + WELL_BORDER &&
+           r.y + r.h <= well.y + WELL_BORDER + db_status_row());
     memset(&pick, 0, sizeof pick);
     assert(tiku_trk_deskbar_click(app->deskbar, r.x + 4, r.y + 8, 0, 1, 1,
                                   &pick));
@@ -243,26 +250,75 @@ static void tray_test(desktop_t *app)
     tray_say(app, "", "");
     assert(!tiku_trk_deskbar_trayicons(app->deskbar, 0, NULL));
     tray_say(app, "grab_timer", "3");
+    /* Shell-owned utility icons survive remote session sweeps and wrap
+     * cleanly onto a second row inside the same recessed tray well. */
+    assert(tiku_trk_deskbar_trayicon_set(app->deskbar,
+                                         TIKU_TRK_DB_TRAY_OWNER_SHELL,
+                                         "u1", "folder_prefs", "", "Prefs") == 1);
+    assert(tiku_trk_deskbar_trayicon_set(app->deskbar,
+                                         TIKU_TRK_DB_TRAY_OWNER_SHELL,
+                                         "u2", "application", "", "App") == 1);
+    tiku_trk_deskbar_draw(app->deskbar, app->surf);
+    bar = tiku_trk_deskbar_frame(app->deskbar);
+    well = db_tray_well_rect(app->deskbar);
+    r = tiku_trk_deskbar_trayicon_rect(app->deskbar, 2);
+    assert(bar.h == before + ICON_ROW &&
+           r.x >= well.x + WELL_BORDER &&
+           r.y >= well.y + WELL_BORDER + db_status_row() &&
+           r.y + r.h <= well.y + well.h);
     app->remote.session[0].used = 0;    /* the application has gone */
     desktop_publish_teams(app);
+    assert(tiku_trk_deskbar_trayicons(app->deskbar, 0, &t) == 2 &&
+           t.owner == TIKU_TRK_DB_TRAY_OWNER_SHELL);
+    /* Touch-size face (16 px) widens the default bar so three core icons fit
+     * inline on the primary status row and a fourth wraps inside the well. */
+    tiku_font_set_size(16);
+    assert(tiku_trk_deskbar_trayicon_set(app->deskbar,
+                                         TIKU_TRK_DB_TRAY_OWNER_SHELL,
+                                         "u3", "folder", "", "Term") == 1);
+    tiku_trk_deskbar_draw(app->deskbar, app->surf);
+    bar = tiku_trk_deskbar_frame(app->deskbar);
+    well = db_tray_well_rect(app->deskbar);
+    cl = db_clock_rect(app->deskbar);
+    r = tiku_trk_deskbar_trayicon_rect(app->deskbar, 2);
+    assert(bar.w == BAR_W_TOUCH &&
+           r.y >= well.y + WELL_BORDER &&
+           r.y + r.h <= well.y + WELL_BORDER + db_status_row() &&
+           r.x + r.w <= cl.x);
+    assert(tiku_trk_deskbar_trayicon_set(app->deskbar,
+                                         TIKU_TRK_DB_TRAY_OWNER_SHELL,
+                                         "u4", "file", "", "Notes") == 1);
+    tiku_trk_deskbar_draw(app->deskbar, app->surf);
+    r = tiku_trk_deskbar_trayicon_rect(app->deskbar, 3);
+    well = db_tray_well_rect(app->deskbar);
+    assert(r.y >= well.y + WELL_BORDER + db_status_row() &&
+           r.y + r.h <= well.y + well.h);
+    tiku_trk_deskbar_trayicon_remove(app->deskbar, TIKU_TRK_DB_TRAY_OWNER_SHELL, "u1");
+    tiku_trk_deskbar_trayicon_remove(app->deskbar, TIKU_TRK_DB_TRAY_OWNER_SHELL, "u2");
+    tiku_trk_deskbar_trayicon_remove(app->deskbar, TIKU_TRK_DB_TRAY_OWNER_SHELL, "u3");
+    tiku_trk_deskbar_trayicon_remove(app->deskbar, TIKU_TRK_DB_TRAY_OWNER_SHELL, "u4");
+    tiku_font_set_size(12);
     assert(!tiku_trk_deskbar_trayicons(app->deskbar, 0, NULL));
 }
 
-/** @brief Collapsed, the tray sits under the dock's application button
- *         and the clock under the switch, at the bar's foot. */
+/** @brief Collapsed, the recessed tray well sits directly under the leaf
+ *         button and the running-apps button sits below the tray strip. */
 static void mini_test(desktop_t *app)
 {
-    tiku_rect_t bar, r;
+    tiku_rect_t bar, r, well, btn;
 
     app->remote.session[0].used = 1;
     tray_say(app, "grab_timer", "3");
     tiku_trk_deskbar_set_dock(app->deskbar, TIKU_TRK_DB_RIGHT_MINI);
     tiku_trk_deskbar_draw(app->deskbar, app->surf);
     bar = tiku_trk_deskbar_frame(app->deskbar);
+    well = db_tray_well_rect(app->deskbar);
+    btn = db_mini_button_rect(app->deskbar);
     r = tiku_trk_deskbar_trayicon_rect(app->deskbar, 0);
-    assert(r.y >= bar.y + db_leaf_row() + 2 * PAD + db_team_row() + 2 &&
-           db_tray_top(app->deskbar) + db_tray_h(app->deskbar) +
-           SWITCH_ROW + db_clock_row() + PAD == bar.y + bar.h);
+    assert(r.y >= well.y + WELL_BORDER &&
+           r.y + r.h <= well.y + well.h &&
+           btn.y >= db_tray_bottom(app->deskbar) + TRAY_GROOVE &&
+           btn.y + btn.h + PAD == bar.y + bar.h);
     tiku_trk_deskbar_set_dock(app->deskbar, TIKU_TRK_DB_RIGHT_EXPANDED);
 }
 

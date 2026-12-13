@@ -47,21 +47,20 @@ team_row_y(tiku_trk_deskbar_t *db, int x, int team)
     return -1;
 }
 
-/** @brief How tall the tray's drop zone is at @p x, measured up from the
- *         frame's foot. */
+/** @brief How tall the tray's drop zone is at @p x, in pixels. */
 static int
 tray_zone_h(tiku_trk_deskbar_t *db, int x)
 {
     tiku_rect_t f = tiku_trk_deskbar_frame(db);
-    int which, y;
+    int which, y, count = 0;
 
     for (y = f.y; y < f.y + f.h; y++) {
         if (tiku_trk_deskbar_drop_at(db, x, y, &which) ==
                 TIKU_TRK_DB_DROP_TRAY) {
-            return f.y + f.h - y;
+            count++;
         }
     }
-    return 0;
+    return count;
 }
 
 /** @brief Click the leaf menu's row labelled @p label, or its submenu's.
@@ -136,7 +135,7 @@ main(void)
     tiku_trk_deskbar_draw(db, s);
     f = tiku_trk_deskbar_frame(db);
     memset(&pick, 0, sizeof pick);
-    (void)tiku_trk_deskbar_click(db, f.x + f.w / 2, f.y + 26 + 2 + 10, 0u,
+    (void)tiku_trk_deskbar_click(db, f.x + f.w / 2, f.y + f.h - 10, 0u,
                                  1, 1, &pick);
     check(tiku_trk_deskbar_apps_menu_open(db) &&
           tiku_trk_deskbar_menu_open(db), "D-067",

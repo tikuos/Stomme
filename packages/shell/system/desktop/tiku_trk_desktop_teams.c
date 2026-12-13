@@ -134,13 +134,15 @@ team_sync(desktop_t *app, const team_list_t *lists, int n)
     app->team = tiku_trk_deskbar_find_team(app->deskbar, TRACKER_TEAM);
 }
 
-/** @brief Remove the tray icons of sessions that have ended. */
+/** @brief Remove the tray icons of sessions that have ended, keeping
+ *         shell-owned utility icons intact. */
 static void
 tray_sweep(desktop_t *app)
 {
-    uint64_t live[TIKU_REMOTE_SESSIONS];
+    uint64_t live[TIKU_REMOTE_SESSIONS + 1];
     int n = 0;
 
+    live[n++] = TIKU_TRK_DB_TRAY_OWNER_SHELL;
     for (int i = 0; i < TIKU_REMOTE_SESSIONS; i++) {
         if (app->remote.session[i].used) {
             live[n++] = app->remote.session[i].generation;
@@ -263,14 +265,21 @@ desktop_tray_session(desktop_t *app, uint64_t owner)
     return -1;
 }
 
-/** @brief A click on tray item @p id told to @p owner, the session that set
- *         it, as TIKU_MSG_TRAYHIT; nothing when that session has gone. */
+/** @brief A click on tray item @p id told to @p owner: shell-owned icons
+ *         go to desktop_builtin_tray_hit(), remote sessions receive
+ *         TIKU_MSG_TRAYHIT. */
 void
 desktop_tray_hit(desktop_t *app, uint64_t owner, const char *id)
 {
-    int i = desktop_tray_session(app, owner);
-    tiku_msg_t *m = i >= 0 ? tiku_msg_new(TIKU_MSG_TRAYHIT) : NULL;
+    int i;
+    tiku_msg_t *m;
 
+    if (owner == TIKU_TRK_DB_TRAY_OWNER_SHELL) {
+        desktop_builtin_tray_hit(app, id);
+        return;
+    }
+    i = desktop_tray_session(app, owner);
+    m = i >= 0 ? tiku_msg_new(TIKU_MSG_TRAYHIT) : NULL;
     if (m != NULL && tiku_msg_add_string(m, "id", id)) {
         (void)tiku_remote_tell(&app->remote, i, m);
     }

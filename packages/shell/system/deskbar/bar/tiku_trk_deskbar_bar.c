@@ -105,8 +105,10 @@ tiku_trk_deskbar_set_width(tiku_trk_deskbar_t *db, int w)
 int
 tiku_trk_deskbar_width(const tiku_trk_deskbar_t *db)
 {
+    int def_w = (tiku_font_size() >= 14) ? BAR_W_TOUCH : TIKU_TRK_DB_MIN_W;
+
     if (db == NULL || db->width < TIKU_TRK_DB_MIN_W) {
-        return TIKU_TRK_DB_MIN_W;
+        return def_w;
     }
     return db->width;
 }

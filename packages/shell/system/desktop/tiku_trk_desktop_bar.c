@@ -95,6 +95,17 @@ bar_press(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
             bar->resize_w = tiku_trk_deskbar_width(app->deskbar);
             return 1;
         }
+        /* The vertical dotted drag grip beside the recessed tray well
+         * re-docks the Deskbar directly without a modifier key. */
+        {
+            tiku_rect_t grip = tiku_trk_deskbar_grip_rect(app->deskbar);
+
+            if (grip.w > 0 && ev->x >= grip.x && ev->x < grip.x + grip.w &&
+                ev->y >= grip.y && ev->y < grip.y + grip.h) {
+                bar->dock_drag = 1;
+                return 1;
+            }
+        }
     }
     if (ev->button == 1u && (ev->modifiers & TIKU_MOD_CMD) != 0u &&
         in_frame(app, ev->x, ev->y)) {

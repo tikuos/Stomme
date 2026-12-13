@@ -284,29 +284,35 @@ main(void)
     tiku_trk_deskbar_set_dock(db, TIKU_TRK_DB_RIGHT_EXPANDED);
     tiku_trk_deskbar_draw(db, s);
     f = tiku_trk_deskbar_frame(db);
-    check(tiku_trk_deskbar_click(db, f.x + 4, f.y + f.h - 4, 0, 1, 1,
-                                 &(tiku_trk_db_pick_t){0}) == 1 &&
-          tiku_trk_deskbar_calendar_open(db), "DB-046",
-          "clicking the clock opens a calendar popup");
     {
-        int month, old_month, day;
-        tiku_trk_db_pick_t pick;
+        tiku_rect_t sw = tiku_trk_deskbar_switch_rect(db);
+        tiku_rect_t grip = tiku_trk_deskbar_grip_rect(db);
+        int cal_y = grip.y;
 
-        tiku_trk_deskbar_calendar_date(db, NULL, &month, NULL);
-        old_month = month;
-        memset(&pick, 0, sizeof pick);
-        (void)tiku_trk_deskbar_click(db, f.x - 135, f.y + f.h + 4 + 10,
-                                     0, 1, 1, &pick);
-        tiku_trk_deskbar_calendar_date(db, NULL, &month, NULL);
-        check(month == (old_month == 12 ? 1 : old_month + 1), "DB-046",
-              "the month stepper advances the displayed month");
-        (void)tiku_trk_deskbar_click(db, f.x - 180 + 6 + 2 * 25 + 5,
-                                     f.y + f.h + 4 + 22 + 2 * 20 + 5,
-                                     0, 1, 1, &pick);
-        tiku_trk_deskbar_calendar_date(db, NULL, NULL, &day);
-        check(day >= 1 && day <= 31, "DB-046",
-              "clicking a valid calendar cell changes the selected day");
-        tiku_trk_deskbar_close_calendar(db);
+        check(tiku_trk_deskbar_click(db, grip.x - 16, sw.y + sw.h / 2,
+                                     0, 1, 1, &(tiku_trk_db_pick_t){0}) == 1 &&
+              tiku_trk_deskbar_calendar_open(db), "DB-046",
+              "clicking the clock opens a calendar popup");
+        {
+            int month, old_month, day;
+            tiku_trk_db_pick_t pick;
+
+            tiku_trk_deskbar_calendar_date(db, NULL, &month, NULL);
+            old_month = month;
+            memset(&pick, 0, sizeof pick);
+            (void)tiku_trk_deskbar_click(db, f.x - 135, cal_y + 10,
+                                         0, 1, 1, &pick);
+            tiku_trk_deskbar_calendar_date(db, NULL, &month, NULL);
+            check(month == (old_month == 12 ? 1 : old_month + 1), "DB-046",
+                  "the month stepper advances the displayed month");
+            (void)tiku_trk_deskbar_click(db, f.x - 180 + 6 + 2 * 25 + 5,
+                                         cal_y + 22 + 2 * 20 + 5,
+                                         0, 1, 1, &pick);
+            tiku_trk_deskbar_calendar_date(db, NULL, NULL, &day);
+            check(day >= 1 && day <= 31, "DB-046",
+                  "clicking a valid calendar cell changes the selected day");
+            tiku_trk_deskbar_close_calendar(db);
+        }
     }
 
     printf("\nminimising one window, and the whole application (CW-014)\n");
@@ -671,7 +677,7 @@ main(void)
         /* The menu's rows are found by asking it: the bottom row answers
          * Close all, and the rest sit a row-height apart above it. */
         menu_y = -1;
-        for (y = bar.y; y < bar.y + bar.h && menu_y < 0; y++) {
+        for (y = bar.y; y < bar.y + bar.h + 4 * rowh + 8 && menu_y < 0; y++) {
             memset(&pick, 0, sizeof pick);
             (void)tiku_trk_deskbar_click(db, bar.x + 20, team_y, 0u, 3, 1,
                                          &pick);
@@ -900,21 +906,26 @@ main(void)
         tiku_rect_t mf;
         const tiku_font_t *font = tiku_font_plain();
         int rowh = font->height + 6;
+        int btn_h = (font->height + 5 > 20) ? font->height + 5 : 20;
 
         tiku_trk_deskbar_set_dock(db, TIKU_TRK_DB_RIGHT_MINI);
         tiku_trk_deskbar_draw(db, s);
         mf = tiku_trk_deskbar_frame(db);
-        memset(&pick, 0, sizeof pick);
-        (void)tiku_trk_deskbar_click(db, mf.x + mf.w / 2,
-                                     mf.y + 26 + 2 + 10, 0u, 1, 1, &pick);
-        check(tiku_trk_deskbar_apps_menu_open(db), "DB-037",
-              "the second icon under the leaf pops the running-apps menu");
-        memset(&pick, 0, sizeof pick);
-        (void)tiku_trk_deskbar_click(db, mf.x - 178 + 10,
-                                     mf.y + 2 + 26 + 2 + 2 + rowh / 2, 0u,
-                                     1, 1, &pick);
-        check(pick.what == TIKU_TRK_DB_ACTIVATE_TEAM, "DB-037",
-              "choosing a row activates that application");
+        {
+            int btn_y = mf.y + mf.h - 4 - btn_h;
+
+            memset(&pick, 0, sizeof pick);
+            (void)tiku_trk_deskbar_click(db, mf.x + mf.w / 2,
+                                         btn_y + btn_h / 2, 0u, 1, 1, &pick);
+            check(tiku_trk_deskbar_apps_menu_open(db), "DB-037",
+                  "the mini dock's button below the tray pops the running-apps menu");
+            memset(&pick, 0, sizeof pick);
+            (void)tiku_trk_deskbar_click(db, mf.x - 178 + 10,
+                                         btn_y + 2 + rowh / 2, 0u,
+                                         1, 1, &pick);
+            check(pick.what == TIKU_TRK_DB_ACTIVATE_TEAM, "DB-037",
+                  "choosing a row activates that application");
+        }
         {
             /* And with nothing running, the one row is said, not
              * chosen. */
@@ -922,20 +933,21 @@ main(void)
             tiku_surface_t *bs = tiku_surface_new(400, 300,
                                               TIKU_C_BACKDROP);
             tiku_rect_t bf2;
+            int btn_y;
 
             tiku_trk_deskbar_set_dock(bare, TIKU_TRK_DB_RIGHT_MINI);
             tiku_trk_deskbar_draw(bare, bs);
             bf2 = tiku_trk_deskbar_frame(bare);
+            btn_y = bf2.y + bf2.h - 4 - btn_h;
             memset(&pick, 0, sizeof pick);
             (void)tiku_trk_deskbar_click(bare, bf2.x + bf2.w / 2,
-                                         bf2.y + 26 + 2 + 10, 0u, 1, 1,
+                                         btn_y + btn_h / 2, 0u, 1, 1,
                                          &pick);
             check(tiku_trk_deskbar_apps_menu_open(bare), "DB-037",
                   "the empty menu still opens");
             memset(&pick, 0, sizeof pick);
             (void)tiku_trk_deskbar_click(bare, bf2.x - 178 + 10,
-                                         bf2.y + 2 + 26 + 2 + 2 +
-                                         rowh / 2, 0u, 1, 1, &pick);
+                                         btn_y + 2 + rowh / 2, 0u, 1, 1, &pick);
             check(pick.what == TIKU_TRK_DB_NONE, "DB-037",
                   "its 'no application running' row is said, not chosen");
             tiku_trk_deskbar_free(bare);
@@ -999,32 +1011,32 @@ main(void)
     }
 
 
-    printf("\nthe calendar flips above when below runs out (DB-070)\n");
+    printf("\nthe calendar clamps on screen when below runs out (DB-070)\n");
     {
-        tiku_surface_t *low = tiku_surface_new(400, 260,
+        tiku_surface_t *low = tiku_surface_new(400, 170,
                                               TIKU_C_BACKDROP);
         tiku_trk_db_pick_t pick;
-        tiku_rect_t lf;
+        tiku_rect_t lf, sw, grip;
         int old_month, month;
 
         tiku_trk_deskbar_draw(db, low);
         lf = tiku_trk_deskbar_frame(db);
+        sw = tiku_trk_deskbar_switch_rect(db);
+        grip = tiku_trk_deskbar_grip_rect(db);
         memset(&pick, 0, sizeof pick);
-        (void)tiku_trk_deskbar_click(db, lf.x + 4, lf.y + lf.h - 4, 0u, 1,
-                                     1, &pick);
+        (void)tiku_trk_deskbar_click(db, grip.x - 16, sw.y + sw.h / 2,
+                                     0u, 1, 1, &pick);
         check(tiku_trk_deskbar_calendar_open(db), "DB-070",
               "the clock still opens the calendar on a short screen");
         tiku_trk_deskbar_calendar_date(db, NULL, &month, NULL);
         old_month = month;
         memset(&pick, 0, sizeof pick);
-        /* The stepper is now ABOVE the clock: below it would run past
-         * the 260 px screen. */
-        (void)tiku_trk_deskbar_click(db, lf.x - 135,
-                                     lf.y + lf.h - 22 - 4 - 4 - 148 + 10,
+        /* Clamped inside the 170 px screen: c.y = 170 - 148 = 22. */
+        (void)tiku_trk_deskbar_click(db, lf.x - 135, 170 - 148 + 10,
                                      0u, 1, 1, &pick);
         tiku_trk_deskbar_calendar_date(db, NULL, &month, NULL);
         check(month == (old_month == 12 ? 1 : old_month + 1), "DB-070",
-              "and its steppers answer at the flipped place");
+              "and its steppers answer at the clamped place");
         tiku_trk_deskbar_close_calendar(db);
         tiku_surface_free(low);
         tiku_trk_deskbar_draw(db, s);

@@ -35,6 +35,7 @@
  * tile: each is drawn one pixel short and the seam between them is left
  * unpainted, so the pitch is the row plus SEAM. */
 #define BAR_W        134     /* gMinimumWindowWidth at the 12 px face      */
+#define BAR_W_TOUCH  168     /* default side-dock width at >= 14 px faces  */
 /*
  * The leaf row's least height (db_leaf_row()).  The mark inside the leaf
  * is 10 px shorter than the row, so it is never under 24 px, and
@@ -58,9 +59,11 @@ int db_leaf_enabled(const tiku_trk_deskbar_t *db,
 #define EXPANDER_PEN   2
 #define TRAY_PAD       3     /* fTrayPadding                               */
 #define CLOCK_MARGIN  12     /* fClockMargin = fTrayPadding * 4            */
-#define SWITCH_ROW    16     /* the theme switch's own strip of tray        */
+#define GRIP_W         8     /* dotted drag-knurl strip beside the tray    */
+#define TRAY_GROOVE    2     /* 1 px shadow + 1 px highlight separator     */
+#define WELL_BORDER    2     /* sunken border around the recessed tray     */
 #define ICON_ROW      20     /* a row of applications' tray icons           */
-#define ICON_GAP       6     /* between two of them                         */
+#define ICON_GAP       4     /* between two of them                         */
 #define SWITCH_W      26     /* the track */
 #define SWITCH_H      12
 
@@ -205,16 +208,23 @@ tiku_rect_t db_sub_menu_rect(const tiku_trk_deskbar_t *db, tiku_rect_t m,
 void db_open_sub(tiku_trk_deskbar_t *db, int at);
 
 /* tiku_trk_deskbar_layout.c */
+int db_status_row(void);
 int db_list_rows(const tiku_trk_deskbar_t *db);
 int db_list_y(const tiku_trk_deskbar_t *db);
 int db_tray_y(const tiku_trk_deskbar_t *db);
 int db_tray_rows(const tiku_trk_deskbar_t *db);
 int db_tray_h(const tiku_trk_deskbar_t *db);
 int db_tray_top(const tiku_trk_deskbar_t *db);
+int db_tray_bottom(const tiku_trk_deskbar_t *db);
+tiku_rect_t db_tray_well_rect(const tiku_trk_deskbar_t *db);
+tiku_rect_t db_clock_rect(const tiku_trk_deskbar_t *db);
+tiku_rect_t db_mini_button_rect(const tiku_trk_deskbar_t *db);
+int db_hstrip_right(const tiku_trk_deskbar_t *db);
 int db_list_bottom(const tiku_trk_deskbar_t *db);
 int db_list_first(const tiku_trk_deskbar_t *db);
 int db_trayicons_w(const tiku_trk_deskbar_t *db);
 int db_hclock_w(const tiku_trk_deskbar_t *db);
+int db_vclock_w(const tiku_trk_deskbar_t *db);
 int db_trayicon_at(const tiku_trk_deskbar_t *db, int x, int y);
 void db_draw_switch(const tiku_trk_deskbar_t *db, tiku_surface_t *s);
 
