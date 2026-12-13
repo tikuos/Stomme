@@ -310,11 +310,28 @@ hidden_top_dock(void)
     f = tiku_trk_deskbar_frame(db);
     check(f.y == 20 && f.h == TIKU_TRK_DB_SLIVER, "D-066",
           "a top dock's sliver sits at the top inset");
+    check(tiku_trk_deskbar_pointer(db, 500, 1) == 0 &&
+          !tiku_trk_deskbar_shown(db), "Stomme#35",
+          "a pointer above the top inset does not reveal a hidden top dock");
+    check(tiku_trk_deskbar_pointer(db, 500, 22) == 1 &&
+          tiku_trk_deskbar_shown(db), "Stomme#35",
+          "touching the top dock's sliver below the top inset reveals it");
+    (void)tiku_trk_deskbar_pointer(db, 500, 300);
     tiku_trk_deskbar_set_dock(db, TIKU_TRK_DB_BOTTOM);
     tiku_trk_deskbar_draw(db, s);
     f = tiku_trk_deskbar_frame(db);
     check(f.y + f.h == 680 && f.h == TIKU_TRK_DB_SLIVER, "D-066",
           "a bottom dock's sliver sits on the bottom edge");
+    tiku_trk_deskbar_set_dock(db, TIKU_TRK_DB_RIGHT_EXPANDED);
+    (void)tiku_trk_deskbar_pointer(db, 500, 300);
+    tiku_trk_deskbar_draw(db, s);
+    check(!tiku_trk_deskbar_shown(db) &&
+          tiku_trk_deskbar_pointer(db, 999, 80) == 1 &&
+          tiku_trk_deskbar_shown(db), "Stomme#35",
+          "touching the right sliver reveals the bar");
+    check(tiku_trk_deskbar_pointer(db, 920, 80) == 0 &&
+          tiku_trk_deskbar_shown(db), "Stomme#35",
+          "moving inward into the bar width before redraw keeps it shown");
     tiku_trk_deskbar_free(db);
     tiku_surface_free(s);
 }

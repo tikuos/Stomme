@@ -1069,6 +1069,19 @@ tiku_trk_deskbar_draw(tiku_trk_deskbar_t *db, tiku_surface_t *s)
     tiku_fill(s, db->frame, TIKU_C_PANEL);
     tiku_frame(s, db->frame, tiku_tint(TIKU_C_PANEL, 1.45f));
     if (!tiku_trk_deskbar_shown(db)) {
+        if (db->frame.w >= 6 && db->frame.h >= 28) {
+            tiku_bevel(s, tiku_inset(db->frame, 1),
+                       db_hi(), tiku_tint(TIKU_C_PANEL, 1.25f));
+            tiku_fill(s, (tiku_rect_t){ db->frame.x + 2, db->frame.y + 4,
+                                        db->frame.w - 4, 24 },
+                      TIKU_C_TAB);
+        } else if (db->frame.h >= 6 && db->frame.w >= 28) {
+            tiku_bevel(s, tiku_inset(db->frame, 1),
+                       db_hi(), tiku_tint(TIKU_C_PANEL, 1.25f));
+            tiku_fill(s, (tiku_rect_t){ db->frame.x + 4, db->frame.y + 2,
+                                        24, db->frame.h - 4 },
+                      TIKU_C_TAB);
+        }
         return;
     }
     tiku_bevel(s, tiku_inset(db->frame, 1),
@@ -1993,18 +2006,20 @@ db_draw_frame(tiku_trk_deskbar_t *db, tiku_surface_t *s, int *rows)
         (*rows) = 0;
     }
     if (!tiku_trk_deskbar_shown(db)) {
+        int sliver = db_sliver();
+
         /* Hidden: the frame becomes a sliver against the bar's edge
          * (DB-051); the hit test and the drawing both read the frame. */
         if (tiku_trk_deskbar_vertical(db->dock)) {
             if (db->frame.x > 0) {
-                db->frame.x = s->w - TIKU_TRK_DB_SLIVER;
+                db->frame.x = s->w - sliver;
             }
-            db->frame.w = TIKU_TRK_DB_SLIVER;
+            db->frame.w = sliver;
         } else {
             if (db->dock == TIKU_TRK_DB_BOTTOM) {
-                db->frame.y = s->h - TIKU_TRK_DB_SLIVER;
+                db->frame.y = s->h - sliver;
             }
-            db->frame.h = TIKU_TRK_DB_SLIVER;
+            db->frame.h = sliver;
         }
         tiku_fill(s, db->frame, TIKU_C_PANEL);
         return;

@@ -9,7 +9,18 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include "tiku_shell_product.h"
 #include "tiku_trk_deskbar_private.h"
+
+#ifndef TIKU_SHELL_TOUCH
+#define TIKU_SHELL_TOUCH 0
+#endif
+
+int
+db_sliver(void)
+{
+    return TIKU_SHELL_TOUCH ? 8 : TIKU_TRK_DB_SLIVER;
+}
 
 tiku_trk_deskbar_t *
 tiku_trk_deskbar_new(tiku_backend_t *backend)
@@ -134,36 +145,74 @@ tiku_trk_deskbar_set_autoraise(tiku_trk_deskbar_t *db, int on)
 }
 
 int
-tiku_trk_deskbar_pointer(tiku_trk_deskbar_t *db, int x, int y)
+tiku_trk_deskbar_pointer_with_margin(tiku_trk_deskbar_t *db,
+                                     int x, int y, int margin)
 {
-    int was, on;
+    tiku_rect_t hit;
+    int was, on, sliver, right, bottom, edge;
 
     if (db == NULL) {
         return 0;
     }
     was = db->pointer_on;
-    /* Judged against the frame as last laid out: the whole bar while it
-     * shows, its sliver while it hides. */
-    on = (x >= db->frame.x && x < db->frame.x + db->frame.w &&
-          y >= db->frame.y && y < db->frame.y + db->frame.h);
+    sliver = db_sliver();
+    edge = (margin > sliver) ? margin : sliver;
+    right = (db->screen_w > 0) ? db->screen_w : db->frame.x + db->frame.w;
+    bottom = (db->screen_h > 0) ? db->screen_h : db->frame.y + db->frame.h;
+    hit = db->frame;
+    /* Before the first redraw after revealing, db->frame still holds the
+     * hidden sliver; evaluate against the revealed bar's span so moving
+     * inward immediately keeps it open. */
+    if (was && db->autohide) {
+        if (tiku_trk_deskbar_vertical(db->dock) && hit.w <= sliver) {
+            int full_w = tiku_trk_deskbar_width(db);
+
+            hit.w = full_w;
+            if (db->dock == TIKU_TRK_DB_RIGHT_EXPANDED ||
+                db->dock == TIKU_TRK_DB_RIGHT_MINI) {
+                hit.x = right - full_w;
+            }
+        } else if (!tiku_trk_deskbar_vertical(db->dock) &&
+                   hit.h <= sliver) {
+            int full_h = db_leaf_row() + PAD;
+
+            hit.h = full_h;
+            if (db->dock == TIKU_TRK_DB_BOTTOM) {
+                hit.y = bottom - full_h;
+            }
+        }
+    }
+    on = (x >= hit.x && x < hit.x + hit.w &&
+          y >= hit.y && y < hit.y + hit.h);
     if (!on && db->autohide) {
-        /* With auto-hide on, the whole screen edge the bar hides against
-         * counts as the bar. */
+        /* With auto-hide on, the screen edge the bar hides against wakes it;
+         * touches use a wider zone along the bar's own edge span. */
         if (tiku_trk_deskbar_vertical(db->dock)) {
-            on = (db->dock == TIKU_TRK_DB_LEFT_EXPANDED ||
-                  db->dock == TIKU_TRK_DB_LEFT_MINI)
-                     ? (x <= TIKU_TRK_DB_SLIVER)
-                     : (x >= db->frame.x + db->frame.w -
-                            TIKU_TRK_DB_SLIVER);
+            int near_bar = (y >= hit.y && y < hit.y + hit.h + edge);
+            int far_strip = (edge > sliver) ? 14 : sliver;
+            int strip = near_bar ? edge : far_strip;
+
+            if (y >= db->top_inset) {
+                on = (db->dock == TIKU_TRK_DB_LEFT_EXPANDED ||
+                      db->dock == TIKU_TRK_DB_LEFT_MINI)
+                         ? (x <= strip)
+                         : (x >= right - strip);
+            }
+        } else if (db->dock == TIKU_TRK_DB_TOP) {
+            on = (y >= db->top_inset && y <= db->top_inset + edge);
         } else {
-            on = (db->dock == TIKU_TRK_DB_TOP)
-                     ? (y <= TIKU_TRK_DB_SLIVER)
-                     : (y >= db->frame.y + db->frame.h -
-                            TIKU_TRK_DB_SLIVER);
+            on = (y >= bottom - edge);
         }
     }
     db->pointer_on = on;
     return (was != on);
+}
+
+int
+tiku_trk_deskbar_pointer(tiku_trk_deskbar_t *db, int x, int y)
+{
+    return tiku_trk_deskbar_pointer_with_margin(
+        db, x, y, TIKU_SHELL_TOUCH ? 32 : TIKU_TRK_DB_SLIVER);
 }
 
 void

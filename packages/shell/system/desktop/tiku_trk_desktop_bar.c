@@ -133,10 +133,15 @@ bar_press(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
         bar->click_y = ev->y;
     }
     tiku_rect_t previous = tiku_trk_deskbar_leaf_bounds(app->deskbar);
+    int was_menu = tiku_trk_deskbar_menu_open(app->deskbar);
+    int was_shown = tiku_trk_deskbar_shown(app->deskbar);
     int tip_visible = tiku_trk_deskbar_tip(app->deskbar)[0] != '\0';
     memset(&pick, 0, sizeof pick);
     if (tiku_trk_deskbar_click(app->deskbar, ev->x, ev->y, ev->modifiers,
                                (int)ev->button, dclicks, &pick)) {
+        if (was_menu && !tiku_trk_deskbar_menu_open(app->deskbar)) {
+            (void)tiku_trk_deskbar_pointer(app->deskbar, ev->x, ev->y);
+        }
         if (ev->button == 1u && !secondary) {
             bar->held = 1;
             bar->press_at = tiku_trk_now();
@@ -152,7 +157,9 @@ bar_press(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
             deskbar_pick_dispatch(app, &pick, ev->x, ev->y);
         }
         tiku_rect_t current = tiku_trk_deskbar_leaf_bounds(app->deskbar);
-        if (pick.what == TIKU_TRK_DB_NONE && !tip_visible && (previous.w || current.w)) {
+        if (pick.what == TIKU_TRK_DB_NONE && !tip_visible &&
+            was_shown == tiku_trk_deskbar_shown(app->deskbar) &&
+            (previous.w || current.w)) {
             *damage = tiku_trk_damage_union(bar_frame(app), previous);
             *damage = tiku_trk_damage_union(*damage, current);
         } else {

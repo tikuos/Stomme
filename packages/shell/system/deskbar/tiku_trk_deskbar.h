@@ -273,6 +273,13 @@ void tiku_trk_deskbar_set_autoraise(tiku_trk_deskbar_t *db, int on);
  */
 int tiku_trk_deskbar_pointer(tiku_trk_deskbar_t *db, int x, int y);
 /**
+ * @brief Tell the bar where a press landed, using an edge wake margin of
+ *        @p margin pixels for auto-hide (DB-051).
+ * @return 1 when the pointer came onto the bar or left it.
+ */
+int tiku_trk_deskbar_pointer_with_margin(tiku_trk_deskbar_t *db,
+                                         int x, int y, int margin);
+/**
  * @brief The screen point of the first open-menu row whose label contains
  *        @p label.
  *
@@ -921,6 +928,9 @@ enum {
 int tiku_trk_deskbar_add_app_in(tiku_trk_deskbar_t *db, int group,
                                 const char *label, const char *command,
                                 const char *icon);
+/** Remove installed rows whose commands start with the given provider prefix. */
+void tiku_trk_deskbar_remove_apps(tiku_trk_deskbar_t *db, const char *prefix);
+
 
 /** @brief The button that opens the TikuOS menu, in screen coordinates. */
 tiku_rect_t tiku_trk_deskbar_leaf_button_rect(const tiku_trk_deskbar_t *db);

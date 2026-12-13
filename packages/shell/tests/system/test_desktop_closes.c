@@ -266,6 +266,67 @@ desktop_context_menu(desktop_t *app, const char *path)
     close_window(app, fl->win);
 }
 
+/** @brief Stomme#35: tapping an auto-hidden Deskbar reveals it without opening
+ *         the touch lens, and tapping away hides it again. */
+static void
+deskbar_autohide_tap(desktop_t *app)
+{
+    desktop_loop_t lp;
+    tiku_event_t down, up;
+    tiku_rect_t f;
+    int saved_lens = app->lens.used;
+
+    memset(&lp, 0, sizeof lp);
+    tiku_trk_deskbar_set_dock(app->deskbar, TIKU_TRK_DB_RIGHT_EXPANDED);
+    tiku_trk_deskbar_set_autohide(app->deskbar, 1);
+    (void)tiku_trk_deskbar_pointer(app->deskbar, 200, 200);
+    tiku_trk_deskbar_draw(app->deskbar, app->surf);
+    check(!tiku_trk_deskbar_shown(app->deskbar),
+          "auto-hide retracts the Deskbar when the pointer is away");
+
+    /* Tap directly on the hidden sliver with the touch lens enabled. */
+    app->lens.used = 1;
+    f = tiku_trk_deskbar_frame(app->deskbar);
+    down = (tiku_event_t){
+        .type = TIKU_EVENT_POINTER_DOWN,
+        .x = f.x + f.w - 1, .y = f.y + 40, .button = 1
+    };
+    up = down;
+    up.type = TIKU_EVENT_POINTER_UP;
+    desktop_pointer_down(app, &down, &lp);
+    desktop_pointer_up(app, &up, &lp);
+    check(tiku_trk_deskbar_shown(app->deskbar) && !app->lens.shown &&
+          !tiku_trk_deskbar_menu_open(app->deskbar),
+          "tapping the hidden sliver reveals the bar without opening the lens or clicking through");
+
+    /* Redraw revealed, then tap away on the desktop to dismiss it again. */
+    tiku_trk_deskbar_draw(app->deskbar, app->surf);
+    down.x = 200;
+    down.y = 200;
+    up = down;
+    up.type = TIKU_EVENT_POINTER_UP;
+    desktop_pointer_down(app, &down, &lp);
+    desktop_pointer_up(app, &up, &lp);
+    check(!tiku_trk_deskbar_shown(app->deskbar),
+          "tapping away on the desktop dismisses the auto-hidden Deskbar");
+
+    /* Redraw hidden, then tap 20 px inside the right edge near the bar. */
+    tiku_trk_deskbar_draw(app->deskbar, app->surf);
+    f = tiku_trk_deskbar_frame(app->deskbar);
+    down.x = app->surf->w - 20;
+    down.y = f.y + 40;
+    up = down;
+    up.type = TIKU_EVENT_POINTER_UP;
+    desktop_pointer_down(app, &down, &lp);
+    desktop_pointer_up(app, &up, &lp);
+    check(tiku_trk_deskbar_shown(app->deskbar) && !app->lens.shown,
+          "a touch tap near the hidden edge reveals the Deskbar");
+
+    app->lens.used = saved_lens;
+    tiku_trk_deskbar_set_autohide(app->deskbar, 0);
+    tiku_trk_deskbar_draw(app->deskbar, app->surf);
+}
+
 int
 main(void)
 {
@@ -366,6 +427,7 @@ main(void)
 
     embedded_decisions(app);
     desktop_context_menu(app, a);
+    deskbar_autohide_tap(app);
     for (i = 0; i < app->folder_count; i++) {
         tiku_trk_poseview_free(app->folders[i].view);
     }

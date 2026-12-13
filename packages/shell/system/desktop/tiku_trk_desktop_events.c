@@ -357,6 +357,7 @@ lens_wanted(desktop_t *app, int x, int y, tiku_rect_t *menu)
     }
     under = tiku_workspace_hit(app->desk, x, y, &w);
     if (app->deskbar != NULL &&
+        tiku_trk_deskbar_shown(app->deskbar) &&
         lens_in(tiku_trk_deskbar_frame(app->deskbar), x, y) &&
         (under == TIKU_HIT_NONE || tiku_trk_deskbar_raised(app->deskbar))) {
         return !lens_in(tiku_trk_deskbar_leaf_button_rect(app->deskbar), x, y) &&
@@ -596,6 +597,19 @@ void
 desktop_pointer_down(desktop_t *app, const tiku_event_t *ev, desktop_loop_t *lp)
 {
     (void)lp;
+    if (app->deskbar != NULL && !app->lens.shown &&
+        !tiku_trk_deskbar_menu_open(app->deskbar)) {
+        int was_shown = tiku_trk_deskbar_shown(app->deskbar);
+        int margin = app->lens.used ? 32 : TIKU_TRK_DB_SLIVER;
+
+        if (tiku_trk_deskbar_pointer_with_margin(app->deskbar,
+                                                 ev->x, ev->y, margin)) {
+            desktop_damage_all(app);
+            if (!was_shown && tiku_trk_deskbar_shown(app->deskbar)) {
+                return;
+            }
+        }
+    }
     if (lens_open(app, ev)) {
         return;
     }

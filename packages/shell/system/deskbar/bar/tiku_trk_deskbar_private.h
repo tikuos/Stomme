@@ -189,6 +189,9 @@ struct menu_walk {
 
 /* Shared across the family: defined in one file, used in another. */
 
+/* tiku_trk_deskbar_bar.c */
+int db_sliver(void);
+
 /* tiku_trk_deskbar.c */
 int db_clock_row(void);
 int db_leaf_row(void);
