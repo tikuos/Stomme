@@ -51,27 +51,70 @@ void db_draw_frame(tiku_trk_deskbar_t *db, tiku_surface_t *s, int *rows);
 
 static int item_expands(int kind);
 
+/** @brief The face used by the leaf menu and its submenus. */
+const tiku_font_t *
+db_menu_font(const tiku_trk_deskbar_t *db)
+{
+    if (db != NULL &&
+        db->settings.menu_font_size >= TIKU_TRK_DB_MENU_FONT_MIN) {
+        return tiku_font_at(db->settings.menu_font_size);
+    }
+    return tiku_font_plain();
+}
+
+/** @brief The icon square used by the leaf menu and its submenus, in px. */
+int
+db_menu_icon_size(const tiku_trk_deskbar_t *db)
+{
+    int sz = (db != NULL) ? db->settings.menu_icon_size
+                          : TIKU_TRK_DB_MENU_ICON_MIN;
+
+    if (sz < TIKU_TRK_DB_MENU_ICON_MIN) {
+        sz = TIKU_TRK_DB_MENU_ICON_MIN;
+    }
+    if (sz > TIKU_TRK_DB_MENU_ICON_MAX) {
+        sz = TIKU_TRK_DB_MENU_ICON_MAX;
+    }
+    return sz;
+}
+
+/** @brief One row's height in the leaf menu and its submenus. */
+int
+db_menu_rowh(const tiku_trk_deskbar_t *db)
+{
+    const tiku_font_t *f = db_menu_font(db);
+    int rowh = f->height + 6;
+    int icon = db_menu_icon_size(db);
+
+    if (db != NULL && db->menu_icon != NULL &&
+        icon > TIKU_TRK_DB_MENU_ICON_MIN && icon + 4 > rowh) {
+        rowh = icon + 4;
+    }
+    return rowh;
+}
+
 /**
- * @brief The width @p n rows of @p rows need in a menu whose rows are
- *        @p rowh high, at least @p least: tiku_ui_menu_icons() sets a
- *        label 10 pixels into the menu, 20 more when the bar paints icons,
- *        and an expanding row keeps tiku_ui_submenu_arrow()'s arrow and a
- *        gap clear after its label.
+ * @brief The width @p n rows of @p rows need in a menu, at least @p least:
+ *        each label starts 10 pixels in, plus the menu icon column when the
+ *        bar paints icons, and an expanding row keeps the submenu arrow and
+ *        a gap clear after its label.
  */
 static int
 menu_width(const tiku_trk_deskbar_t *db, const tiku_trk_db_item_t *rows,
            int n, int rowh, int least)
 {
-    const tiku_font_t *f = tiku_font_plain();
-    int th = rowh / 2, w = least;
+    const tiku_font_t *f = db_menu_font(db);
+    int indent = (db->menu_icon != NULL) ? db_menu_icon_size(db) + 4 : 0;
+    int th = (f->height + 6) / 2, w = least;
 
+    (void)rowh;
     if ((th & 1) == 0) th--;
     if (th < 5) th = 5;
     for (int i = 0; i < n; i++) {
         int need;
 
         if (rows[i].kind == TIKU_TRK_DB_ITEM_SEP) continue;
-        need = 10 + (db->menu_icon != NULL ? 20 : 0) +
+        need = 10 + indent +
                tiku_text_width(f, rows[i].label) +
                (item_expands(rows[i].kind) ? 8 + 8 + th / 2 + 1 : 10);
         if (need > w) w = need;
@@ -82,8 +125,8 @@ menu_width(const tiku_trk_deskbar_t *db, const tiku_trk_db_item_t *rows,
 /**
  * @brief Where the leaf menu goes: right of the bar when it is docked
  *        left, otherwise left of it, clamped at x 0 (DB-010).  It opens
- *        below the leaf button, or above it on a bottom dock, as wide as
- *        its labels need.
+ *        below the leaf button, or above it on a bottom dock, clamped inside
+ *        the screen height, as wide as its labels need.
  */
 tiku_rect_t
 db_leaf_menu_rect(const tiku_trk_deskbar_t *db, int rowh, int rows)
@@ -96,6 +139,10 @@ db_leaf_menu_rect(const tiku_trk_deskbar_t *db, int rowh, int rows)
     m.y = (db->dock == TIKU_TRK_DB_BOTTOM)
               ? db->frame.y + 2 - m.h
               : db->frame.y + db_leaf_row() + 2;
+    if (db->dock != TIKU_TRK_DB_BOTTOM && db->screen_h > 0 &&
+        m.y + m.h > db->screen_h) {
+        m.y = db->screen_h - m.h;
+    }
     if (m.y < db->top_inset) {
         m.y = db->top_inset;
     }
@@ -152,17 +199,6 @@ apps_menu_icon(tiku_surface_t *s, int index, int x, int y, int size,
 
     (void)tiku_icon_paint(s, tiku_trk_deskbar_team_icon(db,
                               db->order[index]), x, y, size);
-}
-
-/** @brief The menu's icon slot, handed to the painter the shell registered. */
-static void
-relay_menu_icon(tiku_surface_t *s, int index, int x, int y, int size,
-                void *context)
-{
-    struct menu_icon_relay *relay = context;
-
-    (void)relay->db->menu_icon(relay->db->menu_icon_ctx, s,
-                               &relay->items[index], x, y, size);
 }
 
 int
@@ -297,7 +333,7 @@ int
 tiku_trk_deskbar_motion(tiku_trk_deskbar_t *db, int x, int y)
 {
     const tiku_font_t *font = tiku_font_plain();
-    int rowh, changed = 0;
+    int rowh, mrowh, changed = 0;
     int leaf = -1, sub = -1, win = -1, clock = -1;
 
     if (db == NULL) {
@@ -311,23 +347,24 @@ tiku_trk_deskbar_motion(tiku_trk_deskbar_t *db, int x, int y)
         changed = 1;
     }
     rowh = font->height + 6;
+    mrowh = db_menu_rowh(db);
     if (db->menu_open) {
-        tiku_rect_t m = db_leaf_menu_rect(db, rowh, db->leaf_count);
+        tiku_rect_t m = db_leaf_menu_rect(db, mrowh, db->leaf_count);
 
         if (x >= m.x && x < m.x + m.w && y >= m.y + 2 &&
-            y < m.y + 2 + db->leaf_count * rowh) {
-            leaf = (y - m.y - 2) / rowh;
+            y < m.y + 2 + db->leaf_count * mrowh) {
+            leaf = (y - m.y - 2) / mrowh;
             if (db->leaf[leaf].kind == TIKU_TRK_DB_ITEM_SEP ||
                 db->leaf[leaf].kind == TIKU_TRK_DB_ITEM_DISABLED) {
                 leaf = -1;      /* nothing to choose there */
             }
         }
         if (db->sub_of >= 0 && db->sub_count > 0) {
-            tiku_rect_t sm = db_sub_menu_rect(db, m, rowh);
+            tiku_rect_t sm = db_sub_menu_rect(db, m, mrowh);
 
             if (x >= sm.x && x < sm.x + sm.w && y >= sm.y + 2 &&
-                y < sm.y + 2 + db->sub_count * rowh) {
-                sub = (y - sm.y - 2) / rowh;
+                y < sm.y + 2 + db->sub_count * mrowh) {
+                sub = (y - sm.y - 2) / mrowh;
                 leaf = -1; /* a point in both menus is the submenu's */
             }
         }
@@ -484,13 +521,13 @@ tiku_trk_deskbar_motion(tiku_trk_deskbar_t *db, int x, int y)
     if (leaf != db->leaf_hot) {
         db->leaf_hot = leaf;
         db->sub_pending = -1;
-        hover_touch(db, db_leaf_menu_rect(db, rowh, db->leaf_count));
+        hover_touch(db, db_leaf_menu_rect(db, mrowh, db->leaf_count));
         changed = 1;
     }
     if (sub != db->sub_hot) {
         db->sub_hot = sub;
         hover_touch(db, db_sub_menu_rect(db,
-            db_leaf_menu_rect(db, rowh, db->leaf_count), rowh));
+            db_leaf_menu_rect(db, mrowh, db->leaf_count), mrowh));
         changed = 1;
     }
     if (win != db->win_hot) {
@@ -554,15 +591,13 @@ int tiku_trk_deskbar_menu_tick(tiku_trk_deskbar_t *db, int64_t now)
 int
 tiku_trk_deskbar_menu_keeps_open(const tiku_trk_deskbar_t *db, int x, int y)
 {
-    const tiku_font_t *font;
     tiku_rect_t m;
     int rowh;
 
     if (db == NULL || !db->menu_open) {
         return 0;
     }
-    font = tiku_font_plain();
-    rowh = font->height + 6;
+    rowh = db_menu_rowh(db);
     m = db_leaf_menu_rect(db, rowh, db->leaf_count);
     /* The 20 px tracking margin lies outside the visible menu: the
      * pointer may cross the gap into a submenu without the menu closing
@@ -683,10 +718,12 @@ tiku_trk_deskbar_popup_at(const tiku_trk_deskbar_t *db, int x, int y,
     }
     rowh = tiku_font_plain()->height + 6;
     if (db->menu_open) {
-        m = db_leaf_menu_rect(db, rowh, db->leaf_count);
+        int mrowh = db_menu_rowh(db);
+
+        m = db_leaf_menu_rect(db, mrowh, db->leaf_count);
         if (popup_has(m, x, y, frame) ||
             (db->sub_of >= 0 && db->sub_count > 0 &&
-             popup_has(db_sub_menu_rect(db, m, rowh), x, y, frame))) {
+             popup_has(db_sub_menu_rect(db, m, mrowh), x, y, frame))) {
             return 1;
         }
     }
@@ -709,7 +746,7 @@ tiku_rect_t
 tiku_trk_deskbar_leaf_bounds(const tiku_trk_deskbar_t *db)
 {
     if (db == NULL || !db->menu_open) return (tiku_rect_t){0};
-    int rowh = tiku_font_plain()->height + 6;
+    int rowh = db_menu_rowh(db);
     tiku_rect_t leaf = db_leaf_menu_rect(db, rowh, db->leaf_count);
     if (db->sub_of >= 0 && db->sub_count > 0)
         return tiku_rect_union(leaf, db_sub_menu_rect(db, leaf, rowh));
@@ -724,7 +761,7 @@ tiku_trk_deskbar_menu_bottom(const tiku_trk_deskbar_t *db)
     if (db == NULL || !db->menu_open) {
         return -1;
     }
-    m = db_leaf_menu_rect(db, tiku_font_plain()->height + 6, db->leaf_count);
+    m = db_leaf_menu_rect(db, db_menu_rowh(db), db->leaf_count);
     return m.y + m.h;
 }
 
@@ -732,7 +769,6 @@ int
 tiku_trk_deskbar_menu_point(const tiku_trk_deskbar_t *db, const char *label,
                             int *x, int *y)
 {
-    const tiku_font_t *f = tiku_font_plain();
     tiku_rect_t m;
     int rowh, i;
 
@@ -740,7 +776,7 @@ tiku_trk_deskbar_menu_point(const tiku_trk_deskbar_t *db, const char *label,
         !db->menu_open) {
         return 0;
     }
-    rowh = f->height + 6;
+    rowh = db_menu_rowh(db);
     m = db_leaf_menu_rect(db, rowh, db->leaf_count);
     /* The open submenu is searched first, so a label in both menus
      * resolves to the submenu's row. */
@@ -1233,6 +1269,70 @@ db_draw_win_menu(tiku_trk_deskbar_t *db, tiku_surface_t *s,
 }
 
 /**
+ * @brief Paint one Deskbar menu panel with the configured menu font and icon
+ *        size, clipping long labels inside each row.
+ */
+static void
+db_draw_menu_panel(tiku_trk_deskbar_t *db, tiku_surface_t *s, tiku_rect_t r,
+                   const tiku_trk_db_item_t *items, int n, int hot)
+{
+    const tiku_font_t *mf = db_menu_font(db);
+    int rowh = db_menu_rowh(db);
+    int icon_sz = db_menu_icon_size(db);
+    int indent = (db->menu_icon != NULL) ? icon_sz + 4 : 0;
+    tiku_rgb_t dark = tiku_tint(TIKU_C_PANEL, 1.40f);
+    tiku_rgb_t light = db_hi();
+    tiku_rect_t saved = s->clip;
+    int i;
+
+    tiku_fill(s, r, TIKU_C_PANEL);
+    tiku_ui_popup_border(s, r);
+    for (i = 0; i < n; i++) {
+        tiku_rect_t row = { r.x + 2, r.y + 2 + i * rowh, r.w - 4, rowh };
+        tiku_rect_t clip = row;
+        int on = (i == hot);
+
+        if (items[i].kind == TIKU_TRK_DB_ITEM_SEP) {
+            int sy = row.y + rowh / 2;
+
+            tiku_hline(s, row.x + 1, sy, row.w - 2, dark);
+            tiku_hline(s, row.x + 1, sy + 1, row.w - 2, light);
+            continue;
+        }
+        if (on) {
+            tiku_fill(s, row, TIKU_C_SELECT);
+        }
+        if (db->menu_icon != NULL) {
+            (void)db->menu_icon(db->menu_icon_ctx, s, &items[i],
+                                row.x + 4, row.y + (rowh - icon_sz) / 2,
+                                icon_sz);
+        }
+        if (clip.x < saved.x) {
+            clip.w -= saved.x - clip.x;
+            clip.x = saved.x;
+        }
+        if (clip.y < saved.y) {
+            clip.h -= saved.y - clip.y;
+            clip.y = saved.y;
+        }
+        if (clip.x + clip.w > saved.x + saved.w) {
+            clip.w = saved.x + saved.w - clip.x;
+        }
+        if (clip.y + clip.h > saved.y + saved.h) {
+            clip.h = saved.y + saved.h - clip.y;
+        }
+        if (clip.w > 0 && clip.h > 0) {
+            tiku_clip_set(s, clip);
+            tiku_text(s, mf, row.x + 8 + indent,
+                      row.y + (rowh - mf->height) / 2 + mf->ascent,
+                      items[i].label,
+                      on ? TIKU_C_SELTEXT : TIKU_C_TEXT);
+            tiku_clip_set(s, saved);
+        }
+    }
+}
+
+/**
  * @brief The leaf menu and its open submenu, each fading in as it opens.
  */
 void
@@ -1241,12 +1341,15 @@ db_draw_leaf_menu(tiku_trk_deskbar_t *db, tiku_surface_t *s,
 {
     int i;
 
+    (void)f;
     /* The rows db_build_leaf() made: Find, Force Quit, Settings and the
      * application groups, the mounted stores and their forms, the recent
      * lists, the Deskbar folder's entries and Shut down. */
     if (db->menu_open) {
-        const char *items[TIKU_TRK_DB_LEAF_MAX];
-        int rowh = f->height + 6;
+        const tiku_font_t *mf = db_menu_font(db);
+        int rowh = db_menu_rowh(db);
+        int indent = (db->menu_icon != NULL) ? db_menu_icon_size(db) + 4 : 0;
+        int arrow_h = mf->height + 6;
         tiku_rect_t m = db_leaf_menu_rect(db, rowh, db->leaf_count);
         tiku_rect_t captured = { 0, 0, 0, 0 };
         tiku_surface_t *under;
@@ -1259,18 +1362,7 @@ db_draw_leaf_menu(tiku_trk_deskbar_t *db, tiku_surface_t *s,
         }
         progress = tiku_motion_progress(&db->menu_motion, db->motion_now);
         under = tiku_motion_fade_begin(s, m, progress, &captured);
-        for (i = 0; i < db->leaf_count; i++) {
-            items[i] = (db->leaf[i].kind == TIKU_TRK_DB_ITEM_SEP)
-                           ? "-" : db->leaf[i].label;
-        }
-        if (db->menu_icon != NULL) {
-            struct menu_icon_relay relay = { db, db->leaf };
-
-            tiku_ui_menu_icons(s, m, items, db->leaf_count,
-                                    db->leaf_hot, relay_menu_icon, &relay);
-        } else {
-            tiku_ui_menu(s, m, items, db->leaf_count, db->leaf_hot);
-        }
+        db_draw_menu_panel(db, s, m, db->leaf, db->leaf_count, db->leaf_hot);
         for (i = 0; i < db->leaf_count; i++) {
             /* A disabled row is redrawn dimmed over the menu's own
              * drawing (DB-004). */
@@ -1278,18 +1370,23 @@ db_draw_leaf_menu(tiku_trk_deskbar_t *db, tiku_surface_t *s,
                 !db_leaf_enabled(db, &db->leaf[i])) {
                 tiku_rect_t r = { m.x + 2, m.y + 2 + i * rowh,
                                        m.w - 4, rowh };
+                tiku_rect_t saved = s->clip;
 
                 tiku_fill(s, r, TIKU_C_PANEL);
-                tiku_text(s, f, r.x + 10,
-                               r.y + (rowh - f->height) / 2 + f->ascent,
+                tiku_clip_set(s, r);
+                tiku_text(s, mf, r.x + 8 + indent,
+                               r.y + (rowh - mf->height) / 2 + mf->ascent,
                                db->leaf[i].label,
                                tiku_tint(TIKU_C_PANEL, 1.55f));
+                tiku_clip_set(s, saved);
             } else if (item_expands(db->leaf[i].kind)) {
                 /* An expanding row carries the drawn submenu arrow the
                  * other menus use (DB-002). */
                 tiku_ui_submenu_arrow(s,
-                    (tiku_rect_t){ m.x, m.y + 2 + i * rowh, m.w, rowh },
-                    TIKU_C_TEXT);
+                    (tiku_rect_t){ m.x,
+                                   m.y + 2 + i * rowh + (rowh - arrow_h) / 2,
+                                   m.w, arrow_h },
+                    (i == db->leaf_hot) ? TIKU_C_SELTEXT : TIKU_C_TEXT);
             }
         }
         tiku_motion_fade_end(s, under, captured, progress);
@@ -1297,7 +1394,6 @@ db_draw_leaf_menu(tiku_trk_deskbar_t *db, tiku_surface_t *s,
             db->motion_damage = m;
         }
         if (db->sub_of >= 0 && db->sub_count > 0) {
-            const char *sitems[TIKU_TRK_DB_SUB_MAX];
             tiku_rect_t sm = db_sub_menu_rect(db, m, rowh);
 
             if (db->sub_seen != db->sub_of) {
@@ -1307,18 +1403,7 @@ db_draw_leaf_menu(tiku_trk_deskbar_t *db, tiku_surface_t *s,
             }
             progress = tiku_motion_progress(&db->sub_motion, db->motion_now);
             under = tiku_motion_fade_begin(s, sm, progress, &captured);
-            for (i = 0; i < db->sub_count; i++) {
-                sitems[i] = db->sub[i].label;
-            }
-            if (db->menu_icon != NULL) {
-                struct menu_icon_relay relay = { db, db->sub };
-
-                tiku_ui_menu_icons(s, sm, sitems, db->sub_count,
-                                        db->sub_hot, relay_menu_icon,
-                                        &relay);
-            } else {
-                tiku_ui_menu(s, sm, sitems, db->sub_count, db->sub_hot);
-            }
+            db_draw_menu_panel(db, s, sm, db->sub, db->sub_count, db->sub_hot);
             tiku_motion_fade_end(s, under, captured, progress);
             if (db->sub_motion.active) {
                 db->motion_damage = db->motion_damage.w > 0

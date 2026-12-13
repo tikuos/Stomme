@@ -359,8 +359,9 @@ db_click_leaf_menu(tiku_trk_deskbar_t *db, int x, int y, unsigned mods,
     (void)mods;
     (void)button;
     (void)clicks;
+    (void)f;
     if (db->menu_open) {
-        int rowh = f->height + 6;
+        int rowh = db_menu_rowh(db);
         tiku_rect_t m = db_leaf_menu_rect(db, rowh, db->leaf_count);
         int idx = (y - m.y - 2) / rowh;
 

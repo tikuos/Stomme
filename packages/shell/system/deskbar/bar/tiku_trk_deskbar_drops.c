@@ -198,7 +198,6 @@ tiku_trk_db_drop_t
 tiku_trk_deskbar_menu_drop_at(const tiku_trk_deskbar_t *db, int x, int y,
                               char *path, size_t max)
 {
-    const tiku_font_t *f = tiku_font_plain();
     tiku_rect_t m;
     int rowh, i;
 
@@ -208,7 +207,7 @@ tiku_trk_deskbar_menu_drop_at(const tiku_trk_deskbar_t *db, int x, int y,
     if (db == NULL || !db->menu_open) {
         return TIKU_TRK_DB_DROP_NONE;
     }
-    rowh = f->height + 6;
+    rowh = db_menu_rowh(db);
     m = db_leaf_menu_rect(db, rowh, db->leaf_count);
     if (x < m.x || x >= m.x + m.w || y < m.y + 2 ||
         y >= m.y + 2 + db->leaf_count * rowh) {

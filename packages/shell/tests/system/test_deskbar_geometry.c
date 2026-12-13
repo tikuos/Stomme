@@ -390,6 +390,98 @@ down_arrow(void)
     tiku_surface_free(s);
 }
 
+/** @brief Record the icon size requested by Deskbar menu drawing. */
+static int
+record_icon(void *context, tiku_surface_t *s, const tiku_trk_db_item_t *item,
+            int x, int y, int size)
+{
+    int *seen = context;
+
+    (void)s;
+    (void)item;
+    (void)x;
+    (void)y;
+    *seen = size;
+    return 1;
+}
+
+/** @brief Independent menu icon and font size scale row height, painted icon
+ *         size, click hit-testing, and vertical screen clamping. */
+static void
+menu_icon_and_font_sizes(void)
+{
+    tiku_surface_t *s = tiku_surface_new(1024, 600, TIKU_C_BACKDROP);
+    tiku_trk_deskbar_t *db = fixture(s, TIKU_TRK_DB_RIGHT_EXPANDED, 1);
+    tiku_trk_deskbar_settings_t set;
+    tiku_trk_db_pick_t pick;
+    tiku_rect_t m, sm;
+    int seen_size = 0, x = 0, y = 0, base_rowh, rowh24, rowh32;
+
+    printf("\nmenu icon and font size preferences\n");
+    tiku_trk_deskbar_set_top_inset(db, 21);
+    tiku_trk_deskbar_set_menu_icon_painter(db, record_icon, &seen_size);
+    tiku_trk_deskbar_draw(db, s);
+
+    tiku_trk_deskbar_settings_default(&set);
+    set.font_size = 12;
+    set.menu_icon_size = 16;
+    set.menu_font_size = 0;
+    tiku_trk_deskbar_apply_settings(db, &set);
+    base_rowh = db_menu_rowh(db);
+
+    /* Changing menu_font_size enlarges the menu without changing UI font. */
+    set.menu_font_size = 16;
+    tiku_trk_deskbar_apply_settings(db, &set);
+    check(tiku_font_size() == 12 && db_menu_font(db) == tiku_font_at(16) &&
+          db_menu_rowh(db) > base_rowh, "DB-MENU",
+          "menu font size scales menu rows independently of the UI font");
+
+    /* 24 px menu icons enlarge rows, paint at 24 px, and hit-test accurately. */
+    set.menu_icon_size = 24;
+    set.menu_font_size = 14;
+    tiku_trk_deskbar_apply_settings(db, &set);
+    rowh24 = db_menu_rowh(db);
+    check(rowh24 == 28, "DB-MENU", "24 px menu icons yield 28 px menu rows");
+    tiku_trk_deskbar_open_menu(db);
+    tiku_trk_deskbar_draw(db, s);
+    check(seen_size == 24, "DB-MENU",
+          "menu icon painter receives the configured 24 px size");
+    check(tiku_trk_deskbar_menu_point(db, "Settings", &x, &y), "DB-MENU",
+          "Settings row resolves using the sized row pitch");
+    pick = click(db, x, y, 0u, 1);
+    check(pick.what == TIKU_TRK_DB_NONE && db->sub_of >= 0 && db->sub_count > 0,
+          "DB-MENU", "clicking Settings at 24 px opens its submenu");
+    seen_size = 0;
+    tiku_trk_deskbar_draw(db, s);
+    check(seen_size == 24, "DB-MENU",
+          "submenu icon painter also receives the 24 px size");
+    m = db_leaf_menu_rect(db, rowh24, db->leaf_count);
+    sm = db_sub_menu_rect(db, m, rowh24);
+    pick = click(db, sm.x + 8, sm.y + 2 + rowh24 / 2, 0u, 1);
+    check(pick.what == TIKU_TRK_DB_PREFERENCES, "DB-MENU",
+          "clicking the first submenu row at 24 px picks Deskbar preferences");
+
+    /* 32 px menu icons clamp a tall leaf menu inside the 600 px screen. */
+    set.menu_icon_size = 32;
+    set.menu_font_size = 16;
+    tiku_trk_deskbar_apply_settings(db, &set);
+    rowh32 = db_menu_rowh(db);
+    check(rowh32 == 36, "DB-MENU", "32 px menu icons yield 36 px menu rows");
+    tiku_trk_deskbar_open_menu(db);
+    db->leaf_count = 15;
+    for (int i = 0; i < db->leaf_count; i++) {
+        db->leaf[i].kind = TIKU_TRK_DB_ITEM_ROW;
+        db->leaf[i].command = TIKU_TRK_DB_FIND;
+        snprintf(db->leaf[i].label, sizeof db->leaf[i].label, "Item %d", i);
+    }
+    m = db_leaf_menu_rect(db, rowh32, db->leaf_count);
+    check(m.y >= db->top_inset && m.y + m.h <= s->h, "DB-MENU",
+          "a tall 32 px leaf menu clamps inside the screen height");
+
+    tiku_trk_deskbar_free(db);
+    tiku_surface_free(s);
+}
+
 int
 main(void)
 {
@@ -432,6 +524,7 @@ main(void)
     hidden_top_dock();
     tray_rows();
     down_arrow();
+    menu_icon_and_font_sizes();
     printf("\n%s: %d failure(s)\n", fails ? "FAIL" : "PASS", fails);
     return fails ? 1 : 0;
 }

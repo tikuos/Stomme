@@ -62,7 +62,11 @@ static const record_field_t fields[] = {
     FIELD(font_size, TIKU_RESOURCE_INTEGER, TIKU_TRK_FONT_MIN,
           TIKU_TRK_FONT_MAX, 1),
     FIELD(font_family, TIKU_RESOURCE_INTEGER, 0, 0, 1),
-    FIELD(show_replicants, TIKU_RESOURCE_BOOLEAN, 0, 1, 1)};
+    FIELD(show_replicants, TIKU_RESOURCE_BOOLEAN, 0, 1, 1),
+    FIELD(menu_icon_size, TIKU_RESOURCE_INTEGER, TIKU_TRK_DB_MENU_ICON_MIN,
+          TIKU_TRK_DB_MENU_ICON_MAX, 1),
+    FIELD(menu_font_size, TIKU_RESOURCE_INTEGER, 0,
+          TIKU_TRK_DB_MENU_FONT_MAX, 1)};
 enum {
     BAR_FIELDS = sizeof fields / sizeof fields[0],
     FONT_FAMILY = BAR_FIELDS,

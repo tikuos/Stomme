@@ -16,7 +16,7 @@
 #include "tiku_window.h"
 
 #define TIKU_TRK_DB_PREFS_W 430    /**< the window's frame width */
-#define TIKU_TRK_DB_PREFS_H 340    /**< nominal window height */
+#define TIKU_TRK_DB_PREFS_H 440    /**< nominal window height */
 
 /** @brief Opens @p path, the menu folder, in a Tracker window. */
 typedef void (*tiku_trk_deskbar_prefs_open_fn)(void *context,

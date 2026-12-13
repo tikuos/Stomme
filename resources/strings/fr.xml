@@ -84,6 +84,9 @@
   <string name="prefs.deskbar.auto_hide">Masquage automatique</string>
   <string name="prefs.deskbar.dock_location">Emplacement du dock</string>
   <string name="prefs.deskbar.location">Emplacement</string>
+  <string name="prefs.deskbar.bar_icons">Icônes de la barre</string>
+  <string name="prefs.deskbar.menu_icons">Icônes du menu</string>
+  <string name="prefs.deskbar.menu_font">Police du menu</string>
   <string name="prefs.deskbar.options">Options</string>
   <string name="prefs.deskbar.on_top">Premier plan</string>
   <string name="prefs.deskbar.clock">Horloge</string>

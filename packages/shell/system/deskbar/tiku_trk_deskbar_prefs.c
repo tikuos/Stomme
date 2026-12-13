@@ -19,8 +19,9 @@
 #define TIKU_SHELL_TOUCH 0
 #endif
 
-#define PREF_VERSION 6
-#define PREF_FIELDS  23
+#define PREF_VERSION 7
+#define PREF_FIELDS  25
+#define PREF_FIELDS_V6 23
 #define PREF_FIELDS_V5 22
 #define PREF_FIELDS_V4 21
 #define PREF_FIELDS_V3 20
@@ -48,7 +49,9 @@ same(const tiku_trk_deskbar_settings_t *a,
         a->show_timezone != b->show_timezone ||
         a->font_size != b->font_size ||
         a->font_family != b->font_family ||
-        a->show_replicants != b->show_replicants) {
+        a->show_replicants != b->show_replicants ||
+        a->menu_icon_size != b->menu_icon_size ||
+        a->menu_font_size != b->menu_font_size) {
         return 0;
     }
     for (i = 0; i < TIKU_TRK_DB_RECENT_KINDS; i++) {
@@ -80,6 +83,8 @@ tiku_trk_deskbar_settings_default(tiku_trk_deskbar_settings_t *settings)
      * out from it are a third larger. */
     settings->font_size = TIKU_SHELL_TOUCH ? 16 : 12;
     settings->show_replicants = 1;
+    settings->menu_icon_size = TIKU_TRK_DB_MENU_ICON_MIN;
+    settings->menu_font_size = 0;
 }
 
 void
@@ -125,6 +130,23 @@ tiku_trk_deskbar_settings_normalize(tiku_trk_deskbar_settings_t *settings)
     if (settings->font_family < 0 ||
         settings->font_family >= tiku_font_family_count()) {
         settings->font_family = 0;
+    }
+    if (settings->menu_icon_size < TIKU_TRK_DB_MENU_ICON_MIN) {
+        settings->menu_icon_size = TIKU_TRK_DB_MENU_ICON_MIN;
+    }
+    if (settings->menu_icon_size > TIKU_TRK_DB_MENU_ICON_MAX) {
+        settings->menu_icon_size = TIKU_TRK_DB_MENU_ICON_MAX;
+    }
+    if (settings->menu_font_size <= 0) {
+        settings->menu_font_size = 0;
+    } else {
+        if (settings->menu_font_size < TIKU_TRK_DB_MENU_FONT_MIN) {
+            settings->menu_font_size = TIKU_TRK_DB_MENU_FONT_MIN;
+        }
+        if (settings->menu_font_size > TIKU_TRK_DB_MENU_FONT_MAX) {
+            settings->menu_font_size = TIKU_TRK_DB_MENU_FONT_MAX;
+        }
+        settings->menu_font_size &= ~1;
     }
 }
 
@@ -219,6 +241,8 @@ pack(const tiku_trk_deskbar_settings_t *s, int32_t v[PREF_FIELDS])
     v[at++] = s->font_size;
     v[at++] = s->font_family;
     v[at++] = s->show_replicants;
+    v[at++] = s->menu_icon_size;
+    v[at++] = s->menu_font_size;
 }
 
 /**
@@ -248,6 +272,8 @@ unpack(tiku_trk_deskbar_settings_t *s, const int32_t v[PREF_FIELDS])
     s->font_size = (v[0] >= 4) ? v[at++] : 12;
     s->font_family = (v[0] >= 5) ? v[at++] : 0;
     s->show_replicants = (v[0] >= 6) ? v[at++] : 1;
+    s->menu_icon_size = (v[0] >= 7) ? v[at++] : TIKU_TRK_DB_MENU_ICON_MIN;
+    s->menu_font_size = (v[0] >= 7) ? v[at++] : 0;
     tiku_trk_deskbar_settings_normalize(s);
 }
 
@@ -261,15 +287,12 @@ tiku_trk_deskbar_prefs_load(tiku_trk_deskbar_prefs_t *prefs,
     if (prefs == NULL || store == NULL) {
         return -1;
     }
+    memset(record, 0, sizeof record);
     n = tiku_state_read(store, TIKU_KEY_SESSION,
                             TIKU_ATTR_DESKBAR_PREFS, record,
                             sizeof record);
-    if (n != (int)sizeof record) {
-        n = tiku_state_read(store, TIKU_KEY_SESSION,
-                                TIKU_ATTR_DESKBAR_PREFS, record,
-                                PREF_FIELDS_V1 * sizeof *record);
-    }
     if (n != (int)sizeof record &&
+        n != PREF_FIELDS_V6 * (int)sizeof *record &&
         n != PREF_FIELDS_V5 * (int)sizeof *record &&
         n != PREF_FIELDS_V4 * (int)sizeof *record &&
         n != PREF_FIELDS_V3 * (int)sizeof *record &&

@@ -109,13 +109,18 @@ int main(void)
         CHECK(!bar.value.always_on_top && bar.value.auto_raise && bar.value.sort_apps && !bar.value.tracker_first && !bar.value.show_expander && !bar.value.expand_new_apps);
         CHECK(bar.value.hide_app_names && bar.value.auto_hide && !bar.value.show_clock && bar.value.show_seconds && bar.value.show_day_of_week && bar.value.show_timezone && !bar.value.show_replicants);
         input=tiku_resource_value_integer(TIKU_RESOURCE_INTEGER,80);CHECK(!change(registry,"/settings/deskbar/icon_size",input,140));tiku_msg_free(input);CHECK(bar.value.icon_size==80);
+        input=tiku_resource_value_integer(TIKU_RESOURCE_INTEGER,24);CHECK(!change(registry,"/settings/deskbar/menu_icon_size",input,147));tiku_msg_free(input);CHECK(bar.value.menu_icon_size==24);
+        input=tiku_resource_value_integer(TIKU_RESOURCE_INTEGER,48);CHECK(change(registry,"/settings/deskbar/menu_icon_size",input,148)==TIKU_RESOURCE_VALUE);tiku_msg_free(input);
+        input=tiku_resource_value_integer(TIKU_RESOURCE_INTEGER,16);CHECK(!change(registry,"/settings/deskbar/menu_font_size",input,149));tiku_msg_free(input);CHECK(bar.value.menu_font_size==16);
+        input=tiku_resource_value_integer(TIKU_RESOURCE_INTEGER,13);CHECK(change(registry,"/settings/deskbar/menu_font_size",input,150)==TIKU_RESOURCE_VALUE);tiku_msg_free(input);
+        input=tiku_resource_value_integer(TIKU_RESOURCE_INTEGER,0);CHECK(!change(registry,"/settings/deskbar/menu_font_size",input,151));tiku_msg_free(input);CHECK(bar.value.menu_font_size==0);
         input=tiku_resource_value_integer(TIKU_RESOURCE_INTEGER,12);CHECK(!change(registry,"/settings/deskbar/font_size",input,141));tiku_msg_free(input);CHECK(fonts.value.size==12 && bar.value.font_size==12);
         input=tiku_resource_value_integer(TIKU_RESOURCE_INTEGER,1);CHECK(!change(registry,"/settings/deskbar/font_family",input,142));tiku_msg_free(input);CHECK(fonts.value.family==1 && !fonts.value.dropped[0]);
         input=tiku_resource_value_integer(TIKU_RESOURCE_INTEGER,0);CHECK(!change(registry,"/settings/ui/font/family",input,143));tiku_msg_free(input);CHECK(!fonts.value.family && !bar.value.font_family);
         input=tiku_msg_new(0);CHECK(input && tiku_msg_add_string(input,"type","array"));
         for(i=0;i<3;i++){tiku_msg_t *item=tiku_resource_value_integer(TIKU_RESOURCE_BOOLEAN,i==1);CHECK(item && tiku_msg_add_message(input,"item",item));tiku_msg_free(item);}
         CHECK(!change(registry,"/settings/deskbar/recent_enabled",input,144));tiku_msg_free(input);CHECK(!bar.value.recent_enabled[0] && bar.value.recent_enabled[1] && !bar.value.recent_enabled[2]);
-        snapshot=read_value(registry,"/settings/deskbar/profile");CHECK(tiku_msg_count(snapshot.desired,"member")==18 && !change(registry,"/settings/deskbar/profile",snapshot.desired,145));tiku_resource_snapshot_clear(&snapshot);
+        snapshot=read_value(registry,"/settings/deskbar/profile");CHECK(tiku_msg_count(snapshot.desired,"member")==20 && !change(registry,"/settings/deskbar/profile",snapshot.desired,145));tiku_resource_snapshot_clear(&snapshot);
         snapshot=read_value(registry,"/settings/ui/font/profile");CHECK(tiku_msg_count(snapshot.desired,"member")==3 && !change(registry,"/settings/ui/font/profile",snapshot.desired,146));tiku_resource_snapshot_clear(&snapshot);
     }
     {

@@ -108,6 +108,63 @@ main(void)
               "DB-062", "with everything it did say still in it");
         check(saved.value.font_family == 0, "DB-062",
               "and the family it could not have said left at the first");
+        check(saved.value.menu_icon_size == TIKU_TRK_DB_MENU_ICON_MIN &&
+              saved.value.menu_font_size == 0, "DB-062",
+              "older records default the menu icon and font sizes");
+    }
+    {
+        /* A version-6 record written before menu icon and font sizes. */
+        int32_t v6[23];
+        tiku_trk_deskbar_prefs_t saved;
+        int i;
+
+        for (i = 0; i < 23; i++) { v6[i] = 0; }
+        v6[0] = 6;
+        v6[6] = 24;
+        v6[20] = 14;
+        v6[22] = 1;
+        (void)tiku_state_write(store, TIKU_KEY_SESSION,
+                               TIKU_ATTR_DESKBAR_PREFS, v6, sizeof v6);
+        tiku_trk_deskbar_prefs_init(&saved);
+        check(tiku_trk_deskbar_prefs_load(&saved, store) == 0 &&
+              saved.value.icon_size == 24 && saved.value.font_size == 14 &&
+              saved.value.show_replicants == 1 &&
+              saved.value.menu_icon_size == 16 &&
+              saved.value.menu_font_size == 0, "DB-062",
+              "a v6 record upgrades cleanly with default menu sizes");
+    }
+    {
+        tiku_trk_deskbar_prefs_t saved;
+
+        tiku_trk_deskbar_prefs_init(&prefs);
+        check(prefs.value.menu_icon_size == 16 &&
+              prefs.value.menu_font_size == 0, "DB-062",
+              "menu icon size defaults to 16 px and menu font follows UI");
+        prefs.value.menu_icon_size = 99;
+        prefs.value.menu_font_size = 13;
+        tiku_trk_deskbar_settings_normalize(&prefs.value);
+        check(prefs.value.menu_icon_size == TIKU_TRK_DB_MENU_ICON_MAX &&
+              prefs.value.menu_font_size == 12, "DB-062",
+              "menu icon clamps to 32 px and odd menu font snaps even");
+        prefs.value.menu_icon_size = 4;
+        prefs.value.menu_font_size = 3;
+        tiku_trk_deskbar_settings_normalize(&prefs.value);
+        check(prefs.value.menu_icon_size == TIKU_TRK_DB_MENU_ICON_MIN &&
+              prefs.value.menu_font_size == TIKU_TRK_DB_MENU_FONT_MIN,
+              "DB-062", "menu icon and positive menu font clamp at minimums");
+        prefs.value.menu_icon_size = 24;
+        prefs.value.menu_font_size = 16;
+        check(tiku_trk_deskbar_prefs_defaultable(&prefs) &&
+              tiku_trk_deskbar_prefs_revertable(&prefs), "DB-062",
+              "changing menu sizes enables Defaults and Revert");
+        check(tiku_trk_deskbar_prefs_save(&prefs, store) == 0, "DB-062",
+              "v7 record with menu sizes saves");
+        tiku_trk_deskbar_prefs_init(&saved);
+        check(tiku_trk_deskbar_prefs_load(&saved, store) == 0 &&
+              saved.value.menu_icon_size == 24 &&
+              saved.value.menu_font_size == 16, "DB-062",
+              "menu icon and font sizes survive save and reload");
+        tiku_trk_deskbar_prefs_init(&prefs);
     }
     prefs.value.icon_size = 99;
     prefs.value.recent_count[TIKU_TRK_DB_RECENT_DOCS] = -4;

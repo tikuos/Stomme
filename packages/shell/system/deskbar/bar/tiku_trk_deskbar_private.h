@@ -187,12 +187,6 @@ struct menu_walk {
     int                 max;    /**< how many rows the walk may add     */
 };
 
-/** @brief What relay_menu_icon() hands to the shell's painter. */
-struct menu_icon_relay {
-    tiku_trk_deskbar_t       *db;       /**< holds the painter and its ctx */
-    const tiku_trk_db_item_t *items;    /**< the menu's rows, by index     */
-};
-
 /* Shared across the family: defined in one file, used in another. */
 
 /* tiku_trk_deskbar.c */
@@ -202,6 +196,9 @@ int db_team_row(void);
 int db_win_row(void);
 
 /* tiku_trk_deskbar_draw.c */
+const tiku_font_t *db_menu_font(const tiku_trk_deskbar_t *db);
+int db_menu_icon_size(const tiku_trk_deskbar_t *db);
+int db_menu_rowh(const tiku_trk_deskbar_t *db);
 tiku_rect_t db_leaf_menu_rect(const tiku_trk_deskbar_t *db, int rowh, int rows);
 tiku_rect_t db_sub_menu_rect(const tiku_trk_deskbar_t *db, tiku_rect_t m,
                              int rowh);

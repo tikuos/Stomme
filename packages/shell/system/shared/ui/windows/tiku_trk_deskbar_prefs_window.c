@@ -22,14 +22,18 @@
 
 #define PAD 12
 #define GAP 6
+#define COL_GAP 12
 #define DOCK_COUNT 6
 #define SIZE_COUNT 3
+#define MENU_FONT_COUNT 4
 #define TOGGLE_COUNT 3
 
 enum {
     DOCK_TILE = 1,
     SIZE_TILE = DOCK_TILE + DOCK_COUNT,
-    TOGGLE_TILE = SIZE_TILE + SIZE_COUNT,
+    MENU_ICON_TILE = SIZE_TILE + SIZE_COUNT,
+    MENU_FONT_TILE = MENU_ICON_TILE + SIZE_COUNT,
+    TOGGLE_TILE = MENU_FONT_TILE + MENU_FONT_COUNT,
     DEFAULTS = TOGGLE_TILE + TOGGLE_COUNT,
     REVERT
 };
@@ -44,18 +48,40 @@ static const tiku_trk_db_dock_t dock_order[DOCK_COUNT] = {
 };
 
 static const int icon_sizes[SIZE_COUNT] = { 16, 24, 32 };
+static const int menu_font_sizes[MENU_FONT_COUNT] = { 10, 12, 14, 16 };
 
-static const char *const toggle_keys[TOGGLE_COUNT] = {
-    "prefs.deskbar.on_top",
-    "prefs.deskbar.auto_hide",
-    "prefs.deskbar.clock"
+static const struct {
+    const char *key;
+    const char *fallback;
+} toggle_labels[TOGGLE_COUNT] = {
+    { "prefs.deskbar.on_top", "On top" },
+    { "prefs.deskbar.auto_hide", "Auto-hide" },
+    { "prefs.deskbar.clock", "Clock" }
 };
 
 typedef struct {
-    tiku_rect_t docks, sizes, toggles, status, defaults, revert;
+    tiku_rect_t docks, bar_icons, menu_icons, menu_fonts, toggles;
+    tiku_rect_t status, defaults, revert;
 } bar_layout_t;
 
-/** @brief Lay out the dock, icon-size and option rows above the buttons. */
+/** @brief Look up @p key in the string table, falling back to @p fallback. */
+static const char *
+label_str(const char *key, const char *fallback)
+{
+    const char *v = tiku_str(key);
+
+    return (v != NULL && strcmp(v, key) != 0) ? v : fallback;
+}
+
+/** @brief Effective menu face size in px: explicit choice or active UI size. */
+static int
+effective_menu_font(const tiku_trk_deskbar_settings_t *v)
+{
+    return (v->menu_font_size >= TIKU_TRK_DB_MENU_FONT_MIN)
+               ? v->menu_font_size : tiku_font_size();
+}
+
+/** @brief Lay out the dock, icon, menu font and option rows above the buttons. */
 static bar_layout_t
 panel_layout(tiku_rect_t content)
 {
@@ -65,12 +91,17 @@ panel_layout(tiku_rect_t content)
     int h = tiku_ui_button_h();
     int x = content.x + PAD;
     int width = content.w - 2 * PAD;
+    int half_w = (width - COL_GAP) / 2;
+    int right_w = width - COL_GAP - half_w;
     int y = content.y + PAD + bold + 4;
 
     r.docks = (tiku_rect_t){ x, y, width, 46 };
-    y += r.docks.h + PAD + bold + 4;
-    r.sizes = (tiku_rect_t){ x, y, width, 46 };
-    y += r.sizes.h + PAD + bold + 4;
+    y += r.docks.h + 10 + bold + 4;
+    r.bar_icons = (tiku_rect_t){ x, y, half_w, 46 };
+    r.menu_icons = (tiku_rect_t){ x + half_w + COL_GAP, y, right_w, 46 };
+    y += r.bar_icons.h + 10 + bold + 4;
+    r.menu_fonts = (tiku_rect_t){ x, y, width, 30 + plain + 6 };
+    y += r.menu_fonts.h + 10 + bold + 4;
     r.toggles = (tiku_rect_t){ x, y, width, 34 + plain + 8 };
     r.status = (tiku_rect_t){ x, y + r.toggles.h + 2, width, plain };
     y = r.status.y + r.status.h + 2;
@@ -182,6 +213,8 @@ can_default(const tiku_trk_deskbar_prefs_window_t *c)
     tiku_trk_deskbar_settings_default(&def);
     return tiku_trk_deskbar_dock(c->deskbar) != TIKU_TRK_DB_RIGHT_EXPANDED ||
            v->icon_size != def.icon_size ||
+           v->menu_icon_size != def.menu_icon_size ||
+           v->menu_font_size != def.menu_font_size ||
            v->always_on_top != def.always_on_top ||
            v->auto_hide != def.auto_hide ||
            v->show_clock != def.show_clock;
@@ -196,6 +229,8 @@ can_revert(const tiku_trk_deskbar_prefs_window_t *c)
 
     return tiku_trk_deskbar_dock(c->deskbar) != c->opened_dock ||
            v->icon_size != o->icon_size ||
+           v->menu_icon_size != o->menu_icon_size ||
+           v->menu_font_size != o->menu_font_size ||
            v->always_on_top != o->always_on_top ||
            v->auto_hide != o->auto_hide ||
            v->show_clock != o->show_clock;
@@ -406,7 +441,8 @@ draw(tiku_window_t *window, tiku_surface_t *s, tiku_rect_t content,
     const tiku_trk_deskbar_settings_t *v = &c->model.value;
     tiku_trk_db_dock_t dock = tiku_trk_deskbar_dock(c->deskbar);
     const tiku_font_t *plain = tiku_font_plain();
-    char size_label[80];
+    char size_label[80], num[16];
+    int mfont = effective_menu_font(v);
     bar_layout_t r;
 
     refit(c);
@@ -414,7 +450,7 @@ draw(tiku_window_t *window, tiku_surface_t *s, tiku_rect_t content,
     r = panel_layout(content);
     tiku_fill(s, content, TIKU_C_PANEL);
 
-    heading(s, r.docks, tiku_str("prefs.deskbar.location"));
+    heading(s, r.docks, label_str("prefs.deskbar.location", "Location"));
     for (int i = 0; i < DOCK_COUNT; i++) {
         tiku_rect_t box = cell(r.docks, i, DOCK_COUNT);
 
@@ -423,11 +459,11 @@ draw(tiku_window_t *window, tiku_surface_t *s, tiku_rect_t content,
         draw_dock_glyph(s, box, dock_order[i]);
     }
 
-    snprintf(size_label, sizeof size_label, "%s   %d px",
-             tiku_str("label.icon_size"), v->icon_size);
-    heading(s, r.sizes, size_label);
+    snprintf(size_label, sizeof size_label, "%s  %d px",
+             label_str("prefs.deskbar.bar_icons", "Bar icons"), v->icon_size);
+    heading(s, r.bar_icons, size_label);
     for (int i = 0; i < SIZE_COUNT; i++) {
-        tiku_rect_t box = cell(r.sizes, i, SIZE_COUNT);
+        tiku_rect_t box = cell(r.bar_icons, i, SIZE_COUNT);
         int side = icon_sizes[i];
         tiku_rect_t icon = center(box, side, side);
 
@@ -438,7 +474,40 @@ draw(tiku_window_t *window, tiku_surface_t *s, tiku_rect_t content,
         }
     }
 
-    heading(s, r.toggles, tiku_str("prefs.deskbar.options"));
+    snprintf(size_label, sizeof size_label, "%s  %d px",
+             label_str("prefs.deskbar.menu_icons", "Menu icons"),
+             v->menu_icon_size);
+    heading(s, r.menu_icons, size_label);
+    for (int i = 0; i < SIZE_COUNT; i++) {
+        tiku_rect_t box = cell(r.menu_icons, i, SIZE_COUNT);
+        int side = icon_sizes[i];
+        tiku_rect_t icon = center(box, side, side);
+
+        tile(s, box, v->menu_icon_size == side,
+             tiku_press_held(&c->press, MENU_ICON_TILE + i));
+        if (!tiku_icon_paint(s, "folder", icon.x, icon.y, side)) {
+            (void)tiku_icon_paint(s, "application", icon.x, icon.y, side);
+        }
+    }
+
+    snprintf(size_label, sizeof size_label, "%s  %d px",
+             label_str("prefs.deskbar.menu_font", "Menu font"), mfont);
+    heading(s, r.menu_fonts, size_label);
+    for (int i = 0; i < MENU_FONT_COUNT; i++) {
+        tiku_rect_t box = cell(r.menu_fonts, i, MENU_FONT_COUNT);
+        tiku_rect_t in = tiku_inset(box, 3);
+        tiku_rect_t art = { in.x, in.y + 2, in.w, 24 };
+        tiku_rect_t text = { in.x + 2, in.y + 27, in.w - 4, plain->height + 2 };
+
+        tile(s, box, mfont == menu_font_sizes[i],
+             tiku_press_held(&c->press, MENU_FONT_TILE + i));
+        (void)tiku_text_centered(s, tiku_font_at(menu_font_sizes[i]), art,
+                                 "Aa", TIKU_C_TEXT);
+        snprintf(num, sizeof num, "%d", menu_font_sizes[i]);
+        (void)tiku_text_centered(s, plain, text, num, TIKU_C_TEXT);
+    }
+
+    heading(s, r.toggles, label_str("prefs.deskbar.options", "Options"));
     for (int i = 0; i < TOGGLE_COUNT; i++) {
         tiku_rect_t box = cell(r.toggles, i, TOGGLE_COUNT);
         tiku_rect_t inner = tiku_inset(box, 4);
@@ -459,7 +528,9 @@ draw(tiku_window_t *window, tiku_surface_t *s, tiku_rect_t content,
         } else {
             draw_clock_glyph(s, art);
         }
-        (void)tiku_text_centered(s, plain, cap, tiku_str(toggle_keys[i]),
+        (void)tiku_text_centered(s, plain, cap,
+                                 label_str(toggle_labels[i].key,
+                                           toggle_labels[i].fallback),
                                  TIKU_C_TEXT);
     }
 
@@ -493,8 +564,18 @@ hit(const tiku_trk_deskbar_prefs_window_t *c, tiku_rect_t content,
         }
     }
     for (int i = 0; i < SIZE_COUNT; i++) {
-        if (inside(cell(r.sizes, i, SIZE_COUNT), x, y)) {
+        if (inside(cell(r.bar_icons, i, SIZE_COUNT), x, y)) {
             return SIZE_TILE + i;
+        }
+    }
+    for (int i = 0; i < SIZE_COUNT; i++) {
+        if (inside(cell(r.menu_icons, i, SIZE_COUNT), x, y)) {
+            return MENU_ICON_TILE + i;
+        }
+    }
+    for (int i = 0; i < MENU_FONT_COUNT; i++) {
+        if (inside(cell(r.menu_fonts, i, MENU_FONT_COUNT), x, y)) {
+            return MENU_FONT_TILE + i;
         }
     }
     for (int i = 0; i < TOGGLE_COUNT; i++) {
@@ -524,8 +605,30 @@ activate(tiku_trk_deskbar_prefs_window_t *c, int id)
         return;
     }
     if (id >= SIZE_TILE && id < SIZE_TILE + SIZE_COUNT) {
-        v->icon_size = icon_sizes[id - SIZE_TILE];
-        apply(c);
+        int want = icon_sizes[id - SIZE_TILE];
+
+        if (v->icon_size != want) {
+            v->icon_size = want;
+            apply(c);
+        }
+        return;
+    }
+    if (id >= MENU_ICON_TILE && id < MENU_ICON_TILE + SIZE_COUNT) {
+        int want = icon_sizes[id - MENU_ICON_TILE];
+
+        if (v->menu_icon_size != want) {
+            v->menu_icon_size = want;
+            apply(c);
+        }
+        return;
+    }
+    if (id >= MENU_FONT_TILE && id < MENU_FONT_TILE + MENU_FONT_COUNT) {
+        int want = menu_font_sizes[id - MENU_FONT_TILE];
+
+        if (effective_menu_font(v) != want) {
+            v->menu_font_size = want;
+            apply(c);
+        }
         return;
     }
     if (id == TOGGLE_TILE) {
@@ -548,6 +651,8 @@ activate(tiku_trk_deskbar_prefs_window_t *c, int id)
 
         tiku_trk_deskbar_settings_default(&def);
         v->icon_size = def.icon_size;
+        v->menu_icon_size = def.menu_icon_size;
+        v->menu_font_size = def.menu_font_size;
         v->always_on_top = def.always_on_top;
         v->auto_raise = def.auto_raise;
         v->auto_hide = def.auto_hide;
@@ -561,6 +666,8 @@ activate(tiku_trk_deskbar_prefs_window_t *c, int id)
         const tiku_trk_deskbar_settings_t *o = &c->model.opened;
 
         v->icon_size = o->icon_size;
+        v->menu_icon_size = o->menu_icon_size;
+        v->menu_font_size = o->menu_font_size;
         v->always_on_top = o->always_on_top;
         v->auto_raise = o->auto_raise;
         v->auto_hide = o->auto_hide;

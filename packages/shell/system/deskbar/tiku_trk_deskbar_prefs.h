@@ -16,6 +16,10 @@
 
 #define TIKU_TRK_DB_ICON_MIN 16          /**< smallest list icon, px      */
 #define TIKU_TRK_DB_ICON_MAX 96          /**< largest list icon, px       */
+#define TIKU_TRK_DB_MENU_ICON_MIN 16     /**< smallest menu icon, px      */
+#define TIKU_TRK_DB_MENU_ICON_MAX 32     /**< largest menu icon, px       */
+#define TIKU_TRK_DB_MENU_FONT_MIN 10     /**< smallest menu text face, px */
+#define TIKU_TRK_DB_MENU_FONT_MAX 16     /**< largest menu text face, px  */
 #define TIKU_TRK_DB_RECENT_LIMIT 50      /**< longest recent list         */
 
 /** @brief The Deskbar settings, every one covered by Defaults and Revert
@@ -41,6 +45,8 @@ typedef struct tiku_trk_deskbar_settings {
     int font_size;      /* UI text size in px: even, 10 to 16 */
     int font_family;    /* which baked family the interface is drawn in */
     int show_replicants;    /* the tray's replicant rows are shown */
+    int menu_icon_size;     /* leaf and submenu icons, in px */
+    int menu_font_size;     /* menu text size in px: 0 follows UI, or even 10..16 */
 } tiku_trk_deskbar_settings_t;
 
 /** @brief The settings being edited, and what they were when the window
