@@ -33,18 +33,53 @@ open_preferences(void *context)
 
 /**
  * @brief Paint the icon a Deskbar row named when it was built (DB-002).
+ *        Category folder names without a dedicated HVIF asset compose a
+ *        BeOS-style folder with a bottom-left badge.
  * @return nonzero when an icon was painted.
  */
 int
 deskbar_menu_icon(void *context, tiku_surface_t *s,
                   const tiku_trk_db_item_t *item, int x, int y, int size)
 {
+    static const struct {
+        const char *name;
+        const char *badge;
+        const char *fallback;
+    } badges[] = {
+        { "folder_documents",  "doc_file",        "text_file" },
+        { "folder_graphics",   "image_viewer",    "bookmark"  },
+        { "folder_multimedia", "cd",              "sound_recorder" },
+        { "folder_widgets",    "app_clock",       "package"   },
+        { "folder_devices",    "microcontroller", "computer"  }
+    };
+    size_t i;
+
     (void)context;
     if ((item->kind != TIKU_TRK_DB_ITEM_ROW &&
          item->kind != TIKU_TRK_DB_ITEM_EXPAND) || item->icon[0] == '\0') {
         return 0;               /* a separator, a note, or a row with none */
     }
-    return tiku_icon_paint(s, item->icon, x, y, size);
+    if (tiku_icon_paint(s, item->icon, x, y, size)) {
+        return 1;
+    }
+    for (i = 0; i < sizeof badges / sizeof badges[0]; i++) {
+        if (strcmp(item->icon, badges[i].name) == 0) {
+            int bsz = (size * 5 + 4) / 8;
+
+            if (bsz < 10) {
+                bsz = 10;
+            }
+            if (!tiku_icon_paint(s, "folder", x, y, size)) {
+                return 0;
+            }
+            if (!tiku_icon_paint(s, badges[i].badge, x, y + size - bsz, bsz)) {
+                (void)tiku_icon_paint(s, badges[i].fallback, x,
+                                      y + size - bsz, bsz);
+            }
+            return 1;
+        }
+    }
+    return 0;
 }
 
 /**

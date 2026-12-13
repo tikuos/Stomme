@@ -217,17 +217,21 @@ db_build_leaf(tiku_trk_deskbar_t *db)
             "force_quit");
     /* One Settings row, expanding to every preferences window. */
     add_expand(db, TIKU_TRK_DB_EXPAND_SETTINGS, 0, tiku_str("menu.settings"),
-               NULL, "folder_system");
+               NULL, "folder_config");
     {
-        const struct { int group; const char *key; } groups[] = {
-            {TIKU_TRK_DB_GROUP_DOCUMENTS, "menu.documents"},
-            {TIKU_TRK_DB_GROUP_GRAPHICS, "menu.graphics"},
-            {TIKU_TRK_DB_GROUP_AUDIO, "menu.audio"},
-            {TIKU_TRK_DB_GROUP_UTILITIES, "menu.utilities"},
-            {TIKU_TRK_DB_GROUP_WIDGETS, "menu.widgets"},
-            {TIKU_TRK_DB_GROUP_DEVELOPMENT, "menu.development"},
-            {TIKU_TRK_DB_GROUP_DEVICE_TOOLS, "menu.device_tools"},
-            {TIKU_TRK_DB_GROUP_DEMOS, "menu.demos"}
+        const struct {
+            int group;
+            const char *key;
+            const char *icon;
+        } groups[] = {
+            {TIKU_TRK_DB_GROUP_DOCUMENTS, "menu.documents", "folder_documents"},
+            {TIKU_TRK_DB_GROUP_GRAPHICS, "menu.graphics", "folder_graphics"},
+            {TIKU_TRK_DB_GROUP_AUDIO, "menu.audio", "folder_multimedia"},
+            {TIKU_TRK_DB_GROUP_UTILITIES, "menu.utilities", "folder_prefs"},
+            {TIKU_TRK_DB_GROUP_WIDGETS, "menu.widgets", "folder_widgets"},
+            {TIKU_TRK_DB_GROUP_DEVELOPMENT, "menu.development", "folder_develop"},
+            {TIKU_TRK_DB_GROUP_DEVICE_TOOLS, "menu.device_tools", "folder_devices"},
+            {TIKU_TRK_DB_GROUP_DEMOS, "menu.demos", "folder_apps"}
         };
         /* The groups in the order the menu lists them, each with its
          * label key; the assertion fails when this table and the enum
@@ -242,9 +246,7 @@ db_build_leaf(tiku_trk_deskbar_t *db)
         for (i = 0; i < (int)(sizeof groups / sizeof groups[0]); i++) {
             int group = groups[i].group;
             if (counts[group]) add_expand(db, TIKU_TRK_DB_EXPAND_APPS, group,
-                tiku_str(groups[i].key), NULL,
-                group == TIKU_TRK_DB_GROUP_DEVELOPMENT ? "folder_develop"
-                                                   : "folder_apps");
+                tiku_str(groups[i].key), NULL, groups[i].icon);
         }
     }
     {

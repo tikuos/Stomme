@@ -919,7 +919,7 @@ db_open_sub(tiku_trk_deskbar_t *db, int at)
     switch (it->expand) {
     case TIKU_TRK_DB_EXPAND_SETTINGS:
         sub_row(db, TIKU_TRK_DB_PREFERENCES, tiku_str("menu.deskbar_prefs"),
-                "folder_config");
+                "folder_system");
         sub_row(db, TIKU_TRK_DB_TRACKER_PREFERENCES,
                 tiku_str("menu.tracker_prefs"), "folder_prefs");
         sub_row(db, TIKU_TRK_DB_DESKTOP_PREFERENCES,
@@ -927,7 +927,7 @@ db_open_sub(tiku_trk_deskbar_t *db, int at)
         sub_row(db, TIKU_TRK_DB_FONT_PREFERENCES, tiku_str("menu.fonts"),
                 "folder_fonts");
         sub_row(db, TIKU_TRK_DB_SOUND_PREFERENCES, tiku_str("menu.sounds"),
-                "");
+                "sound_recorder");
 #if TIKU_SHELL_BOARD_SERVICES
 
         sub_row(db, TIKU_TRK_DB_DEVICE_PREFERENCES, "Devices",
@@ -935,9 +935,9 @@ db_open_sub(tiku_trk_deskbar_t *db, int at)
 #endif
 
         sub_row(db, TIKU_TRK_DB_STARTUP_PREFERENCES, "Startup",
-                "");
+                "section_boot");
         sub_row(db, TIKU_TRK_DB_ASSOC_PREFERENCES, "File Associations",
-                "folder_prefs");
+                "folder_config");
         add_group_rows(db, TIKU_TRK_DB_GROUP_SETTINGS, TIKU_TRK_DB_SUB_MAX - 1);
         /* The label names the action: the opposite of the current
          * state. */

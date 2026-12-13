@@ -348,6 +348,39 @@ main(void)
         if (system(cmd) != 0) { /* a leftover directory harms nothing */ }
     }
 
+    printf("\ndistinct Deskbar category icons\n");
+    {
+        tiku_trk_deskbar_t *idb = tiku_trk_deskbar_new(NULL);
+        const char *icons[12];
+        int ni = 0, unique = 1, a, b;
+
+        for (a = 0; a < TIKU_TRK_DB_GROUP_COUNT; a++) {
+            if (a == TIKU_TRK_DB_GROUP_SETTINGS) {
+                continue;
+            }
+            (void)tiku_trk_deskbar_add_app_in(idb, a, "App", "app", "");
+        }
+        tiku_trk_deskbar_open_menu(idb);
+        for (a = 0; a < tiku_trk_deskbar_leaf_count(idb); a++) {
+            const tiku_trk_db_item_t *it = tiku_trk_deskbar_leaf_item(idb, a);
+
+            if (it != NULL && it->kind == TIKU_TRK_DB_ITEM_EXPAND &&
+                ni < (int)(sizeof icons / sizeof icons[0])) {
+                icons[ni++] = it->icon;
+            }
+        }
+        for (a = 0; a < ni; a++) {
+            for (b = a + 1; b < ni; b++) {
+                if (strcmp(icons[a], icons[b]) == 0) {
+                    unique = 0;
+                }
+            }
+        }
+        check(ni == TIKU_TRK_DB_GROUP_COUNT && unique, "DB-002",
+              "Settings and every application group have distinct category icons");
+        tiku_trk_deskbar_free(idb);
+    }
+
     tiku_surface_free(s);
     printf("\n%s (%d failure%s)\n", fails ? "FAIL" : "PASS", fails,
            fails == 1 ? "" : "s");
