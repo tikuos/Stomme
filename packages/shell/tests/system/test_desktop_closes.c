@@ -15,6 +15,7 @@
  */
 #include "../../system/desktop/tiku_trk_desktop_windows.c"
 #include "../../system/desktop/tiku_trk_desktop_deskbar.c"
+#include "../../system/desktop/tiku_trk_builtin.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,8 +35,21 @@ check(int ok, const char *what)
     }
 }
 
-/** @brief Main's file is not linked; nothing here has folders to sync. */
-void sync_folder_preferences(desktop_t *app) { (void)app; }
+/** @brief Main's file is not linked; sync theme mode only for widget-mode checks. */
+void sync_folder_preferences(desktop_t *app)
+{
+    int mode = tiku_trk_prefs_get(prefs_model(app), "DarkMode");
+
+    if (mode < 0 || mode > 2) {
+        mode = 0;
+    }
+    app->theme_mode = mode;
+    tiku_theme_set(mode == 1 ? tiku_theme_dark()
+                 : mode == 2 ? tiku_theme_mono() : NULL);
+    if (app->deskbar != NULL) {
+        tiku_trk_deskbar_set_theme(app->deskbar, mode);
+    }
+}
 
 /** @brief The menu and window closes in this fixture leave the theme alone. */
 void desktop_save_theme(desktop_t *app) { (void)app; check(0, "unexpected theme change"); }
@@ -344,6 +358,126 @@ deskbar_autohide_tap(desktop_t *app)
     tiku_trk_deskbar_draw(app->deskbar, app->surf);
 }
 
+/** @brief Cycling past Monochrome enters Widgets-only mode and tapping the
+ *         floating Desktop pill restores Desktop mode in Light theme. */
+static void
+widget_mode_cycle(desktop_t *app)
+{
+    tiku_window_t *w_app, *w_prehid, *w_widget;
+    tiku_trk_db_pick_t pick = { .what = TIKU_TRK_DB_TOGGLE_DARK };
+    tiku_rect_t pill, bar;
+    tiku_event_t down, up;
+    desktop_loop_t lp;
+    int saved_lens = app->lens.used;
+    int px, py, painted = 0;
+    tiku_rgb_t bg;
+
+    printf("Widgets-only mode cycle and floating Desktop return pill\n");
+    memset(&lp, 0, sizeof lp);
+    desktop_responders_attach(app);
+    tiku_trk_deskbar_set_dock(app->deskbar, TIKU_TRK_DB_RIGHT_EXPANDED);
+    tiku_trk_deskbar_set_autohide(app->deskbar, 1);
+    tiku_trk_deskbar_draw(app->deskbar, app->surf);
+    bar = tiku_trk_deskbar_frame(app->deskbar);
+
+    w_app = tiku_workspace_open(app->desk, "App",
+                                (tiku_rect_t){ 40, 40, 220, 140 },
+                                NULL, NULL, NULL);
+    w_prehid = tiku_workspace_open(app->desk, "HiddenApp",
+                                   (tiku_rect_t){ 80, 80, 180, 120 },
+                                   NULL, NULL, NULL);
+    w_widget = tiku_workspace_open(app->desk, "Clock",
+                                   (tiku_rect_t){ 120, 120, 180, 120 },
+                                   NULL, NULL, NULL);
+    check(w_app != NULL && w_prehid != NULL && w_widget != NULL,
+          "opened app, pre-hidden app, and widget windows");
+    if (w_app == NULL || w_prehid == NULL || w_widget == NULL) {
+        return;
+    }
+    w_prehid->hidden = 1;
+    w_widget->auto_hide_tab = 1;
+
+    /* Start in Monochrome (2) and press the Deskbar theme switch once. */
+    desktop_apply_theme_now(app, 2);
+    check(app->theme_mode == 2 && !app->widget_mode,
+          "starts in Monochrome desktop mode");
+    deskbar_pick_dispatch(app, &pick, 0, 0);
+    check(app->widget_mode == 1,
+          "toggle past Monochrome enters Widgets-only mode");
+    check(app->theme_mode == 1 &&
+          tiku_trk_prefs_get(prefs_model(app), "DarkMode") == 1,
+          "Widgets-only mode applies Dark palette");
+    check(app->desktop_view.hide_icons == 1,
+          "Widgets-only mode hides desktop icons");
+    check(w_app->hidden == 1 && w_prehid->hidden == 1 && w_widget->hidden == 0,
+          "Widgets-only mode hides app windows and keeps widgets visible");
+    check(!app->bar_responder.hit(app, bar.x + 10, bar.y + 10) &&
+          !app->folders_responder.hit(app, 10, 10) &&
+          !app->gbar_responder.hit(app, 10, 4),
+          "Deskbar, desktop folders, and global bar refuse hits in widget mode");
+
+    /* Paint the floating Desktop return pill and verify pixels change. */
+    bg = TIKU_C_BACKDROP;
+    tiku_fill(app->surf, (tiku_rect_t){ 0, 0, app->surf->w, app->surf->h },
+              bg);
+    desktop_draw_widget_return(app);
+    pill = desktop_widget_return_rect(app);
+    for (py = pill.y; py < pill.y + pill.h && !painted; py++) {
+        for (px = pill.x; px < pill.x + pill.w; px++) {
+            if (app->surf->px[py * app->surf->w + px] != bg) {
+                painted = 1;
+                break;
+            }
+        }
+    }
+    check(painted && pill.w >= 104 && pill.x + pill.w < app->surf->w,
+          "floating Desktop return pill renders inside the top-right corner");
+
+    /* Tap the floating Desktop pill with touch lens + Deskbar autohide active. */
+    app->lens.used = 1;
+    down = (tiku_event_t){
+        .type = TIKU_EVENT_POINTER_DOWN, .button = 1,
+        .x = pill.x + pill.w / 2, .y = pill.y + pill.h / 2, .time_us = 2000
+    };
+    up = down;
+    up.type = TIKU_EVENT_POINTER_UP;
+    up.time_us = 2020;
+    desktop_pointer_down(app, &down, &lp);
+    check(app->widget_return_pressed == 1 && !app->lens.shown,
+          "tapping Desktop pill presses it directly without touch lens or autohide wake");
+    desktop_pointer_up(app, &up, &lp);
+    check(app->widget_mode == 0 && app->widget_return_pressed == 0,
+          "releasing Desktop pill exits Widgets-only mode");
+    check(app->theme_mode == 0 &&
+          tiku_trk_prefs_get(prefs_model(app), "DarkMode") == 0,
+          "returning to Desktop mode switches to Light palette");
+    check(app->desktop_view.hide_icons == 0,
+          "returning to Desktop mode restores desktop icons");
+    check(w_app->hidden == 0 && w_prehid->hidden == 1 && w_widget->hidden == 0,
+          "returning restores only windows hidden by widget mode");
+
+    /* Verify builtin shell bridge API for /surface/widget_mode. */
+    desktop_offer_builtins(app);
+    {
+        tiku_trk_builtin_shell_snapshot_t snap;
+        check(tiku_trk_builtin_shell_set_widget_mode(1) == 1 &&
+              tiku_trk_builtin_shell_snapshot(&snap) == 1 &&
+              snap.widget_mode == 1 && snap.theme == 1,
+              "builtin shell bridge enters widget mode and updates snapshot");
+        check(tiku_trk_builtin_shell_set_widget_mode(0) == 1 &&
+              tiku_trk_builtin_shell_snapshot(&snap) == 1 &&
+              snap.widget_mode == 0 && snap.theme == 0,
+              "builtin shell bridge exits widget mode back to Light");
+    }
+    desktop_offer_builtins(NULL);
+
+    tiku_workspace_close(app->desk, w_app);
+    tiku_workspace_close(app->desk, w_prehid);
+    tiku_workspace_close(app->desk, w_widget);
+    tiku_trk_deskbar_set_autohide(app->deskbar, 0);
+    app->lens.used = saved_lens;
+}
+
 int
 main(void)
 {
@@ -446,6 +580,7 @@ main(void)
     embedded_decisions(app);
     desktop_context_menu(app, a);
     deskbar_autohide_tap(app);
+    widget_mode_cycle(app);
     for (i = 0; i < app->folder_count; i++) {
         tiku_trk_poseview_free(app->folders[i].view);
     }

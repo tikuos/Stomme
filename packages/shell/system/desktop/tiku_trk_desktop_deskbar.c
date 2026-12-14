@@ -446,8 +446,12 @@ deskbar_pick_system(desktop_t *app, tiku_trk_db_pick_t *pick)
         if (app->theme_target < 0 && !alert_model(app)->open) {
             int mode = tiku_trk_prefs_get(prefs_model(app), "DarkMode");
 
-            desktop_preview_theme(app, (mode + 1) % 3);
-            desktop_save_theme(app);
+            if (mode >= 2) {
+                desktop_set_widget_mode(app, 1, -1);
+            } else {
+                desktop_preview_theme(app, mode + 1);
+                desktop_save_theme(app);
+            }
         }
         break;
     case TIKU_TRK_DB_TOGGLE_REPLICANTS:

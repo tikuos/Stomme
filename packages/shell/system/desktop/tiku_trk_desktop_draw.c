@@ -56,7 +56,7 @@ tick_clock(void *ctx)
         /* The first stamp seen is recorded without a repaint: the
          * settings and a test fixture's frozen clock arrive after the
          * loop starts.  The clock is drawn in the Deskbar. */
-        if (app->clock_stamp[0] != '\0') {
+        if (app->clock_stamp[0] != '\0' && !app->widget_mode) {
             desktop_damage(app, tiku_trk_deskbar_frame(app->deskbar));
         }
         snprintf(app->clock_stamp, sizeof app->clock_stamp, "%s", stamp);
@@ -287,6 +287,7 @@ desktop_scope_begin(desktop_t *app, desktop_scope_t *scope)
     const void *edited[] = { app->folder_edit.rename_folder };
     int overlays[] = { app->folder_edit.renaming, app->finding,
                        app->qdrag_on, app->gbar_on, app->shot_pending,
+                       app->widget_mode, app->widget_return_pressed,
                        alert_model(app)->open,
                        tiku_trk_drag_active(&app->drag),
                        tiku_trk_titleview_tracking(&app->tstrip),
@@ -374,10 +375,12 @@ desktop_scope_bound(desktop_t *app, const desktop_scope_t *before,
         if (now.focused != NULL) {
             damage = tiku_trk_damage_union(damage, now.focused->frame);
         }
-        damage = tiku_trk_damage_union(damage,
-                                       tiku_trk_deskbar_frame(app->deskbar));
-        if (app->gbar_on == 1) {
-            damage = tiku_trk_damage_union(damage, global_bar_rect(app));
+        if (!app->widget_mode) {
+            damage = tiku_trk_damage_union(damage,
+                                           tiku_trk_deskbar_frame(app->deskbar));
+            if (app->gbar_on == 1) {
+                damage = tiku_trk_damage_union(damage, global_bar_rect(app));
+            }
         }
     }
     if (own != NULL) {
@@ -421,7 +424,10 @@ draw_frame(desktop_t *app, const tiku_rect_t *damage, int64_t started)
         !tiku_trk_prefs_get(prefs_model(app), "ReduceMotion");
     tiku_workspace_set_now(app->desk, motion ? started : 0);
     tiku_trk_deskbar_set_now(app->deskbar, motion ? started : 0);
-    if (!tiku_trk_deskbar_raised(app->deskbar)) {
+    if (app->widget_mode) {
+        tiku_workspace_draw(app->desk);
+        desktop_draw_widget_return(app);
+    } else if (!tiku_trk_deskbar_raised(app->deskbar)) {
         /* The bar not raised is drawn under the windows, which may
          * cover it; the drawing order is the z-order (DB-052). */
         tiku_trk_deskbar_draw(app->deskbar, app->surf);
@@ -435,7 +441,9 @@ draw_frame(desktop_t *app, const tiku_rect_t *damage, int64_t started)
         desktop_damage(app, tiku_workspace_motion(app->desk));
     }
     /* A Deskbar menu still fading in asks for its own rectangle again. */
-    desktop_damage(app, tiku_trk_deskbar_motion_damage(app->deskbar));
+    if (!app->widget_mode) {
+        desktop_damage(app, tiku_trk_deskbar_motion_damage(app->deskbar));
+    }
     tiku_trk_responders_paint(&app->responders, app->surf);
     desktop_draw_strip_drag(app);
     desktop_draw_drag(app);
@@ -450,6 +458,74 @@ draw_frame(desktop_t *app, const tiku_rect_t *damage, int64_t started)
     desktop_keyboard_paint(app);
 #endif
     tiku_clip_damage(app->surf, NULL);
+}
+
+tiku_rect_t
+desktop_widget_return_rect(const desktop_t *app)
+{
+    int tw = tiku_text_width(tiku_font_bold(), "Desktop");
+    int w = tw + 48;
+    int h = 28;
+    int sw = (app != NULL && app->surf != NULL) ? app->surf->w : DESK_W;
+
+    if (w < 104) {
+        w = 104;
+    }
+    return (tiku_rect_t){ sw - w - 12, 12, w, h };
+}
+
+void
+desktop_draw_widget_return(desktop_t *app)
+{
+    tiku_surface_t *s;
+    tiku_rect_t pill, shadow, track, knob, label_box;
+    const tiku_font_t *bold;
+    tiku_rgb_t bg, border, accent;
+    int i, n, visible_widgets = 0;
+
+    if (app == NULL || !app->widget_mode || app->surf == NULL) {
+        return;
+    }
+    s = app->surf;
+    bold = tiku_font_bold();
+    n = tiku_workspace_count(app->desk);
+    for (i = 0; i < n; i++) {
+        tiku_window_t *w = tiku_workspace_at(app->desk, i);
+        if (w != NULL && w->open && !w->hidden && !w->minimized &&
+            w->auto_hide_tab) {
+            visible_widgets++;
+        }
+    }
+    if (visible_widgets == 0) {
+        const tiku_font_t *f = tiku_font_plain();
+        tiku_rect_t hint = { 0, s->h / 2 - 14, s->w, 28 };
+        tiku_text_centered(s, f, hint,
+                           "Widgets mode - tap Desktop to return",
+                           tiku_dim(TIKU_C_TEXT, TIKU_C_PANEL));
+    }
+    pill = desktop_widget_return_rect(app);
+    shadow = (tiku_rect_t){ pill.x + 1, pill.y + 2, pill.w, pill.h };
+    bg = app->widget_return_pressed
+             ? tiku_tint(TIKU_C_PANEL, 0.84f)
+             : TIKU_C_PANEL;
+    border = tiku_tint(TIKU_C_PANEL, 1.48f);
+    accent = tiku_theme_achromatic() ? tiku_grey(TIKU_C_SELECT) : TIKU_C_SELECT;
+
+    tiku_fill_round(s, shadow, 6, TIKU_CORNER_ALL, TIKU_RGB(0x0a, 0x0d, 0x12));
+    tiku_fill_round(s, pill, 6, TIKU_CORNER_ALL, bg);
+    tiku_frame_round(s, pill, 6, TIKU_CORNER_ALL, border);
+
+    /* Miniature toggle track mirroring the Deskbar switch, knob on right. */
+    track = (tiku_rect_t){ pill.x + 9, pill.y + (pill.h - 12) / 2, 22, 12 };
+    knob = (tiku_rect_t){ track.x + track.w - 11, track.y + 1, 10, 10 };
+    tiku_fill_round(s, track, 6, TIKU_CORNER_ALL, accent);
+    tiku_frame_round(s, track, 6, TIKU_CORNER_ALL, border);
+    tiku_fill_round(s, knob, 5, TIKU_CORNER_ALL, TIKU_C_SELTEXT);
+
+    label_box = (tiku_rect_t){ track.x + track.w + 4, pill.y,
+                               pill.x + pill.w - (track.x + track.w + 8),
+                               pill.h };
+    tiku_text_centered(s, bold, label_box, "Desktop", TIKU_C_TEXT);
 }
 
 void
@@ -939,6 +1015,9 @@ desktop_draw_bars(desktop_t *app)
 {
     int gbar_menu_open = (app->gbar_on == 1 && app->gbar_open >= 0);
 
+    if (app->widget_mode) {
+        return;
+    }
     if (app->gbar_on == 1) {
         /* The focused folder's menus are rebuilt and published, and the
          * strip draws only what was published: the same data an

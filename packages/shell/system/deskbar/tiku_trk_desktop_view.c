@@ -33,8 +33,10 @@ draw(tiku_surface_t *surface, void *context)
         controller->folder.bg_drawn =
             tiku_trk_folder_window_draw_background(&controller->folder,
                                                    surface, content);
-        tiku_trk_folder_window_draw_icons(&controller->folder, surface,
-                                          content);
+        if (!controller->hide_icons) {
+            tiku_trk_folder_window_draw_icons(&controller->folder, surface,
+                                              content);
+        }
     }
 }
 
@@ -49,6 +51,15 @@ tiku_trk_desktop_view_shows_disks(
     const tiku_trk_desktop_view_t *controller)
 {
     return controller != NULL ? controller->disks_shown : 0;
+}
+
+void
+tiku_trk_desktop_view_set_hide_icons(tiku_trk_desktop_view_t *controller,
+                                     int hide)
+{
+    if (controller != NULL) {
+        controller->hide_icons = hide != 0;
+    }
 }
 
 /** @brief Project the current Deskbar frame onto a resized screen. */

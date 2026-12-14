@@ -44,6 +44,13 @@ void desktop_forcequit_open(desktop_t *app)
     forcequits++;
 }
 
+void desktop_set_widget_mode(desktop_t *app, int enable, int restore_theme)
+{
+    (void)app;
+    (void)enable;
+    (void)restore_theme;
+}
+
 /** @brief A window called @p title opened on the desk. */
 static tiku_window_t *open_window(desktop_t *app, const char *title, int x)
 {

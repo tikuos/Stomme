@@ -35,6 +35,7 @@ typedef struct {
     /* Pixels at the top the poses must keep clear (the global menu
      * bar's strip). */
     int                      top_inset;
+    int                      hide_icons;    /* suppress icon painting only */
 } tiku_trk_desktop_view_t;
 
 /**
@@ -85,6 +86,9 @@ void tiku_trk_desktop_view_rebuild(tiku_trk_desktop_view_t *controller);
  */
 void tiku_trk_desktop_view_set_top_inset(tiku_trk_desktop_view_t *controller,
                                          int inset);
+/** @brief Hide (nonzero) or show (0) Desktop icons while keeping the backdrop. */
+void tiku_trk_desktop_view_set_hide_icons(tiku_trk_desktop_view_t *controller,
+                                          int hide);
 
 /**
  * @brief Re-ask whether the Trash is full, across every volume (AW-029).

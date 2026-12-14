@@ -208,6 +208,7 @@ tiku_trk_builtin_shell_snapshot(tiku_trk_builtin_shell_snapshot_t *out)
     }
     memset(out, 0, sizeof *out);
     out->theme = app->theme_mode;
+    out->widget_mode = app->widget_mode != 0;
     if (app->surf != NULL) {
         out->screen_w = app->surf->w;
         out->screen_h = app->surf->h;
@@ -302,19 +303,23 @@ int
 tiku_trk_builtin_shell_set_theme(int mode)
 {
     desktop_t *app = builtin_desktop;
-    tiku_trk_prefs_t *prefs;
 
     if (app == NULL || mode < 0 || mode > 2) {
         return 0;
     }
-    prefs = prefs_model(app);
-    tiku_trk_prefs_set(prefs, "DarkMode", mode);
-    if (app->prefs_window.path[0] != '\0') {
-        (void)tiku_trk_prefs_submit(prefs, app->prefs_window.path);
+    desktop_apply_theme_now(app, mode);
+    return 1;
+}
+
+int
+tiku_trk_builtin_shell_set_widget_mode(int enabled)
+{
+    desktop_t *app = builtin_desktop;
+
+    if (app == NULL) {
+        return 0;
     }
-    sync_folder_preferences(app);
-    tiku_workspace_cache_forget(app->desk, NULL);
-    desktop_damage_all(app);
+    desktop_set_widget_mode(app, enabled != 0, 0);
     return 1;
 }
 

@@ -76,6 +76,7 @@ typedef struct {
 /** @brief Live snapshot of desktop shell state, read on the desktop thread. */
 typedef struct {
     int                    theme;
+    int                    widget_mode;
     int                    deskbar_dock;
     int                    deskbar_clock;
     tiku_rect_t            deskbar_frame;
@@ -102,6 +103,8 @@ void tiku_trk_builtin_turn_hook(void);
 int tiku_trk_builtin_shell_snapshot(tiku_trk_builtin_shell_snapshot_t *out);
 /** @brief Switch theme mode (0 light, 1 dark, 2 mono); returns 1 on success. */
 int tiku_trk_builtin_shell_set_theme(int mode);
+/** @brief Enter (nonzero) or exit (0) widgets-only mode; returns 1 on success. */
+int tiku_trk_builtin_shell_set_widget_mode(int enabled);
 /** @brief Set desktop wallpaper image path, or "" / "none" for solid backdrop. */
 int tiku_trk_builtin_shell_set_wallpaper(const char *path);
 /** @brief Set Deskbar dock edge (0..5); returns 1 on success. */

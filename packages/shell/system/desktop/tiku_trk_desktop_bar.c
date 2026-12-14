@@ -38,6 +38,9 @@ bar_hit(void *self, int x, int y)
 {
     desktop_t *app = self;
 
+    if (app->widget_mode) {
+        return 0;
+    }
     return tiku_trk_deskbar_menu_open(app->deskbar) ||
            tiku_trk_deskbar_hit(app->deskbar, x, y);
 }
@@ -196,6 +199,9 @@ bar_move(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
     desktop_bar_t *bar = &app->bar;
 
     *damage = tiku_trk_damage_none();
+    if (app->widget_mode) {
+        return 0;
+    }
     if (tiku_trk_deskbar_motion(app->deskbar, ev->x, ev->y)) {
         *damage = tiku_trk_damage_union(*damage,
             tiku_trk_deskbar_hover_area(app->deskbar));
@@ -299,6 +305,9 @@ bar_key(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
     desktop_t *app = self;
 
     *damage = tiku_trk_damage_none();
+    if (app->widget_mode) {
+        return 0;
+    }
     if (ev->key == TIKU_KEY_ESCAPE &&
         tiku_trk_deskbar_calendar_open(app->deskbar)) {
         /* Escape is consumed here: it closes the calendar and nothing
@@ -335,6 +344,9 @@ bar_tick(void *self, int64_t now, tiku_rect_t *damage)
     int changed = 0;
 
     *damage = tiku_trk_damage_none();
+    if (app->widget_mode) {
+        return 0;
+    }
     if (bar->held && now - bar->press_at > 2 * TIKU_TRK_CLICK_SPEED_US) {
         tiku_trk_db_pick_t pick;
 

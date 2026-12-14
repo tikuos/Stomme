@@ -40,8 +40,12 @@ folders_hit(void *self, int x, int y)
 {
     desktop_t *app = self;
     tiku_window_t *w;
-    folder_t *fl = folder_under(app, x, y, &w);
+    folder_t *fl;
 
+    if (app->widget_mode) {
+        return 0;
+    }
+    fl = folder_under(app, x, y, &w);
     return fl != NULL && fl->view != NULL;
 }
 

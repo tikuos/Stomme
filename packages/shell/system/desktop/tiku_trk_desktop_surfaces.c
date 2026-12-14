@@ -363,6 +363,9 @@ gbar_hit(void *self, int x, int y)
     desktop_t *app = self;
 
     (void)x;
+    if (app->widget_mode) {
+        return 0;
+    }
     return app->gbar_on == 1 && app->popup == NULL &&
            y < app->menus.bar.height;
 }
@@ -601,6 +604,252 @@ info_hover_text(desktop_t *app, char *out, size_t max)
  *        parts, F1 help, the menus, the alert and progress overlay, and the
  *        force-quit picker.
  */
+/* the floating return-to-Desktop toggle shown in widgets-only mode */
+
+/** @brief Whether (@p x, @p y) lands on the expanded touch target of the pill. */
+static int
+widget_return_in(const desktop_t *app, int x, int y)
+{
+    tiku_rect_t r = tiku_inset(desktop_widget_return_rect(app), -6);
+
+    return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+}
+
+static int
+widget_return_hit(void *self, int x, int y)
+{
+    desktop_t *app = self;
+
+    return app->widget_mode && widget_return_in(app, x, y);
+}
+
+static int
+widget_return_press(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
+{
+    desktop_t *app = self;
+
+    *damage = tiku_trk_damage_none();
+    if (!app->widget_mode || ev->button != 1u) {
+        return 0;
+    }
+    app->widget_return_pressed = 1;
+    *damage = tiku_inset(desktop_widget_return_rect(app), -4);
+    return 1;
+}
+
+static int
+widget_return_move(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
+{
+    desktop_t *app = self;
+
+    *damage = tiku_trk_damage_none();
+    if (!app->widget_mode || !app->widget_return_pressed) {
+        return 0;
+    }
+    if (!widget_return_in(app, ev->x, ev->y)) {
+        app->widget_return_pressed = 0;
+        *damage = tiku_inset(desktop_widget_return_rect(app), -4);
+    }
+    return 1;
+}
+
+static int
+widget_return_release(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
+{
+    desktop_t *app = self;
+    int was_pressed = app->widget_return_pressed;
+
+    *damage = tiku_trk_damage_none();
+    app->widget_return_pressed = 0;
+    if (!app->widget_mode || !was_pressed) {
+        return 0;
+    }
+    if (widget_return_in(app, ev->x, ev->y)) {
+        desktop_set_widget_mode(app, 0, 0);
+        *damage = tiku_trk_damage_all();
+    } else {
+        *damage = tiku_inset(desktop_widget_return_rect(app), -4);
+    }
+    return 1;
+}
+
+void
+desktop_apply_theme_now(desktop_t *app, int mode)
+{
+    tiku_trk_prefs_t *prefs;
+
+    if (app == NULL || mode < 0 || mode > 2) {
+        return;
+    }
+    prefs = prefs_model(app);
+    app->theme_target = -1;
+    app->theme_submitted = 0;
+    tiku_trk_prefs_set(prefs, "DarkMode", mode);
+    if (app->prefs_window.path[0] != '\0') {
+        (void)tiku_trk_prefs_submit(prefs, app->prefs_window.path);
+    }
+    sync_folder_preferences(app);
+    tiku_workspace_cache_forget(app->desk, NULL);
+    desktop_damage_all(app);
+}
+
+/** @brief Arrange auto-opened default widgets when entering widget mode. */
+static void
+desktop_arrange_default_widgets(desktop_t *app)
+{
+    tiku_window_t *w_clock = NULL;
+    tiku_window_t *w_weather = NULL;
+    tiku_window_t *w_stocks = NULL;
+    int sw, n, i;
+
+    if (app == NULL || app->desk == NULL || app->surf == NULL) {
+        return;
+    }
+    sw = app->surf->w;
+    n = tiku_workspace_count(app->desk);
+    for (i = 0; i < n; i++) {
+        tiku_window_t *w = tiku_workspace_at(app->desk, i);
+        if (w == NULL || !w->open || !w->auto_hide_tab) continue;
+        if (strcmp(w->title, "Clock") == 0) w_clock = w;
+        else if (strcmp(w->title, "Weather") == 0) w_weather = w;
+        else if (strcmp(w->title, "Stocks") == 0) w_stocks = w;
+    }
+    if (sw >= 840) {
+        int gap = 24;
+        int total_w = 0;
+        int count = 0;
+        tiku_window_t *row[3] = { w_clock, w_weather, w_stocks };
+        int x;
+
+        for (i = 0; i < 3; i++) {
+            if (row[i] != NULL) {
+                total_w += row[i]->frame.w;
+                count++;
+            }
+        }
+        if (count > 1) total_w += (count - 1) * gap;
+        x = (sw - total_w) / 2;
+        if (x < 24) x = 24;
+        for (i = 0; i < 3; i++) {
+            if (row[i] != NULL) {
+                row[i]->frame.x = x;
+                row[i]->frame.y = 64;
+                x += row[i]->frame.w + gap;
+            }
+        }
+    } else {
+        int cy = 52;
+        if (w_clock != NULL) {
+            w_clock->frame.x = 24;
+            w_clock->frame.y = cy;
+            cy += w_clock->frame.h + 16;
+        }
+        if (w_weather != NULL) {
+            w_weather->frame.x = 24;
+            w_weather->frame.y = cy;
+        }
+        if (w_stocks != NULL) {
+            int sx = (w_weather != NULL) ? (24 + w_weather->frame.w + 20)
+                   : (w_clock != NULL)   ? (24 + w_clock->frame.w + 20)
+                                         : 24;
+            w_stocks->frame.x = sx;
+            w_stocks->frame.y = 52;
+        }
+    }
+}
+
+void
+desktop_set_widget_mode(desktop_t *app, int enable, int restore_theme)
+{
+    int i, n;
+
+    if (app == NULL || app->desk == NULL) {
+        return;
+    }
+    enable = enable != 0;
+    if (enable == app->widget_mode) {
+        return;
+    }
+    if (enable) {
+        int widget_count = 0;
+        tiku_window_t *fw;
+
+        app->widget_mode = 1;
+        app->widget_return_pressed = 0;
+        app->widget_hid_count = 0;
+        if (app->deskbar != NULL) {
+            tiku_trk_deskbar_close_menu(app->deskbar);
+            tiku_trk_deskbar_close_calendar(app->deskbar);
+        }
+        app->popup = NULL;
+        app->popup_sub = NULL;
+        app->gbar_open = -1;
+        app->bar_open = -1;
+        app->nav_on = 0;
+        app->spring_nav_on = 0;
+        tiku_trk_drag_reset(&app->drag);
+        tiku_trk_desktop_view_set_hide_icons(&app->desktop_view, 1);
+
+        n = tiku_workspace_count(app->desk);
+        for (i = 0; i < n; i++) {
+            tiku_window_t *w = tiku_workspace_at(app->desk, i);
+            if (w == NULL || !w->open) continue;
+            if (w->auto_hide_tab) {
+                widget_count++;
+            } else if (!w->hidden && app->widget_hid_count < TIKU_WINDOW_MAX) {
+                w->hidden = 1;
+                app->widget_hid_ids[app->widget_hid_count++] =
+                    (uint32_t)w->generation;
+            }
+        }
+        if (widget_count == 0) {
+            static const char *const defaults[] = { "clock", "weather", "stocks" };
+            int launched = 0;
+
+            for (i = 0; i < 3; i++) {
+                char mod[48];
+                snprintf(mod, sizeof mod, "%s%s",
+                         TIKU_TRK_LAUNCH_BUILTIN, defaults[i]);
+                if (desktop_launch_builtin_path(app, mod)) {
+                    launched++;
+                }
+            }
+            if (launched > 0) {
+                desktop_arrange_default_widgets(app);
+            }
+        }
+        fw = tiku_workspace_focused(app->desk);
+        if (fw != NULL) {
+            tiku_workspace_deactivate(app->desk, fw);
+        }
+        desktop_apply_theme_now(app, 1);
+    } else {
+        app->widget_mode = 0;
+        app->widget_return_pressed = 0;
+        tiku_trk_desktop_view_set_hide_icons(&app->desktop_view, 0);
+        n = tiku_workspace_count(app->desk);
+        for (i = 0; i < n; i++) {
+            tiku_window_t *w = tiku_workspace_at(app->desk, i);
+            int k;
+
+            if (w == NULL || !w->open) continue;
+            for (k = 0; k < app->widget_hid_count; k++) {
+                if ((uint32_t)w->generation == app->widget_hid_ids[k]) {
+                    w->hidden = 0;
+                    break;
+                }
+            }
+        }
+        app->widget_hid_count = 0;
+        if (restore_theme >= 0 && restore_theme <= 2) {
+            desktop_apply_theme_now(app, restore_theme);
+        } else {
+            tiku_workspace_cache_forget(app->desk, NULL);
+            desktop_damage_all(app);
+        }
+    }
+}
+
 void
 desktop_responders_attach(desktop_t *app)
 {
@@ -611,6 +860,11 @@ desktop_responders_attach(desktop_t *app)
     };
     app->spring_responder = (tiku_trk_responder_t){
         .name = "spring", .self = app, .move = spring_move
+    };
+    app->widget_return_responder = (tiku_trk_responder_t){
+        .name = "widget-return", .self = app, .hit = widget_return_hit,
+        .press = widget_return_press, .move = widget_return_move,
+        .release = widget_return_release
     };
     app->gbar_responder = (tiku_trk_responder_t){
 #if TIKU_SHELL_BOARD_SERVICES
@@ -646,6 +900,8 @@ desktop_responders_attach(desktop_t *app)
     desktop_keys_attach(app);
     desktop_windows_attach(app);
     desktop_bar_attach(app);
+    (void)tiku_trk_responders_push(&app->responders,
+                                   &app->widget_return_responder);
     (void)tiku_trk_responders_push(&app->responders, &app->gbar_responder);
     desktop_infowin_attach(app);
     desktop_help_attach(app);

@@ -404,11 +404,16 @@ lens_wanted(desktop_t *app, int x, int y, tiku_rect_t *menu)
         }
         return menu->w > 0;
     }
-    if (app->deskbar != NULL && tiku_trk_deskbar_menu_open(app->deskbar)) {
+    if (!app->widget_mode && app->deskbar != NULL &&
+        tiku_trk_deskbar_menu_open(app->deskbar)) {
         return tiku_trk_deskbar_popup_at(app->deskbar, x, y, menu);
     }
     under = tiku_workspace_hit(app->desk, x, y, &w);
-    if (app->deskbar != NULL &&
+    if (app->widget_mode) {
+        if (lens_in(tiku_inset(desktop_widget_return_rect(app), -6), x, y)) {
+            return 0;
+        }
+    } else if (app->deskbar != NULL &&
         tiku_trk_deskbar_shown(app->deskbar) &&
         lens_in(tiku_trk_deskbar_frame(app->deskbar), x, y) &&
         (under == TIKU_HIT_NONE || tiku_trk_deskbar_raised(app->deskbar))) {
@@ -428,7 +433,7 @@ lens_wanted(desktop_t *app, int x, int y, tiku_rect_t *menu)
             }
         }
     }
-    if (lens_in(global_bar_rect(app), x, y)) {
+    if (!app->widget_mode && lens_in(global_bar_rect(app), x, y)) {
         return 1;
     }
     if (under == TIKU_HIT_CONTENT && w != NULL) {
@@ -649,7 +654,7 @@ void
 desktop_pointer_down(desktop_t *app, const tiku_event_t *ev, desktop_loop_t *lp)
 {
     (void)lp;
-    if (app->deskbar != NULL && !app->lens.shown &&
+    if (!app->widget_mode && app->deskbar != NULL && !app->lens.shown &&
         !tiku_trk_deskbar_menu_open(app->deskbar)) {
         int was_shown = tiku_trk_deskbar_shown(app->deskbar);
         int margin = app->lens.used ? 32 : TIKU_TRK_DB_SLIVER;
@@ -692,7 +697,9 @@ desktop_pointer_move(desktop_t *app, const tiku_event_t *ev, desktop_loop_t *lp)
     deliver(app, ev);
 #if TIKU_SHELL_BOARD_SERVICES
 
-    desktop_devtray_hover(app, was_x, was_y);
+    if (!app->widget_mode) {
+        desktop_devtray_hover(app, was_x, was_y);
+    }
 #endif
 
     if (app->qdrag_on) {

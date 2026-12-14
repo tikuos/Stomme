@@ -43,6 +43,11 @@ tiku_rect_t tiku_trk_deskbar_frame(const tiku_trk_deskbar_t *db)
 { (void)db; return (tiku_rect_t){ 668, 22, 130, 140 }; }
 int tiku_trk_deskbar_raised(const tiku_trk_deskbar_t *db)
 { (void)db; return 1; }
+int tiku_trk_deskbar_shown(const tiku_trk_deskbar_t *db)
+{ (void)db; return 1; }
+int tiku_trk_deskbar_pointer_with_margin(tiku_trk_deskbar_t *db,
+                                         int x, int y, int margin)
+{ (void)db; (void)x; (void)y; (void)margin; return 0; }
 int tiku_trk_deskbar_menu_open(const tiku_trk_deskbar_t *db)
 { (void)db; return 0; }
 int tiku_trk_deskbar_popup_at(const tiku_trk_deskbar_t *db, int x, int y,
@@ -51,6 +56,8 @@ int tiku_trk_deskbar_popup_at(const tiku_trk_deskbar_t *db, int x, int y,
 /** @brief The global menu bar is not linked: it is off here. */
 tiku_rect_t global_bar_rect(desktop_t *app)
 { (void)app; return (tiku_rect_t){ 0, 0, 0, 0 }; }
+tiku_rect_t desktop_widget_return_rect(const desktop_t *app)
+{ (void)app; return (tiku_rect_t){ 684, 12, 104, 28 }; }
 /** @brief A surface that takes every press. */
 static int everywhere(void *self, int x, int y)
 { (void)self; (void)x; (void)y; return 1; }
