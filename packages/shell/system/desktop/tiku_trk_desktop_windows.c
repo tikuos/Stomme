@@ -66,6 +66,49 @@ resize_deliver(desktop_t *app, tiku_window_t *w)
     }
 }
 
+#if TIKU_SHELL_TOUCH_KEYBOARD
+/** Fit the window above the input panel. Restore its frame if the user has
+ *  retained the size and position set by the shell. */
+void desktop_keyboard_fit(desktop_t *app, tiku_window_t *target, int height)
+{
+    tiku_window_t *old = app->keyboard_window;
+    if (target && old == target && target->generation == app->keyboard_generation) return;
+    if (old) {
+        for (int i = 0; i < tiku_workspace_count(app->desk); i++) {
+            tiku_window_t *w = tiku_workspace_at(app->desk, i);
+            if (w != old || w->generation != app->keyboard_generation || !w->open) continue;
+            tiku_rect_t fit = app->keyboard_fitted, original = app->keyboard_original;
+            if (fit.x == w->frame.x && fit.y == w->frame.y &&
+                fit.w == w->frame.w && fit.h == w->frame.h) {
+                w->frame = original;
+                if (fit.h != original.h) resize_deliver(app, w);
+                tiku_workspace_cache_forget(app->desk, w);
+                desktop_damage_all(app);
+            }
+            break;
+        }
+    }
+    app->keyboard_window = NULL;
+    if (!target) return;
+    tiku_rect_t area = tiku_trk_deskbar_work_area(app->deskbar, app->surf->w, app->surf->h - height);
+    tiku_rect_t original = target->frame, fit = original;
+    int bottom = area.y + area.h;
+    if (fit.y + fit.h <= bottom) return;
+    if (target->resizable && fit.h > area.h) fit.h = area.h;
+    fit.y = bottom - fit.h;
+    if (fit.y < area.y) fit.y = area.y;
+    if (fit.y == original.y && fit.h == original.h) return;
+    app->keyboard_window = target;
+    app->keyboard_generation = target->generation;
+    app->keyboard_fitted = fit;
+    app->keyboard_original = original;
+    target->frame = fit;
+    if (fit.h != original.h) resize_deliver(app, target);
+    tiku_workspace_cache_forget(app->desk, target);
+    desktop_damage_all(app);
+}
+#endif
+
 /**
  * @brief Act on a close or zoom box released over the box it was pressed in.
  *
@@ -85,26 +128,16 @@ tab_box_act(desktop_t *app, tiku_window_t *w, int hit, unsigned mods)
             (void)tiku_workspace_zoom(app->desk, w,
                                      tiku_trk_folder_window_fit_width(fl),
                                      tiku_trk_folder_window_fit_height(fl));
-        } else if (w && (tiku_remote_owner(&app->remote, w) != NULL ||
-                         embed_win_of_window(app, w) != NULL)) {
-            /* A program's window: the whole desk, or back to where it
-             * was.  The program hears the new size either way. */
-            tiku_trk_rect_t area =
-                tiku_trk_desktop_view_area(&app->desktop_view);
-
-            if (area.y + area.h > app->surf->h)
-                area.h = app->surf->h - area.y;
-            if (tiku_trk_deskbar_dock(app->deskbar) == TIKU_TRK_DB_BOTTOM) {
-                tiku_rect_t bar = tiku_trk_deskbar_frame(app->deskbar);
-                area.h = bar.y - area.y - 4;
-            }
+        } else if (w && w->zoomable) {
+            tiku_rect_t area = tiku_trk_deskbar_work_area(app->deskbar,
+                                                          app->surf->w, app->surf->h);
             if (w->zoom_valid) {
                 w->frame = w->saved_zoom;
                 w->zoom_valid = 0;
             } else {
                 w->saved_zoom = w->frame;
                 w->zoom_valid = 1;
-                w->frame = (tiku_rect_t){area.x, area.y, area.w, area.h};
+                w->frame = area;
             }
             resize_deliver(app, w);
             tiku_sound_play(TIKU_SOUND_WINDOW_ZOOM);
@@ -872,7 +905,6 @@ windows_key(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
             tiku_event_t rev = *ev;
 
             tiku_remote_event(&app->remote, rfw, &rev);
-            desktop_damage_all(app);
             return 1;
         }
     }

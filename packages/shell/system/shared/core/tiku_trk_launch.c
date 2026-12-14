@@ -483,10 +483,20 @@ tiku_trk_launch_builtin(const tiku_trk_app_t *app)
                                   sizeof TIKU_TRK_LAUNCH_BUILTIN - 1u) == 0;
 }
 
+int
+tiku_trk_launch_hosted(const tiku_trk_app_t *app)
+{
+#if TIKU_SHELL_PACKAGE_HOST
+    if (app && !strncmp(app->module, TIKU_TRK_LAUNCH_PACKAGE,
+                        sizeof TIKU_TRK_LAUNCH_PACKAGE - 1u)) return 1;
+#endif
+    return tiku_trk_launch_builtin(app);
+}
+
 tiku_trk_launch_err_t
 tiku_trk_launch_run(const tiku_trk_app_t *app, const char *const *paths, int n)
 {
-    if (tiku_trk_launch_builtin(app)) {
+    if (tiku_trk_launch_hosted(app)) {
         return launch_host != NULL &&
                launch_host(launch_host_context, app, paths, n)
                    ? TIKU_TRK_LAUNCH_OK : TIKU_TRK_LAUNCH_FAILED;

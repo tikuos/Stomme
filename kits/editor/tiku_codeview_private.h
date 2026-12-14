@@ -113,6 +113,7 @@ struct tiku_codeview {
     int tab_width;                  /**< columns between tab stops      */
     int zoom;                       /**< two-pixel steps of the mono face */
     unsigned ruler;                 /**< the ruler's column, 0 none     */
+    int caret_hidden;               /**< suppress caret pixels during a blink */
     int focused;                    /**< draw the caret                 */
     tiku_rect_t bounds;             /**< on the surface                 */
     int64_t top;                    /**< line in the first row          */

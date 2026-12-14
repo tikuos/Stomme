@@ -87,8 +87,12 @@ sync_window(tiku_trk_find_window_t *controller)
     snprintf(controller->window->title, sizeof controller->window->title,
         "%s", tiku_trk_find_editing_template(&controller->model)
                     ? "Edit Query template" : "Find");
-    controller->window->frame.h = tiku_trk_find_height(&controller->model) +
-        tiku_window_tab_h() + 2 * TIKU_WINDOW_BORDER;
+    int height = tiku_trk_find_height(&controller->model) +
+                 tiku_window_tab_h() + 2 * TIKU_WINDOW_BORDER;
+    if (controller->window->frame.h == controller->window->min_height ||
+        controller->window->frame.h < height)
+        controller->window->frame.h = height;
+    controller->window->min_height = height;
     note = tiku_trk_find_note(&controller->model);
     if (note[0] != '\0') {
         set_status(controller, note);
@@ -254,7 +258,8 @@ tiku_trk_find_window_open(tiku_trk_find_window_t *controller)
         "Find", frame, draw, controller, &controller->model);
     if (controller->window != NULL) {
         tiku_window_set_handlers(controller->window, event, NULL, NULL);
-        tiku_window_set_size_controls(controller->window, 0, 0);
+        controller->window->min_width = frame.w;
+        controller->window->min_height = frame.h;
     }
     sync_window(controller);
 }

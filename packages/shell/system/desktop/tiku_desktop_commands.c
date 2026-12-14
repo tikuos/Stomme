@@ -106,6 +106,8 @@ menu_invoke(desktop_t *app, folder_t *fl, int command)
             offer_broken_link(app, p->model.path);
         } else if (p != NULL && tiku_model_is_container(&p->model)) {
             (void)open_folder(app, p->model.path);
+        } else if (p != NULL) {
+            (void)open_one(app, &p->model);
         }
         break;
     }

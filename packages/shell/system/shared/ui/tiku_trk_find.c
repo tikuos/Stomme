@@ -1723,6 +1723,12 @@ tiku_trk_find_backspace(tiku_trk_find_t *f)
     tiku_text_input_backspace(field, max);
 }
 
+int tiku_trk_find_accepts_text(tiku_trk_find_t *f)
+{
+    size_t capacity;
+    return f && !tiku_trk_find_popup_open(f) && focused_field(f, &capacity) != NULL;
+}
+
 int tiku_trk_find_text(tiku_trk_find_t *f, const char *text)
 {
     size_t max = 0;

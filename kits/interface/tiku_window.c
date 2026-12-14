@@ -640,6 +640,9 @@ tiku_workspace_track(tiku_workspace_t *workspace, int x, int y)
         window->frame.h += dy;
         if (window->frame.w < MIN_WIDTH) { window->frame.w = MIN_WIDTH; }
         if (window->frame.h < MIN_HEIGHT) { window->frame.h = MIN_HEIGHT; }
+        if (window->frame.w < window->min_width) window->frame.w = window->min_width;
+        if (window->frame.h < window->min_height) window->frame.h = window->min_height;
+        window->zoom_valid = 0;
     } else {
         return 0;
     }
@@ -866,7 +869,12 @@ draw_window_at(tiku_workspace_t *workspace, tiku_window_t *window,
     tiku_shadow(surface, body, TIKU_WINDOW_SHADOW_RADIUS, radius,
                 (active ? 0.45f : 0.30f) * lift);
     unsigned corners = show_tab ? TIKU_CORNER_ALL & ~TIKU_CORNER_TL : TIKU_CORNER_ALL;
-    if (cached_client(workspace, window, content, active)) {
+    int covered = cached_client(workspace, window, content, active);
+#if TIKU_WINDOW_OPAQUE_BANDS
+    /* An opaque callback also supplies the pixels beneath the clip. */
+    covered |= window->opaque && window->draw && !surface->record;
+#endif
+    if (covered) {
         tiku_rect_t clip = surface->clip, bands[4];
         int count = exposed_bands(clip, content, bands);
 
@@ -909,15 +917,16 @@ draw_window_at(tiku_workspace_t *workspace, tiku_window_t *window,
     draw_content(workspace, window, content, active);
     if (window->resizable) {
         /* The resize grip, inside the rounded corner. */
-        int gx = window->frame.x + window->frame.w - 16;
-        int gy = window->frame.y + window->frame.h - 16;
-        int i;
-
-        for (i = 0; i < 3; i++) {
-            tiku_hline(surface, gx + i * 3, gy + 10, 10 - i * 3,
-                tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2));
-            tiku_hline(surface, gx + i * 3, gy + 11, 10 - i * 3,
-                tiku_tint(TIKU_C_PANEL, TIKU_LIGHTEN_MAX));
+        int right = window->frame.x + window->frame.w - 5;
+        int bottom = window->frame.y + window->frame.h - 5;
+        tiku_rgb_t shade = tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2);
+        tiku_rgb_t light = tiku_tint(TIKU_C_PANEL, TIKU_LIGHTEN_MAX);
+        for (int length = 10; length >= 4; length -= 3) {
+            for (int j = 0; j < length; ++j) {
+                int y = bottom - length + 1 + j;
+                tiku_hline(surface, right - j, y, 1, shade);
+                tiku_hline(surface, right - j, y + 1, 1, light);
+            }
         }
     }
 }

@@ -446,6 +446,9 @@ draw_frame(desktop_t *app, const tiku_rect_t *damage, int64_t started)
     desktop_draw_calibrate(app);
     desktop_draw_splash(app);
     desktop_forcequit_overlay(app);
+#if TIKU_SHELL_TOUCH_KEYBOARD
+    desktop_keyboard_paint(app);
+#endif
     tiku_clip_damage(app->surf, NULL);
 }
 

@@ -611,7 +611,7 @@ static int window_source(void *opaque, tiku_window_t *window,
             (1u << TIKU_TRK_WINDOW_MOVE) | (1u << TIKU_TRK_WINDOW_CLOSE) |
             (1u << TIKU_TRK_WINDOW_MINIMIZE) | (1u << TIKU_TRK_WINDOW_RESTORE);
         if(window->resizable)source->actions|=1u<<TIKU_TRK_WINDOW_RESIZE;
-        if (window->zoomable && (remote || embedded || folder_of(app, window)))
+        if (window->zoomable)
             source->actions |= 1u << TIKU_TRK_WINDOW_MAXIMIZE;
     }
     return 0;

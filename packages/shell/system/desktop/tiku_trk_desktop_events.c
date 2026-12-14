@@ -13,6 +13,57 @@
 #include "tiku_shell_product.h"
 #include "tiku_trk_desktop_private.h"
 #include "tiku_work.h"
+#if TIKU_SHELL_TOUCH_KEYBOARD
+#include "touch_keyboard.h"
+
+/** Whether the focused control accepts typing this turn. */
+static int desktop_editing(desktop_t *app)
+{
+    if (app->closing || app->popup || alert_model(app)->open ||
+        app->calibrate.phase != DESKTOP_CALIBRATE_OFF ||
+        tiku_trk_deskbar_menu_open(app->deskbar) || app->gbar_open >= 0 ||
+        app->bar_open >= 0) return 0;
+    tiku_window_t *w = tiku_workspace_focused(app->desk);
+    tiku_remote_window_t *remote = w ? tiku_remote_window_of(&app->remote, w) : NULL;
+    if (remote) return remote->text_input;
+    struct embed_win *embedded = w ? embed_win_of_window(app, w) : NULL;
+    if (embedded) return embedded->text_input;
+    if (w && w == app->file_panel.window)
+        return !app->file_panel.fav_open && app->file_panel.model.mode == TIKU_TRK_PANEL_SAVE &&
+               app->file_panel.model.focus == TIKU_TRK_PANEL_FOCUS_NAME;
+    if (w && w == app->find_window.window) return tiku_trk_find_accepts_text(&app->find_window.model);
+    if (w && w == app->select_window.window)
+        return tiku_trk_select_window_accepts_text(&app->select_window);
+    int slot = w ? tiku_trk_info_windows_slot(&app->info_windows, w) : -1;
+    if (slot >= 0) return app->info_windows.renaming == slot;
+    tiku_trk_described_t *panel = w ? panel_of_window(app, w) : NULL;
+    if (panel) return tiku_form_editing(&panel->form) >= 0;
+    if (app->finding) return 1;
+    tiku_trk_folder_edit_t *edit = &app->folder_edit;
+    folder_t *owner = edit->renaming ? edit->rename_folder : edit->editing ? edit->value_folder : NULL;
+    return owner && owner->win == w;
+}
+
+void desktop_keyboard_focus(desktop_t *app)
+{
+    tiku_rect_t damage = surface_keyboard_focus(desktop_editing(app), app->surf->w,
+                                                app->surf->h, tiku_trk_now());
+    if (damage.w) desktop_damage_rect(app, damage);
+    int height = surface_keyboard_height();
+    desktop_keyboard_fit(app, height ? tiku_workspace_focused(app->desk) : NULL, height);
+}
+
+void desktop_keyboard_paint(desktop_t *app)
+{
+    surface_keyboard_paint(app->surf);
+}
+
+int desktop_keyboard_event(desktop_t *app, tiku_event_t *event)
+{
+    if (event->type == TIKU_EVENT_POINTER_DOWN) desktop_keyboard_focus(app);
+    return surface_keyboard_event(event, app->surf->w, app->surf->h);
+}
+#endif
 
 
 /**
@@ -35,6 +86,7 @@ void desktop_text_input(desktop_t *app, const tiku_event_t *ev)
         if (embed_deliver(ew, ev)) embed_stop(ew->slot);
     } else if (tiku_remote_owner(&app->remote, w) != NULL) {
         tiku_remote_event(&app->remote, w, ev);
+        return;
 #if TIKU_SHELL_BOARD_SERVICES
 
     } else if (w && w == desktop_deviceprefs_handle(app)) {
@@ -763,7 +815,7 @@ void desktop_turn_begin(desktop_t *app, const desktop_options_t *o,
         }
         command_primed = 1;
     }
-    if (tiku_remote_poll(&app->remote)) {
+    if (tiku_remote_poll(&app->remote) & TIKU_REMOTE_CHANGED) {
         desktop_damage_all(app);
     }
     if (app->conduct_on) {
@@ -805,7 +857,18 @@ void
 desktop_turn_end(desktop_t *app, const desktop_options_t *o, desktop_loop_t *lp)
 {
     tiku_window_t *focused = tiku_workspace_focused(app->desk);
-    if (app->input_focus != focused || alert_model(app)->open) {
+    tiku_window_t *input = alert_model(app)->open ? NULL : focused;
+    int focus_changed = app->input_focus != input;
+    if (focus_changed) {
+        struct embed_win *previous = embed_win_of_window(app, app->input_focus);
+        tiku_event_t change = {.type = TIKU_EVENT_DEACTIVATED};
+        if (previous) (void)embed_deliver(previous, &change);
+        app->input_focus = input;
+        struct embed_win *next = embed_win_of_window(app, input);
+        change.type = TIKU_EVENT_ACTIVATED;
+        if (next) (void)embed_deliver(next, &change);
+    }
+    if (focus_changed || alert_model(app)->open) {
         tiku_host_cancel_composition(app->host);
 #if TIKU_SHELL_REMOTE_SERVICES
 
@@ -813,7 +876,6 @@ desktop_turn_end(desktop_t *app, const desktop_options_t *o, desktop_loop_t *lp)
 #endif
 
         tiku_text_input_reset(&app->legacy_commit);
-        app->input_focus = focused;
     }
     tiku_event_t deactivate = {.type = TIKU_EVENT_DEACTIVATED};
     if (app->prefs_track &&
@@ -850,6 +912,9 @@ desktop_turn_end(desktop_t *app, const desktop_options_t *o, desktop_loop_t *lp)
     desktop_builtins_turn(app);
     int builtin_frame = !dirty_before_tick && app->dirty;
     desktop_keep_window_tabs_visible(app);
+#if TIKU_SHELL_TOUCH_KEYBOARD
+    desktop_keyboard_focus(app);
+#endif
     if (o->shot != NULL && lp->shot_at > 0 && tiku_trk_now() >= lp->shot_at) {
         desktop_damage_all(app);
     }

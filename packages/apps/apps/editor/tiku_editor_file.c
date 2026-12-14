@@ -5,8 +5,32 @@
  * SPDX-License-Identifier: Apache-2.0 */
 #include "tiku_app_product.h"
 #include "tiku_editor_private.h"
+#include "tiku_crypto.h"
 
 static int same_disk(const struct stat *a, const struct stat *b);
+
+static int untimed(const struct stat *st)
+{
+    return !st->st_mtim.tv_sec && !st->st_mtim.tv_nsec &&
+           !st->st_ctim.tv_sec && !st->st_ctim.tv_nsec;
+}
+
+/** Read a content revision on filesystems whose stat has no change times. */
+static int file_crc(const char *path, uint32_t *crc)
+{
+    char buffer[1024];
+    int fd = open(path, O_RDONLY);
+    ssize_t n;
+    if (fd < 0) return 0;
+    *crc = 0;
+    for (;;) {
+        n = read(fd, buffer, sizeof buffer);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        *crc = tiku_crc32(*crc, buffer, (size_t)n);
+    }
+    return close(fd) == 0 && n == 0;
+}
 
 /** Whether @p a and @p b are the same file unchanged: device, inode, size,
  *  and modification and change times. */
@@ -83,6 +107,7 @@ int tiku_editor_read_document(edit_state_t *st, const char *path)
     snprintf(st->newline, sizeof st->newline, "%s", main_break(bytes + skip, n - skip));
     (void)tiku_codeview_set_newline(st->view, st->newline);
     st->bom = bom;
+    if (untimed(&info)) st->disk_crc = tiku_crc32(0, bytes, n);
     st->disk = info; st->disk_known = 1; st->load_failed = 0;
     /* Another file goes back to Automatic; the same one read again, as
      * Revert does, keeps the Language menu's choice. */
@@ -137,6 +162,7 @@ int tiku_editor_save_document(edit_state_t *st, const char *path)
     struct stat before, after;
     char temporary[560];
     int exists, fd, ok;
+    uint32_t old_crc = 0, checked_crc = 0, new_crc = 0;
     if (!path[0] || strlen(path) >= sizeof st->path) return 0;
     int original = !strcmp(path, st->path);
     if (original && st->load_failed) {
@@ -153,23 +179,33 @@ int tiku_editor_save_document(edit_state_t *st, const char *path)
         snprintf(st->note, sizeof st->note, "File is read-only. Use Save As to save a copy.");
         return 0;
     }
+    if (exists && untimed(&before) && !file_crc(path, &old_crc)) goto failed;
     if (original && st->disk_known &&
-        (!exists || !same_disk(&st->disk, &before))) {
+        (!exists || !same_disk(&st->disk, &before) ||
+         (untimed(&before) && st->disk_crc != old_crc))) {
         snprintf(st->note, sizeof st->note, "File changed on disk. Reopen it or Save As another file.");
         return 0;
     }
+    if (original && exists && st->disk_known && !tiku_editor_modified(st)) return 1;
     uint64_t state = tiku_editdoc_state(st->doc);
-    snprintf(temporary, sizeof temporary, "%s.edit-XXXXXX", path);
+    const char *leaf = strrchr(path, '/');
+    snprintf(temporary, sizeof temporary, "%.*s.edit-XXXXXX",
+             leaf ? (int)(leaf + 1 - path) : 0, path);
     fd = mkstemp(temporary);
     if (fd < 0) goto failed;
     FILE *f = fdopen(fd, "wb");
     if (!f) { close(fd); unlink(temporary); goto failed; }
     ok = (!exists || !fchmod(fd, before.st_mode & 0777)) &&
          tiku_editor_write_document(st, f) && !fflush(f) && !fsync(fd);
+    struct stat staged;
+    int no_times = !fstat(fd, &staged) && untimed(&staged);
     if (fclose(f)) ok = 0;
+    if (ok && no_times && !file_crc(temporary, &new_crc)) ok = 0;
     int present = lstat(path, &after) == 0;
     if (present != exists || (present && !same_disk(&before, &after)) ||
         (!present && errno != ENOENT)) ok = 0;
+    if (ok && exists && untimed(&before) &&
+        (!file_crc(path, &checked_crc) || checked_crc != old_crc)) ok = 0;
     if (!ok || rename(temporary, path)) {
         unlink(temporary); goto failed;
     }
@@ -178,6 +214,7 @@ int tiku_editor_save_document(edit_state_t *st, const char *path)
         if (st->language_mode == EDIT_LANG_AUTO)
             st->lang = tiku_syntax_of_path(path);
     }
+    st->disk_crc = new_crc;
     st->disk_known = !stat(path, &st->disk);
     st->load_failed = 0;
     tiku_editdoc_saved(st->doc, state);

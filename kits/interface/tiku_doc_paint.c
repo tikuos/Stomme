@@ -54,17 +54,16 @@ tiku_rgb_t tiku_doc_ink(int doc_ink)
 }
 
 /** @brief One piece's bytes, terminated, for the text call. */
-static const char *piece_text(const tiku_doc_t *d, const tiku_doc_piece_t *pc)
+static void piece_text(const tiku_doc_t *d, const tiku_doc_piece_t *pc,
+                       char out[TIKU_TEXT_LINE_MAX])
 {
-    static char out[TIKU_TEXT_LINE_MAX];
-    int n = pc->len < (int)sizeof out - 1 ? pc->len : (int)sizeof out - 1;
+    int n = pc->len < TIKU_TEXT_LINE_MAX - 1 ? pc->len : TIKU_TEXT_LINE_MAX - 1;
 
     while (n > 1 && ((unsigned char)tiku_doc_text(d, pc->off)[n] & 0xc0) == 0x80) {
         n--;
     }
     memcpy(out, tiku_doc_text(d, pc->off), (size_t)n);
     out[n] = 0;
-    return out;
 }
 
 /** @brief Paint a resolved container or cell background and uniform solid border. */
@@ -209,8 +208,9 @@ void tiku_doc_draw_marked(tiku_surface_t *s, const tiku_doc_t *d,
                 how->text(how->text_ctx,s,d,k,(tiku_rect_t){x,y,pc->w,ln->h},y+ln->ascent,ink);
                 continue;
             }
-            tiku_text(s, face_of(run->face), x, y + ln->ascent,
-                      piece_text(d, pc), ink);
+            char text[TIKU_TEXT_LINE_MAX];
+            piece_text(d, pc, text);
+            tiku_text(s, face_of(run->face), x, y + ln->ascent, text, ink);
             if ((run->link != TIKU_DOC_NONE && !(run->flags & TIKU_DOC_RUN_LINK_PLAIN)) ||
                 (run->flags & TIKU_DOC_RUN_UNDERLINE)) {
                 /* Underlined as well as tinted: under a theme with no

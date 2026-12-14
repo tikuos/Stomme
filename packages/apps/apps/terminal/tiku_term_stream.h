@@ -13,4 +13,6 @@ int tiku_term_stream_read(int handle, char *bytes, size_t size);
 void tiku_term_stream_write(int handle, const char *bytes, size_t size);
 /** Cancel this stream's input and release its shell. */
 void tiku_term_stream_close(int handle);
+/** During a frame callback, return the repainted band in surface pixels. */
+void tiku_term_frame_band(const void *state, int *top, int *end);
 #endif

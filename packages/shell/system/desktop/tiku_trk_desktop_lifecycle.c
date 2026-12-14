@@ -1588,6 +1588,9 @@ desktop_teardown(desktop_t *app, desktop_loop_t *lp)
         tiku_trk_folder_window_free_background(&app->folders[i]);
         tiku_trk_poseview_free(app->folders[i].view);
     }
+#if TIKU_TRK_NAV_PACKED
+    tiku_trk_nav_close(&app->nav);
+#endif
     tiku_trk_desktop_view_destroy(&app->desktop_view);
     if (tiku_trk_switcher_window_shown(&app->switcher_window)) {
         tiku_trk_switcher_window_close(&app->switcher_window, 0);

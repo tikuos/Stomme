@@ -704,8 +704,10 @@ tiku_codeview_paint(tiku_codeview_t *view, tiku_surface_t *s)
     if (text.w > 0 && text.h > 0) {
         tiku_clip_set(s, text);
         rows = paint_rows(view, &r, area);
-        for (k = 0; view->focused && k < r.nsels; k++)
-            paint_caret(view, s, rows, r.sels[k].caret, r.cuts);
+        if (view->focused && !view->caret_hidden) {
+            for (k = 0; k < r.nsels; k++)
+                paint_caret(view, s, rows, r.sels[k].caret, r.cuts);
+        }
         tiku_clip_set(s, full);
     }
     tiku_clip_set(s, meet(area, full));

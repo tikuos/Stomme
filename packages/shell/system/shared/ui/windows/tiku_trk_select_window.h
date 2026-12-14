@@ -77,6 +77,7 @@ int tiku_trk_select_window_key(tiku_trk_select_window_t *controller,
  * @return 0 when the window is not focused, -1 when the pattern field
  *         rejects the text, else 1.
  */
+int tiku_trk_select_window_accepts_text(const tiku_trk_select_window_t *controller);
 int tiku_trk_select_window_text(tiku_trk_select_window_t *controller,
     const char *text);
 

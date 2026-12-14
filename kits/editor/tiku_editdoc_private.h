@@ -18,6 +18,7 @@
 #define TIKU_EDITDOC_PRIVATE_H_
 
 #include "tiku_editdoc.h"
+#include "tiku_editdoc_owner.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -211,13 +212,6 @@ void tiku_ed_free(void *p);
 void tiku_ed_commit_begin(void);
 /* Close the commit tiku_ed_commit_begin() opened. */
 void tiku_ed_commit_end(void);
-
-/* An allocator a test puts in place of the C library's. */
-typedef struct {
-    void *(*alloc_fn)(size_t n);             /**< malloc                  */
-    void *(*realloc_fn)(void *p, size_t n);  /**< realloc                 */
-    void (*free_fn)(void *p);                /**< free                    */
-} tiku_ed_allocator_t;
 
 /* Substitute the allocator for a test; NULL restores the C library's. */
 void tiku_ed_test_allocator(const tiku_ed_allocator_t *allocator);

@@ -350,6 +350,11 @@ tiku_trk_select_window_key(tiku_trk_select_window_t *controller,
     return 1;
 }
 
+int tiku_trk_select_window_accepts_text(const tiku_trk_select_window_t *controller)
+{
+    return controller->field == SELECT_HIT_EXPRESSION;
+}
+
 int
 tiku_trk_select_window_text(tiku_trk_select_window_t *controller,
     const char *text)

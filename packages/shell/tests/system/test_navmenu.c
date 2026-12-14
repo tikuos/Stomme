@@ -55,7 +55,7 @@ int
 main(void)
 {
     tiku_backend_t *b = tiku_backend_posix_open();
-    tiku_trk_nav_t nav;
+    tiku_trk_nav_t nav = {0};
     tiku_trk_nav_level_t *lv;
     tiku_model_t m;
     char root[] = "/tmp/trk_nav";
@@ -121,14 +121,14 @@ main(void)
     printf("\nfilling a little at a time (CW-055)\n");
     {
         char big[700];
-        tiku_trk_nav_t slow;
+        tiku_trk_nav_t slow = {0};
         int steps = 0;
 
         /* Outside the tree the walk uses: a folder created for one
          * check must not change what another check lists. */
         snprintf(big, sizeof big, "/tmp/trk_nav_big");
         (void)mkdir(big, 0755);
-        for (i = 0; i < 45; i++) {
+        for (i = 0; i < TIKU_TRK_NAV_MAX + 1; i++) {
             char nm[32];
 
             snprintf(nm, sizeof nm, "f%02d.txt", i);
@@ -143,10 +143,11 @@ main(void)
         while (tiku_trk_nav_fill(&slow, 0) && steps++ < 100) {
             /* keep asking */
         }
-        check(tiku_trk_nav_top(&slow)->n == 45, "CW-055",
-              "and every entry arrives in the end");
+        check(tiku_trk_nav_top(&slow)->n == TIKU_TRK_NAV_MAX, "CW-055",
+              "the level holds its full row budget");
         check(steps > 0 && steps < 100, "CW-055",
               "in a bounded number of steps");
+        tiku_trk_nav_close(&slow);
     }
 
     printf("\nwalking in and out (CW-056)\n");
@@ -206,8 +207,39 @@ main(void)
           "and re-opening it RE-READS the folder: a menu is not a "
           "snapshot, and one showing last time's contents would be lying");
 
+#if TIKU_TRK_NAV_PACKED
+    {
+        char dir[TIKU_PATH_MAX];
+        tiku_trk_nav_t walk = {0};
+        int reached = 1;
+
+        snprintf(dir, sizeof dir, "%s", deeper);
+        tiku_trk_nav_open(&walk, b, dir);
+        for (int level = 0; level < TIKU_TRK_NAV_DEPTH; level++) {
+            size_t len = strlen(dir);
+            if (len + sizeof "/folder" > sizeof dir) break;
+            memcpy(dir + len, "/folder", sizeof "/folder");
+            if (mkdir(dir, 0755) != 0) break;
+            tiku_trk_nav_fill_all(&walk, level);
+            if (level + 1 == TIKU_TRK_NAV_DEPTH) break;
+            if (!tiku_trk_nav_enter(&walk, 0)) break;
+            reached++;
+        }
+        check(reached == TIKU_TRK_NAV_DEPTH && !tiku_trk_nav_enter(&walk, 0),
+              "CW-056", "the last navigation level meets the depth limit");
+        check(tiku_trk_nav_move(&walk, TIKU_TRK_NAV_DOWN), "CW-056",
+              "the last level still selects a folder");
+        tiku_trk_nav_open(&walk, b, tiku_trk_nav_chosen(&walk));
+        check(walk.depth == 1 && !strcmp(walk.level[0].path, dir), "CW-055",
+              "opening a selected folder retains its path while releasing the old rows");
+        tiku_trk_nav_close(&walk);
+        tiku_trk_nav_close(&walk);
+        check(walk.depth == 0, "CW-055", "closing a dismissed menu leaves it empty");
+    }
+#endif
+
     {   /* CW-057: a menu on the root lists volumes, as the window does. */
-        tiku_trk_nav_t rn;
+        tiku_trk_nav_t rn = {0};
         int k, vols = 0, dirs = 0;
 
         tiku_trk_nav_open(&rn, b, "/");
@@ -224,6 +256,7 @@ main(void)
         check(vols == 1 && dirs == 0, "CW-057",
               "a menu on the root lists volumes -- the boot volume once, "
               "and never /usr or /etc as rows");
+        tiku_trk_nav_close(&rn);
     }
 
     /* --- what a SPRING menu enables (PVS-052) --------------------------- */
@@ -231,7 +264,7 @@ main(void)
     {
         char sdir[] = "/tmp/trk_nav_spring";
         tiku_trk_apps_t reg;
-        tiku_trk_nav_t sn;
+        tiku_trk_nav_t sn = {0};
         const char *types[1] = { "text/plain" };
         char appfile[600];
         int i;
@@ -273,10 +306,12 @@ main(void)
                   "and the same application greys when the drag carries "
                   "nothing it claims");
         }
+        tiku_trk_nav_close(&sn);
         (void)system("rm -rf /tmp/trk_nav_spring");
     }
 
     (void)system("rm -rf /tmp/trk_nav /tmp/trk_nav_big");
+    tiku_trk_nav_close(&nav);
     tiku_backend_close(b);
     printf("\n%s\n", fails ? "FAILURES" : "the navigation menu holds");
     return fails ? 1 : 0;

@@ -811,6 +811,8 @@ tiku_trk_deskbar_prefs_window_open(
         tiku_str("title.deskbar_prefs"), saved_frame(controller), draw,
         controller, NULL);
     if (controller->window != NULL) {
+        controller->window->min_width = controller->window->frame.w;
+        controller->window->min_height = controller->window->frame.h;
         tiku_window_set_size_controls(controller->window, 0, 0);
         tiku_window_set_handlers(controller->window, event, NULL, closed);
     }

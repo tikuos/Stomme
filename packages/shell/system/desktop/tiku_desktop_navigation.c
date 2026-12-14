@@ -53,7 +53,7 @@ spring_nav_close(desktop_t *app)
 {
     while (tiku_trk_nav_leave(&app->nav)) {
     }
-    app->nav.depth = 0;
+    tiku_trk_nav_close(&app->nav);
     app->spring_nav_on = 0;
     desktop_damage_all(app);
 }
@@ -195,6 +195,10 @@ desktop_spring_tick(desktop_t *app)
     } else if (app->nav_on && app->popup == NULL) {
         app->nav_on = 0;         /* the menu closed: end the walk */
     }
+#if TIKU_TRK_NAV_PACKED
+    if (app->nav.depth && !app->spring_nav_on && !app->nav_on)
+        tiku_trk_nav_close(&app->nav);
+#endif
     {   /* Ask at most HINTS_PER_TURN unasked entries whether they carry
          * a picture of their own; each ask opens the file (IV-005,
          * IV-037). */

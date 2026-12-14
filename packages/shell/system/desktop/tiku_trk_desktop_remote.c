@@ -40,7 +40,7 @@ remote_window_draw(tiku_window_t *window, tiku_surface_t *surface,
 {
     tiku_remote_window_t *rw = context;
     const uint32_t *px;
-    int y, w, h;
+    int w, h;
 
     (void)window;
     if (rw && surface->record && rw->description[0]) {
@@ -60,25 +60,26 @@ remote_window_draw(tiku_window_t *window, tiku_surface_t *surface,
         tiku_gfx_rec_leave(surface, rec);
         return;
     }
-    tiku_fill(surface, content, TIKU_C_PANEL);
-    if (rw == NULL) {
-        return;
-    }
-    /* Published pixels belong to the desktop and stay fixed while drawing. */
     px = tiku_remote_pixels(rw);
     if (px == NULL) {
+        tiku_fill(surface, content, TIKU_C_PANEL);
         return;
     }
     w = (rw->fw < content.w) ? rw->fw : content.w;
     h = (rw->fh < content.h) ? rw->fh : content.h;
-    for (y = 0; y < h; y++) {
-        int x;
-
-        for (x = 0; x < w; x++) {
-            tiku_pixel(surface, content.x + x, content.y + y,
-                            px[(size_t)y * (size_t)rw->fw + x]);
-        }
+    if (w < content.w) {
+        tiku_fill(surface, (tiku_rect_t){content.x + w, content.y, content.w - w, h},
+                  TIKU_C_PANEL);
     }
+    if (h < content.h) {
+        tiku_fill(surface, (tiku_rect_t){content.x, content.y + h, content.w, content.h - h},
+                  TIKU_C_PANEL);
+    }
+    /* A cropped window keeps the row stride of the published frame. */
+    tiku_surface_t frame = {.px = (tiku_rgb_t *)px, .w = w, .h = h,
+                            .stride = rw->fw, .scale = 1};
+    tiku_blit(surface, content.x, content.y, &frame);
+    if (rw->overlay) rw->overlay(surface, content);
 }
 
 /** @brief Send a pick in a remote window's published menu back to its
@@ -168,16 +169,25 @@ remote_reconcile(desktop_t *app)
                 }
                 desktop_damage_all(app);
             }
+            if (rw->window != NULL && rw->damage.w > 0) {
+                tiku_rect_t content = tiku_window_content(rw->window);
+                tiku_rect_t rect = rw->damage;
+                rw->damage = (tiku_rect_t){0};
+                if (rect.w > content.w - rect.x) rect.w = content.w - rect.x;
+                if (rect.h > content.h - rect.y) rect.h = content.h - rect.y;
+                rect.x += content.x;
+                rect.y += content.y;
+                tiku_workspace_cache_forget(app->desk, rw->window);
+                desktop_damage_rect(app, rect);
+            }
             if (rw->window != NULL && rw->menus_fresh) {
                 tiku_window_publish_menus(rw->window, &rw->menus,
                                                remote_menu_pick, app);
                 rw->menus_fresh = 0;
                 desktop_damage_all(app);
             }
-            if (rw->window != NULL && rw->wants_size) {
+            if (rw->window != NULL && rw->wants_size && !rw->window->plain)
                 tiku_window_set_size_controls(rw->window, 1, 1);
-                rw->wants_size = 0;
-            }
             if (rw->window != NULL && rw->configured) {
                 tiku_window_t *w = rw->window;
                 snprintf(w->title, sizeof w->title, "%s", rw->title);
@@ -224,19 +234,19 @@ remote_reconcile(desktop_t *app)
                     rw->window->frame.h -=
                         tiku_window_tab_h() + 2 * TIKU_WINDOW_BORDER - 2;
                 }
-                /* Both roles are centred in the upper third, at a fixed
-                 * size.  An announcement is plain, with no tab, and its
-                 * program takes it down; a panel keeps its tab and its
-                 * close box. */
+                /* Centre the role in the upper third. Panels keep their tab
+                 * and may request size controls. */
                 rw->window->frame.x =
                     (app->surf->w - rw->window->frame.w) / 2;
                 rw->window->frame.y =
                     (app->surf->h - rw->window->frame.h) / 3;
-                tiku_window_set_size_controls(rw->window, 0, 0);
+                if (plain || !rw->wants_size)
+                    tiku_window_set_size_controls(rw->window, 0, 0);
                 tiku_window_set_plain(rw->window, plain);
                 rw->wants_place = 0;
                 desktop_damage_all(app);
             }
+            if (rw->window != NULL) rw->wants_size = 0;
             /* A row the application gave back: its window closes, and
              * the session stays. */
             if (rw->window != NULL && !rw->opened) {
@@ -804,6 +814,21 @@ clip_mirror(desktop_t *app)
 void
 pick_sweep(desktop_t *app)
 {
+#if TIKU_SHELL_PACKAGE_PROCESSES
+    if (app->pending_pick.kind == 2 && app->file_panel.target == &app->pending_pick) {
+        const tiku_remote_session_t *owner = &app->remote.session[app->pending_pick.session];
+        int open = 0;
+        if (owner->used && owner->generation == app->pending_pick.generation) {
+            for (unsigned i = 0; i < TIKU_REMOTE_WINDOWS; ++i) {
+                if (owner->win[i].opened && owner->win[i].win_id == app->pending_pick.window) {
+                    open = 1;
+                    break;
+                }
+            }
+        }
+        if (!open) tiku_trk_panel_window_close(&app->file_panel);
+    }
+#endif
     if (app->pending_pick.kind != 0 &&
         app->file_panel.target != &app->pending_pick) {
         app->pending_pick.kind = 0;

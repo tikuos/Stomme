@@ -581,6 +581,8 @@ session_surface(tiku_remote_session_t *s)
             if (!pixels) return -1;
             memcpy(pixels, (const unsigned char *)win->shared + index * bytes,
                    bytes);
+            win->local_pixels = NULL;
+            win->overlay = NULL;
             win->frame = pixels;
             win->shown = (int)index;
             win->fw = win->sw;
@@ -601,6 +603,27 @@ session_surface(tiku_remote_session_t *s)
 }
 #endif
 
+int tiku_remote_frame_borrow(tiku_remote_session_t *s, uint32_t id, int w, int h,
+                             const uint32_t *pixels,
+                             void (*overlay)(tiku_surface_t *, tiku_rect_t))
+{
+    if (!s || !s->send_packet || !pixels || w < 1 || h < 1 ||
+        w > TIKU_REMOTE_MAX_DIM || h > TIKU_REMOTE_MAX_DIM) return 0;
+    tiku_remote_window_t *win = session_window(s, id);
+    if (!win || pixels == win->frame) return 0;
+    free(win->frame);
+    win->frame = NULL;
+    tiku_dl_free(win->list);
+    win->list = NULL;
+    win->description[0] = 0;
+    win->local_pixels = pixels;
+    win->overlay = overlay;
+    win->fw = w;
+    win->fh = h;
+    win->list_fresh = 1;
+    return 1;
+}
+
 int tiku_remote_frame_copy(tiku_remote_session_t *s, uint32_t id, int w, int h,
                            const void *pixels)
 {
@@ -608,9 +631,20 @@ int tiku_remote_frame_copy(tiku_remote_session_t *s, uint32_t id, int w, int h,
     if (!win || !pixels || w < 1 || h < 1 || w > TIKU_REMOTE_MAX_DIM ||
         h > TIKU_REMOTE_MAX_DIM) return 0;
     size_t size = 4u * (size_t)w * (size_t)h;
+#if TIKU_REMOTE_FRAME_RESERVE_PIXELS
+    /* A large view can grow to the panel bounds on a later resize. */
+    const size_t panel_bytes = TIKU_REMOTE_FRAME_RESERVE_PIXELS * sizeof(uint32_t);
+    uint32_t *frame = NULL;
+    if (size >= panel_bytes / 2 && size < panel_bytes)
+        frame = realloc(win->frame, panel_bytes);
+    if (!frame) frame = realloc(win->frame, size);
+#else
     uint32_t *frame = realloc(win->frame, size);
+#endif
     if (frame == NULL) return 0;
     memcpy(frame, pixels, size);
+    win->local_pixels = NULL;
+    win->overlay = NULL;
     win->frame = frame;
     win->fw = w;
     win->fh = h;
@@ -676,6 +710,8 @@ session_paint(tiku_remote_session_t *s)
                         face.clip.w = w;
                         face.clip.h = h;
                         (void)tiku_dl_play(dl, &face);
+                        win->local_pixels = NULL;
+                        win->overlay = NULL;
                         win->frame = px;
                         win->fw = w;
                         win->fh = h;
@@ -739,6 +775,7 @@ session_message(tiku_remote_session_t *s)
                 if (s->next_window_generation == UINT64_MAX)
                     return -1;
                 win->generation = ++s->next_window_generation;
+                win->text_input = 0;
             }
             win->session = s;
             win->win_id = id_of(p);
@@ -844,6 +881,17 @@ session_message(tiku_remote_session_t *s)
              * stays open. */
             break;
         }
+        if (tiku_msg_what(m) == TIKU_MSG_TEXT_FOCUS) {
+            int32_t window, active;
+            if (tiku_msg_find_int32(m, "window", 0, &window) &&
+                tiku_msg_find_int32(m, "active", 0, &active) &&
+                (win = session_window(s, (uint32_t)window)) != NULL) {
+                win->text_input = !!active;
+                changed = 1;
+            }
+            tiku_msg_free(m);
+            break;
+        }
         if (s->said_count >= TIKU_REMOTE_SAID) {
             tiku_msg_free(m);
             s->said_lost++;     /* dropped, and counted */
@@ -865,6 +913,8 @@ session_message(tiku_remote_session_t *s)
                 win->frame = NULL;
                 tiku_dl_free(win->list);
                 win->list = NULL;
+                win->local_pixels = NULL;
+                win->overlay = NULL;
                 win->opened = 0;
                 win->has_menus = 0;
                 win->menus_fresh = 0;
@@ -1139,7 +1189,7 @@ tiku_remote_pixels(const tiku_remote_window_t *win)
     if (win == NULL) {
         return NULL;
     }
-    return win->frame;
+    return win->local_pixels ? win->local_pixels : win->frame;
 }
 
 int tiku_remote_mapped(const tiku_remote_listener_t *listener)
@@ -1291,6 +1341,8 @@ void tiku_remote_window_closed(tiku_remote_listener_t *listener,
     tiku_dl_free(win->list);
     win->list = NULL;
     win->window = NULL;
+    win->local_pixels = NULL;
+    win->overlay = NULL;
     win->opened = 0;
     win->has_menus = 0;
     win->menus_fresh = 0;

@@ -36,3 +36,9 @@ copies that export. `tools/check_sdk.py` checks ownership, provider exclusion,
 header closure, archive inventory and compilation of the public header set.
 The relocated HTML example additionally links a standalone process and module,
 loads its ABI descriptor and paints without a desktop server.
+
+## Application descriptor lifetime
+
+The application owns the descriptor exported by `tiku_app_v1`, its strings and its callback functions. The registry stores descriptor pointers. A host keeps the module loaded while a registry entry, a running instance, a queued callback or a borrowed buffer refers to it. A queued operation acquires its reference before posting and releases it after returning from application code or completing cancellation.
+
+The Unix loader keeps a successfully opened shared object for the process lifetime. A host supporting unload closes admission first, stops its instances, removes references from windows and dispatch queues, and releases the image after the last borrower returns. A caller requesting close from inside a callback retains its reference until that callback returns to the host.
