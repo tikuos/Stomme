@@ -43,16 +43,17 @@ def c_escape(s):
 
 def main():
     if len(sys.argv) < 2:
-        sys.stderr.write("usage: genstrings.py strings/en.xml\n")
+        sys.stderr.write("usage: genstrings.py base/en.xml [override/en.xml ...]\n")
         return 2
-    tree = ET.parse(sys.argv[1])
-    root = tree.getroot()
     pairs = {}
-    for node in root.findall('string'):
-        key = node.get('name')
-        if not key:
-            continue
-        pairs[key] = node.text if node.text is not None else ''
+    for path in sys.argv[1:]:
+        tree = ET.parse(path)
+        root = tree.getroot()
+        for node in root.findall('string'):
+            key = node.get('name')
+            if not key:
+                continue
+            pairs[key] = node.text if node.text is not None else ''
     keys = sorted(pairs)
 
     out = sys.stdout

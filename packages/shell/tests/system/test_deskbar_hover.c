@@ -236,7 +236,7 @@ static void categories(tiku_surface_t *s)
             (int)db->leaf[i].expand != TIKU_TRK_DB_EXPAND_APPS) continue;
         assert(seen < (int)(sizeof order / sizeof order[0]) && db->leaf[i].which == order[seen]);
         if (db->leaf[i].which == TIKU_TRK_DB_GROUP_AUDIO)
-            assert(!strcmp(db->leaf[i].label, "Audio"));
+            assert(!strcmp(db->leaf[i].label, "Multimedia"));
         seen++;
     }
     assert(seen == (int)(sizeof order / sizeof order[0]));
