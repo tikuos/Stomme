@@ -1354,3 +1354,55 @@ tiku_ui_dialog_button(tiku_surface_t *s, const tiku_dialog_t *d, int id,
     }
     tiku_ui_button(s, r, label, tiku_ui_dialog_flags(d, id, enabled));
 }
+
+void
+tiku_ui_sparkline(tiku_surface_t *s, tiku_rect_t r, const int *values,
+                  int count, tiku_rgb_t bg, tiku_rgb_t stroke,
+                  unsigned area_alpha, tiku_rgb_t grid_col)
+{
+    int vmin, vmax, span, i, prev_x = 0, prev_y = 0;
+    tiku_rgb_t fill_col;
+    tiku_rect_t saved;
+
+    if (s == NULL || values == NULL || count < 2 || r.w < 4 || r.h < 4) {
+        return;
+    }
+    vmin = vmax = values[0];
+    for (i = 1; i < count; i++) {
+        if (values[i] < vmin) { vmin = values[i]; }
+        if (values[i] > vmax) { vmax = values[i]; }
+    }
+    span = vmax - vmin;
+    if (span <= 0) {
+        span = 1;
+    }
+
+    saved = s->clip;
+    tiku_clip_set(s, tiku_rect_intersect(saved, r));
+    if (grid_col != bg) {
+        tiku_hline(s, r.x, r.y + r.h / 2, r.w, grid_col);
+    }
+    fill_col = tiku_rgb_mix(bg, stroke, area_alpha > 255u ? 255u : area_alpha);
+
+    for (i = 0; i < count; i++) {
+        int x = r.x + (i * (r.w - 1)) / (count - 1);
+        int y = r.y + r.h - 2 - (((values[i] - vmin) * (r.h - 3)) / span);
+        if (i > 0) {
+            if (area_alpha > 0u && x > prev_x) {
+                int dx = x - prev_x;
+                int px;
+                for (px = prev_x; px <= x; px++) {
+                    int py = prev_y + ((y - prev_y) * (px - prev_x)) / dx;
+                    int fh = (r.y + r.h) - py;
+                    if (fh > 0) {
+                        tiku_vline(s, px, py, fh, fill_col);
+                    }
+                }
+            }
+            tiku_line(s, prev_x, prev_y, x, y, 2, stroke);
+        }
+        prev_x = x;
+        prev_y = y;
+    }
+    tiku_clip_set(s, saved);
+}

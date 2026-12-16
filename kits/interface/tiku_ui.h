@@ -386,5 +386,12 @@ unsigned tiku_ui_dialog_flags(const tiku_dialog_t *d, int id, int enabled);
 void tiku_ui_dialog_button(tiku_surface_t *s, const tiku_dialog_t *d, int id,
                            tiku_rect_t r, const char *label, int enabled);
 
+/** @brief Area-filled integer sparkline inside @p r over @p count @p values.
+ *         Pass @p area_alpha 0 for stroke only; @p grid_col equal to @p bg
+ *         suppresses the subtle horizontal midline. */
+void tiku_ui_sparkline(tiku_surface_t *s, tiku_rect_t r, const int *values,
+                       int count, tiku_rgb_t bg, tiku_rgb_t stroke,
+                       unsigned area_alpha, tiku_rgb_t grid_col);
+
 #endif /* TIKU_DISPLAYLESS */
 #endif /* TIKU_UI_H_ */

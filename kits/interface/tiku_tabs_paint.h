@@ -24,4 +24,11 @@
 void tiku_tabs_draw(const tiku_tabs_t *t, tiku_surface_t *s,
                     tiku_rect_t strip);
 
+/** @brief Beveled panel container rendered directly beneath folder tabs. */
+void tiku_ui_tab_pane(tiku_surface_t *s, tiku_rect_t r);
+
+/** @brief Folder-style tab that opens flush into a tiku_ui_tab_pane() below. */
+void tiku_ui_tab_folder(tiku_surface_t *s, tiku_rect_t r, const char *label,
+                        int active, int focused);
+
 #endif /* TIKU_TABS_PAINT_H_ */

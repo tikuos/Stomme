@@ -18,7 +18,12 @@
 #include "tiku_gfx.h"
 #include "tiku_scrollview.h"
 #include "tiku_scrollview_paint.h"
+#include "tiku_split.h"
+#include "tiku_split_paint.h"
+#include "tiku_tabs_paint.h"
 #include "tiku_ui.h"
+#include "tiku_worldmap.h"
+#include "tiku_worldmap_paint.h"
 
 static tiku_rgb_t fb[400 * 300];
 
@@ -328,6 +333,106 @@ test_masked_field(void)
     assert(f_narrow.len == 0 && f_narrow.text[0] == '\0' && !f_narrow.active);
 }
 
+static void
+test_split_tabs_worldmap_sparkline(void)
+{
+    tiku_split_t vsp, hsp;
+    tiku_rect_t bounds = { 10, 10, 380, 260 };
+    tiku_rect_t a, bar, hit, b;
+    tiku_input_event_t ev;
+    tiku_split_result_t sr;
+    tiku_worldmap_t wm;
+    tiku_worldmap_pin_t pins[3] = {
+        { 407, -740, "New York  07:00 EST", "UTC-5" },
+        { 515,   -1, "London  12:00 UTC",   "UTC+0" },
+        {  13, 1038, "Singapore  20:00 SGT", "UTC+8" }
+    };
+    tiku_worldmap_result_t wr;
+    tiku_rect_t mframe = { 10, 10, 360, 180 };
+    tiku_rect_t mmap = { 11, 11, 358, 178 };
+    int spark[6] = { 10, 25, 18, 40, 35, 50 };
+    int px = 0, py = 0;
+    tiku_surface_t s;
+
+    /* Vertical split layout + pointer drag clamping. */
+    tiku_split_init(&vsp, 1, 400, 100, 120, 12, 3);
+    tiku_split_layout(&vsp, bounds, &a, &bar, &hit, &b);
+    assert(a.w + bar.w + b.w == bounds.w);
+    assert(hit.w == bar.w + 6);
+    memset(&ev, 0, sizeof ev);
+    ev.type = TIKU_EVENT_POINTER_DOWN;
+    ev.button = 1;
+    ev.x = bar.x + 2;
+    ev.y = bar.y + 40;
+    sr = tiku_split_event(&vsp, &ev, bounds);
+    assert(sr.handled && vsp.dragging);
+    ev.type = TIKU_EVENT_POINTER_MOVE;
+    ev.x = bounds.x + 220;
+    sr = tiku_split_event(&vsp, &ev, bounds);
+    assert(sr.handled && sr.changed && vsp.ratio_pm > 400);
+    ev.type = TIKU_EVENT_POINTER_UP;
+    sr = tiku_split_event(&vsp, &ev, bounds);
+    assert(sr.handled && !vsp.dragging);
+
+    tiku_split_init(&hsp, 0, 500, 60, 60, 10, 2);
+    tiku_split_layout(&hsp, b, &a, &bar, &hit, &b);
+    assert(a.h + bar.h + b.h == bounds.h);
+
+    init_surface(&s);
+    tiku_split_draw(&vsp, &s, (tiku_rect_t){ 160, 10, 12, 200 });
+    tiku_split_draw(&hsp, &s, (tiku_rect_t){ 180, 100, 180, 10 });
+
+    /* Folder tab pane + tabs in light and dark themes. */
+    tiku_ui_tab_pane(&s, (tiku_rect_t){ 10, 40, 300, 180 });
+    tiku_ui_tab_folder(&s, (tiku_rect_t){ 10, 15, 80, 26 }, "Wi-Fi", 1, 1);
+    tiku_ui_tab_folder(&s, (tiku_rect_t){ 90, 15, 80, 26 }, "IP", 0, 0);
+    tiku_theme_set(tiku_theme_dark());
+    tiku_ui_tab_pane(&s, (tiku_rect_t){ 10, 40, 300, 180 });
+    tiku_ui_tab_folder(&s, (tiku_rect_t){ 10, 15, 80, 26 }, "Wi-Fi", 1, 0);
+    tiku_theme_set(NULL);
+
+    /* World map pin projection, tap, double-tap and solstice/equinox paint. */
+    tiku_worldmap_init(&wm);
+    wm.selected = 1;
+    wm.committed = 1;
+    tiku_worldmap_geo_to_xy(&tiku_worldmap_earth, mmap,
+                            pins[2].lat_deg10, pins[2].lon_deg10, &px, &py);
+    memset(&ev, 0, sizeof ev);
+    ev.type = TIKU_EVENT_POINTER_DOWN;
+    ev.button = 1;
+    ev.x = px;
+    ev.y = py;
+    ev.time_us = 1000000LL;
+    wr = tiku_worldmap_event(&wm, &tiku_worldmap_earth, &ev, mmap, pins, 3);
+    assert(wr.handled && wr.changed && wm.selected == 2);
+    ev.type = TIKU_EVENT_POINTER_UP;
+    ev.time_us = 1020000LL;
+    wr = tiku_worldmap_event(&wm, &tiku_worldmap_earth, &ev, mmap, pins, 3);
+    assert(wr.handled && wr.activated == -1);
+    ev.type = TIKU_EVENT_POINTER_DOWN;
+    ev.time_us = 1150000LL;
+    (void)tiku_worldmap_event(&wm, &tiku_worldmap_earth, &ev, mmap, pins, 3);
+    ev.type = TIKU_EVENT_POINTER_UP;
+    ev.time_us = 1170000LL;
+    wr = tiku_worldmap_event(&wm, &tiku_worldmap_earth, &ev, mmap, pins, 3);
+    assert(wr.handled && wr.activated == 2);
+
+    /* Render at winter solstice, exact vernal equinox, and dark theme. */
+    init_surface(&s);
+    tiku_worldmap_set_solar(&wm, 349, 750);
+    tiku_worldmap_draw(&wm, NULL, &s, mframe, pins, 3);
+    tiku_worldmap_set_solar(&wm, 80, 720); /* equinox (decl ~ 0) */
+    tiku_worldmap_draw(&wm, NULL, &s, mframe, pins, 3);
+    tiku_theme_set(tiku_theme_dark());
+    tiku_worldmap_draw(&wm, NULL, &s, mframe, pins, 3);
+    tiku_theme_set(NULL);
+
+    /* Area sparkline renders cleanly with zero heap. */
+    init_surface(&s);
+    tiku_ui_sparkline(&s, (tiku_rect_t){ 20, 200, 140, 48 }, spark, 6,
+                      TIKU_C_DOC, TIKU_C_SELECT, 48u, TIKU_C_PANEL);
+}
+
 int
 main(void)
 {
@@ -336,6 +441,7 @@ main(void)
     test_scrollview();
     test_scrollable_choice();
     test_masked_field();
-    printf("Portable controls: primitives, dark theme, scrollview, choice and masked field passed\n");
+    test_split_tabs_worldmap_sparkline();
+    printf("Portable controls: primitives, dark theme, scrollview, choice, masked field, split, tabs, worldmap and sparkline passed\n");
     return 0;
 }

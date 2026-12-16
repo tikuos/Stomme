@@ -24,8 +24,8 @@ BEHAVIOR = {'tiku_field', 'tiku_scroll', 'tiku_textview', 'tiku_slider', 'tiku_d
             'tiku_markdown', 'tiku_field_event', 'tiku_dialog', 'tiku_press', 'tiku_choice',
             'tiku_input', 'tiku_text_input', 'tiku_sensor', 'tiku_text_layout',
             'tiku_properties', 'tiku_preferences_layout', 'tiku_tabs', 'tiku_list',
-            'tiku_scrollview', 'tiku_layout', 'tiku_colors', 'tiku_measure',
-            'tiku_geom', 'tiku_event', 'tiku_form_row'}
+            'tiku_scrollview', 'tiku_split', 'tiku_worldmap', 'tiku_layout',
+            'tiku_colors', 'tiku_measure', 'tiku_geom', 'tiku_event', 'tiku_form_row'}
 NARROW_HEADERS = {('interface', 'support'): {'tiku_allocator.h'}}
 
 

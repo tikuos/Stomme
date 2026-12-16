@@ -96,3 +96,73 @@ draw_strip(const tiku_tabs_t *t, tiku_surface_t *s, tiku_rect_t strip)
         tiku_text(s, font, tx, ty, t->label[i], TIKU_C_TABTEXT);
     }
 }
+
+void
+tiku_ui_tab_pane(tiku_surface_t *s, tiku_rect_t r)
+{
+    int dark = tiku_theme_is_dark();
+    tiku_rgb_t border = dark ? tiku_rgb_mix(TIKU_C_PANEL, TIKU_C_TEXT, 54u)
+                             : tiku_tint(TIKU_C_PANEL, 1.32f);
+    tiku_rgb_t hi = dark ? tiku_rgb_mix(TIKU_C_PANEL, TIKU_C_TEXT, 32u)
+                         : tiku_tint(TIKU_C_PANEL, TIKU_LIGHTEN_MAX);
+    tiku_rgb_t sh = dark ? tiku_tint(TIKU_C_PANEL, 1.35f)
+                         : tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2);
+
+    if (s == NULL || tiku_rect_empty(r)) {
+        return;
+    }
+    tiku_fill(s, r, TIKU_C_PANEL);
+    tiku_frame(s, r, border);
+    tiku_bevel(s, tiku_inset(r, 1), hi, sh);
+}
+
+void
+tiku_ui_tab_folder(tiku_surface_t *s, tiku_rect_t r, const char *label,
+                   int active, int focused)
+{
+    const tiku_font_t *f = active ? tiku_font_bold() : tiku_font_plain();
+    int dark = tiku_theme_is_dark();
+    tiku_rgb_t border = dark ? tiku_rgb_mix(TIKU_C_PANEL, TIKU_C_TEXT, 54u)
+                             : tiku_tint(TIKU_C_PANEL, 1.32f);
+    tiku_rgb_t hi = dark ? tiku_rgb_mix(TIKU_C_PANEL, TIKU_C_TEXT, 32u)
+                         : tiku_tint(TIKU_C_PANEL, TIKU_LIGHTEN_MAX);
+    tiku_rgb_t sh = dark ? tiku_tint(TIKU_C_PANEL, 1.35f)
+                         : tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2);
+    tiku_rgb_t idle_bg = dark ? tiku_tint(TIKU_C_PANEL, 1.24f)
+                              : tiku_tint(TIKU_C_PANEL, 1.07f);
+
+    if (s == NULL || r.w <= 4 || r.h <= 4) {
+        return;
+    }
+    if (!active) {
+        r.y += 2;
+        r.h -= 2;
+        tiku_fill(s, r, idle_bg);
+    } else {
+        tiku_fill(s, r, TIKU_C_PANEL);
+    }
+    tiku_hline(s, r.x + 1, r.y, r.w - 2, border);
+    tiku_vline(s, r.x, r.y + 1, r.h - 1, border);
+    tiku_vline(s, r.x + r.w - 1, r.y + 1, r.h - 1, border);
+    if (active) {
+        tiku_hline(s, r.x + 1, r.y + 1, r.w - 2, hi);
+        tiku_vline(s, r.x + 1, r.y + 1, r.h - 1, hi);
+        tiku_vline(s, r.x + r.w - 2, r.y + 2, r.h - 2, sh);
+        /* Open the active tab flush into the panel body directly below it. */
+        tiku_hline(s, r.x + 1, r.y + r.h - 1, r.w - 2, TIKU_C_PANEL);
+        tiku_hline(s, r.x + 1, r.y + r.h, r.w - 2, TIKU_C_PANEL);
+        tiku_pixel(s, r.x + 1, r.y + r.h, hi);
+    } else {
+        tiku_hline(s, r.x + 1, r.y + 1, r.w - 2,
+                   dark ? tiku_rgb_mix(idle_bg, TIKU_C_TEXT, 22u)
+                        : tiku_tint(TIKU_C_PANEL, TIKU_LIGHTEN_1));
+    }
+    if (focused) {
+        tiku_frame(s, tiku_inset(r, 2), TIKU_C_FOCUS);
+    }
+    if (label != NULL && label[0] != '\0') {
+        (void)tiku_text_centered(s, f, r, label,
+                                 active ? TIKU_C_TEXT
+                                        : tiku_dim(TIKU_C_TEXT, TIKU_C_PANEL));
+    }
+}
