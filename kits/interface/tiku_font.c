@@ -489,6 +489,15 @@ tiku_font_at(int px)
     return plain_faces[current_family][rung];
 }
 
+const tiku_font_t *
+tiku_font_small(void)
+{
+    int px = tiku_font_size() - 2;
+    const tiku_font_t *f = tiku_font_at(px < 10 ? 10 : px);
+
+    return f != NULL ? f : tiku_font_plain();
+}
+
 int
 tiku_font_mono_px(void)
 {

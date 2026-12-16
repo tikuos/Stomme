@@ -107,6 +107,34 @@ tiku_field_set_editable(tiku_field_t *e, int editable)
 }
 
 void
+tiku_field_set_masked(tiku_field_t *e, int masked)
+{
+    if (e != NULL) {
+        e->masked = masked ? 1 : 0;
+    }
+}
+
+void
+tiku_field_wipe(tiku_field_t *e)
+{
+    volatile unsigned char *p;
+    size_t i;
+
+    if (e == NULL) {
+        return;
+    }
+    p = (volatile unsigned char *)e->text;
+    for (i = 0u; i < sizeof e->text; i++) {
+        p[i] = 0u;
+    }
+    e->len = 0;
+    e->caret = 0;
+    e->sel_a = 0;
+    e->sel_b = 0;
+    e->active = 0;
+}
+
+void
 tiku_field_deny(tiku_field_t *e, const char *deny)
 {
     if (e != NULL) {
@@ -290,11 +318,17 @@ tiku_field_key_with_clipboard(tiku_field_t *e, tiku_field_key_t key, int shift,
         return TIKU_FIELD_HANDLED;
 
     case TIKU_FIELD_COPY:
+        if (e->masked) {
+            return TIKU_FIELD_REJECTED;
+        }
         return copy_selection(e, clipboard) ? TIKU_FIELD_HANDLED : TIKU_FIELD_REJECTED;
 
     case TIKU_FIELD_CUT:
         if (!e->editable) {
             return TIKU_FIELD_HANDLED;
+        }
+        if (e->masked) {
+            return TIKU_FIELD_REJECTED;
         }
         if (!copy_selection(e, clipboard)) return TIKU_FIELD_REJECTED;
         delete_selection(e);

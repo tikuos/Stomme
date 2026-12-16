@@ -25,4 +25,41 @@ typedef struct {
     int x, y, w, h;
 } tiku_rect_t;
 
+/** @brief Nonzero when @p r has no interior pixels. */
+static inline int tiku_rect_empty(tiku_rect_t r)
+{
+    return r.w <= 0 || r.h <= 0;
+}
+
+/** @brief Nonzero when (@p x, @p y) falls inside @p r. */
+static inline int tiku_rect_contains(tiku_rect_t r, int x, int y)
+{
+    return r.w > 0 && r.h > 0 &&
+           x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
+}
+
+/** @brief Overlap of @p a and @p b, or an empty rectangle when disjoint. */
+static inline tiku_rect_t tiku_rect_intersect(tiku_rect_t a, tiku_rect_t b)
+{
+    int x0, y0, x1, y1;
+
+    if (tiku_rect_empty(a) || tiku_rect_empty(b)) {
+        return (tiku_rect_t){ 0, 0, 0, 0 };
+    }
+    x0 = a.x > b.x ? a.x : b.x;
+    y0 = a.y > b.y ? a.y : b.y;
+    x1 = (a.x + a.w < b.x + b.w) ? (a.x + a.w) : (b.x + b.w);
+    y1 = (a.y + a.h < b.y + b.h) ? (a.y + a.h) : (b.y + b.h);
+    if (x1 <= x0 || y1 <= y0) {
+        return (tiku_rect_t){ 0, 0, 0, 0 };
+    }
+    return (tiku_rect_t){ x0, y0, x1 - x0, y1 - y0 };
+}
+
+/** @brief Nonzero when @p a and @p b share at least one pixel. */
+static inline int tiku_rect_overlaps(tiku_rect_t a, tiku_rect_t b)
+{
+    return !tiku_rect_empty(tiku_rect_intersect(a, b));
+}
+
 #endif /* TIKU_GEOM_H_ */

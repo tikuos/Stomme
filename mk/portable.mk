@@ -173,4 +173,10 @@ $(BUILD)/deskbar-paint: tests/portable/deskbar_paint.c $(PORTABLE_LIBRARIES) $(R
 check-deskbar-paint: $(BUILD)/deskbar-paint
 	$(BUILD)/deskbar-paint
 test: check-deskbar-paint
+$(BUILD)/controls: tests/portable/controls.c tests/portable/heap_trap.c $(PORTABLE_LIBRARIES) $(RENDER_LIBRARY)
+	$(CC) $(PORTABLE_FLAGS) $(PORTABLE_INCLUDES) $(PANEL_FLAGS) $< tests/portable/heap_trap.c -Wl,--start-group $(PORTABLE_LIBRARIES) $(RENDER_LIBRARY) -Wl,--end-group -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=strdup -o $@
+.PHONY: check-controls
+check-controls: $(BUILD)/controls
+	$(BUILD)/controls
+test: check-controls
 endif

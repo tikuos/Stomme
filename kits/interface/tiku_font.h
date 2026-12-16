@@ -138,6 +138,11 @@ const tiku_font_t *tiku_font_bold(void);
  * title strip; the UI size stays as it is.
  */
 const tiku_font_t *tiku_font_at(int px);
+
+/** @brief The secondary UI face, two pixels smaller than the plain size
+ *         (at least 10 px), falling back to tiku_font_plain(). */
+const tiku_font_t *tiku_font_small(void);
+
 /** @brief Resolve a measurement face number, including encoded CSS fonts. */
 const tiku_font_t *tiku_font_for_measure(int face);
 

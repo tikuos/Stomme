@@ -182,7 +182,7 @@ $(BUILD)/tests/%: packages/document-basic/tests/%.c $(LIBRARIES)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIBRARIES) $(LDFLAGS) $(LDLIBS)
 test: tests
 	@for suite in $(TEST_BINS); do echo "RUN $$suite"; $$suite || exit 1; done
-DISPLAYLESS_NAMES := tiku_field tiku_scroll tiku_textview tiku_slider tiku_doc tiku_markdown tiku_field_event tiku_dialog tiku_press tiku_choice tiku_text_input tiku_sensor tiku_text_layout tiku_properties tiku_preferences_layout tiku_tabs tiku_list tiku_layout tiku_colors tiku_form_row
+DISPLAYLESS_NAMES := tiku_field tiku_scroll tiku_textview tiku_slider tiku_doc tiku_markdown tiku_field_event tiku_dialog tiku_press tiku_choice tiku_text_input tiku_sensor tiku_text_layout tiku_properties tiku_preferences_layout tiku_tabs tiku_list tiku_scrollview tiku_layout tiku_colors tiku_form_row
 DISPLAYLESS_SRC := $(wildcard $(addprefix kits/interface/,$(addsuffix .c,$(DISPLAYLESS_NAMES))))
 DISPLAYLESS_OBJ := $(addprefix $(BUILD)/displayless/,$(addsuffix .o,$(basename $(notdir $(DISPLAYLESS_SRC)))))
 DISPLAYLESS_FLAGS := -std=gnu11 -DTIKU_DISPLAYLESS -DTIKU_DOC_CSS_RULES_MAX=0 -DTIKU_DOC_TEXT_MAX=2048 -Ikits/interface

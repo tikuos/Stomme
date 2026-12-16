@@ -33,7 +33,8 @@ class EventAliasTests(unittest.TestCase):
         """Disabling the alias preserves kernel bytes and normalized input records."""
         kernel = '#include <stdint.h>\ntypedef uint8_t tiku_event_t;\n'
         controls = ''.join('#include "' + name + '"\n' for name in
-                           ['tiku_list.h', 'tiku_choice.h', 'tiku_dialog.h', 'tiku_field_event.h'])
+                           ['tiku_list.h', 'tiku_scrollview.h', 'tiku_choice.h',
+                            'tiku_dialog.h', 'tiku_field_event.h'])
         checks = ('_Static_assert(sizeof(tiku_event_t) == 1, "kernel event");\n'
                   '_Static_assert(sizeof(tiku_input_event_t) > 1, "input record");\n'
                   '_Static_assert(TIKU_KEY_RETURN == 12 && TIKU_MOD_SHIFT == 1, "logical keys");\n')

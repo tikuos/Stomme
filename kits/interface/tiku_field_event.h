@@ -35,6 +35,8 @@ typedef struct {
 } tiku_field_input_t;
 /** @brief Reset history and pointer state after loading a different value. */
 void tiku_field_input_init(tiku_field_input_t *input);
+/** @brief Overwrite undo/redo history and commit buffer with volatile zeroes. */
+void tiku_field_input_wipe(tiku_field_input_t *input);
 /**
  * @brief Feed @p ev to the field drawn in @p rect.
  *

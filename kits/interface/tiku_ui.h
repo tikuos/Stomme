@@ -20,6 +20,8 @@
 #include <tiku_ui.h>
 #else
 
+#include "tiku_dialog.h"
+#include "tiku_field_event.h"
 #include "tiku_font.h"
 #include "tiku_gfx.h"
 
@@ -151,6 +153,13 @@ void tiku_ui_textfield_scroll(tiku_surface_t *s,
                                    tiku_rect_t r, const char *text,
                                    int caret, int sel_a, int sel_b,
                                    unsigned state, int scroll_px);
+
+/** @brief Paint @p field with optional @p input scroll, masking characters
+ *         when @c field->masked is nonzero. */
+void tiku_ui_textfield_field(tiku_surface_t *s, tiku_rect_t r,
+                             const tiku_field_t *field,
+                             const tiku_field_input_t *input,
+                             unsigned state);
 
 /**
  * @brief The triangle a stepper or a scrollbar end wears, centred in
@@ -335,6 +344,47 @@ tiku_rect_t tiku_ui_group(tiku_surface_t *s, tiku_rect_t r,
 int tiku_ui_text_spans(tiku_surface_t *s, const tiku_font_t *f,
                             int x, int y, const char *text,
                             const tiku_span_t *span, int n);
+
+/** @brief Rounded card container filled with @p face inside a subtle border. */
+void tiku_ui_card(tiku_surface_t *s, tiku_rect_t r, int radius,
+                  tiku_rgb_t face);
+
+/** @brief Width needed by tiku_ui_chip() for @p label with @p pad_x padding. */
+int tiku_ui_chip_w(const tiku_font_t *f, const char *label, int pad_x);
+
+/** @brief Compact rounded chip filled with @p bg, optional @p border and
+ *         centred @p label in @p text. */
+void tiku_ui_chip(tiku_surface_t *s, tiku_rect_t r, const char *label,
+                  tiku_rgb_t bg, tiku_rgb_t border, tiku_rgb_t text);
+
+/** @brief Rounded pill-shaped progress or scrubber bar in @p track/@p fill. */
+void tiku_ui_bar(tiku_surface_t *s, tiku_rect_t r, float fraction,
+                 tiku_rgb_t track, tiku_rgb_t fill);
+
+/** @brief Multi-segment option strip; @p active and @p pressed name segments
+ *         or -1 for none. */
+void tiku_ui_segmented(tiku_surface_t *s, tiku_rect_t r,
+                       const char *const *labels, int count,
+                       int active, int pressed, unsigned state);
+
+/** @brief Segment index in 0..@p count - 1 containing (@p x, @p y), or -1. */
+int tiku_ui_segmented_hit(tiku_rect_t r, int count, int x, int y);
+
+/** @brief Selectable choice tile with centred @p label; stores the upper art
+ *         rectangle in @p art_out when non-NULL. */
+void tiku_ui_tile(tiku_surface_t *s, tiku_rect_t r, const char *label,
+                  unsigned state, tiku_rect_t *art_out);
+
+/** @brief Square arrow stepper button (@p dir: 0 up, 1 down, 2 left, 3 right). */
+void tiku_ui_step_button(tiku_surface_t *s, tiku_rect_t r, int dir,
+                         unsigned state);
+
+/** @brief Compute TIKU_S_* paint flags for control @p id in @p d. */
+unsigned tiku_ui_dialog_flags(const tiku_dialog_t *d, int id, int enabled);
+
+/** @brief Paint button @p id of @p d with its focus, press and default state. */
+void tiku_ui_dialog_button(tiku_surface_t *s, const tiku_dialog_t *d, int id,
+                           tiku_rect_t r, const char *label, int enabled);
 
 #endif /* TIKU_DISPLAYLESS */
 #endif /* TIKU_UI_H_ */

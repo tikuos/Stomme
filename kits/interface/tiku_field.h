@@ -63,6 +63,7 @@ typedef struct {
     int  sel_a, sel_b;              /* equal means nothing is selected     */
     int  active;
     int  editable;                  /* selectable-only fields keep focus   */
+    int  masked;                    /* nonzero hides text and blocks copy  */
     /* Characters this field will not accept at all, supplied by the
      * caller: a namespace path and a file name forbid different things. */
     const char *deny;
@@ -108,6 +109,12 @@ void tiku_field_deny(tiku_field_t *e, const char *deny);
 
 /** @brief Keep the field selectable while refusing text mutations. */
 void tiku_field_set_editable(tiku_field_t *e, int editable);
+
+/** @brief Hide characters during measurement/painting and refuse copy/cut. */
+void tiku_field_set_masked(tiku_field_t *e, int masked);
+
+/** @brief Overwrite buffered text with volatile zeroes and close the field. */
+void tiku_field_wipe(tiku_field_t *e);
 
 /** @brief Feed a key with the desktop clipboard; portable builds have no default.
  * @note ch is used only for TIKU_FIELD_CHAR. Portable clipboard keys require

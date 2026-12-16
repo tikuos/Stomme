@@ -12,6 +12,11 @@
 const tiku_font_t *tiku_font_plain(void) { return tiku_font_subset_face(0, 12); }
 const tiku_font_t *tiku_font_bold(void) { return tiku_font_subset_face(1, 12); }
 const tiku_font_t *tiku_font_at(int pixels) { return tiku_font_subset_face(0, pixels); }
+const tiku_font_t *tiku_font_small(void)
+{
+    const tiku_font_t *f = tiku_font_at(10);
+    return f != NULL ? f : tiku_font_plain();
+}
 const tiku_font_t *tiku_font_mono(int pixels) { (void)pixels;return tiku_font_plain(); }
 int tiku_font_size(void) { return 12; }
 unsigned tiku_font_generation(void) { return 1; }

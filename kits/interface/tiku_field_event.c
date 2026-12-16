@@ -15,6 +15,15 @@
 
 void tiku_field_input_init(tiku_field_input_t *in)
 { memset(in, 0, sizeof *in); }
+void tiku_field_input_wipe(tiku_field_input_t *in)
+{
+    volatile unsigned char *p;
+    size_t i;
+
+    if (!in) return;
+    p = (volatile unsigned char *)in;
+    for (i = 0u; i < sizeof *in; i++) p[i] = 0u;
+}
 /** @brief Where the code point at @p at ends, at most @p len. */
 static int next(const char *s, int at, int len)
 {
@@ -29,17 +38,25 @@ static int prev(const char *s, int at)
     while (at > 0 && ((unsigned char)s[at] & 0xc0) == 0x80) at--;
     return at;
 }
-/** @brief The plain face's width of the first @p at bytes of @p s. */
-static int width(const char *s, int at)
+/** @brief The plain face's width of the first @p at bytes of @p e. */
+static int width(const tiku_field_t *e, int at)
 {
     char prefix[TIKU_FIELD_MAX];
-    memcpy(prefix, s, (size_t)at); prefix[at] = 0;
+    if (e->masked) {
+        int n = 0;
+        for (int i = 0; i < at && n + 1 < TIKU_FIELD_MAX; i++) {
+            if (((unsigned char)e->text[i] & 0xc0) != 0x80) prefix[n++] = '*';
+        }
+        prefix[n] = 0;
+        return tiku_measure_width(TIKU_MEASURE_PLAIN, prefix);
+    }
+    memcpy(prefix, e->text, (size_t)at); prefix[at] = 0;
     return tiku_measure_width(TIKU_MEASURE_PLAIN, prefix);
 }
 /** @brief Scroll so that the caret is inside @p r. */
 static void visible(tiku_field_t *e, tiku_field_input_t *in, tiku_rect_t r)
 {
-    int x = width(e->text, e->caret), room = r.w - 6;
+    int x = width(e, e->caret), room = r.w - 6;
     if (room < 1) room = 1;
     if (x < in->scroll) in->scroll = x;
     if (x > in->scroll + room) in->scroll = x - room;
@@ -55,7 +72,7 @@ static int caret_at(tiku_field_t *e, tiku_field_input_t *in,
      * hit test one inset away puts the caret a glyph off the click. */
     x = x - r.x - 3 + in->scroll;
     for (int at = 0; at < e->len;) {
-        int end = next(e->text, at, e->len), w = width(e->text, end);
+        int end = next(e->text, at, e->len), w = width(e, end);
         if (x < old + (w - old) / 2) return at;
         old = w; at = end;
     }

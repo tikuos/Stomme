@@ -108,6 +108,7 @@ tiku_theme_mono(void)
 
 static const tiku_theme_t *tiku_theme_live = &tiku_theme_r5;
 static int tiku_theme_live_achromatic;
+static int tiku_theme_live_dark;
 
 /**
  * @brief Whether every role in table @p t is a grey.
@@ -134,10 +135,33 @@ achromatic(const tiku_theme_t *t)
     return 1;
 }
 
+/** @brief Whether table @p t has a dark panel surface (luma under 128). */
+static int
+dark_table(const tiku_theme_t *t)
+{
+    unsigned r = (t->panel >> 16) & 0xFFu;
+    unsigned g = (t->panel >> 8) & 0xFFu;
+    unsigned b = t->panel & 0xFFu;
+
+    return (299u * r + 587u * g + 114u * b) < 128000u;
+}
+
 int
 tiku_theme_achromatic(void)
 {
     return tiku_theme_live_achromatic;
+}
+
+int
+tiku_theme_is_dark(void)
+{
+    return tiku_theme_live_dark;
+}
+
+tiku_rgb_t
+tiku_theme_color(tiku_rgb_t c)
+{
+    return tiku_theme_live_achromatic ? tiku_grey(c) : c;
 }
 
 tiku_rgb_t
@@ -167,4 +191,5 @@ tiku_theme_set(const tiku_theme_t *theme)
 {
     tiku_theme_live = (theme != NULL) ? theme : &tiku_theme_r5;
     tiku_theme_live_achromatic = achromatic(tiku_theme_live);
+    tiku_theme_live_dark = dark_table(tiku_theme_live);
 }

@@ -91,6 +91,12 @@ const tiku_theme_t *tiku_theme_mono(void);
  */
 int tiku_theme_achromatic(void);
 
+/** @brief Nonzero when the live theme's panel surface is dark. */
+int tiku_theme_is_dark(void);
+
+/** @brief @p c drained to grey under an achromatic theme, else @p c. */
+tiku_rgb_t tiku_theme_color(tiku_rgb_t c);
+
 /** @brief @p c at its luminance: the same brightness, no hue. */
 tiku_rgb_t tiku_grey(tiku_rgb_t c);
 
@@ -236,6 +242,9 @@ tiku_rgb_t tiku_tint(tiku_rgb_t c, float tint);
  * theme and on a dark one.
  */
 tiku_rgb_t tiku_dim(tiku_rgb_t ink, tiku_rgb_t ground);
+
+/** @brief Blend @p a toward @p b by @p alpha (0 for @p a, 255 for @p b). */
+tiku_rgb_t tiku_rgb_mix(tiku_rgb_t a, tiku_rgb_t b, unsigned alpha);
 
 /**
  * @brief What a run of text means.
@@ -394,6 +403,20 @@ void tiku_vline(tiku_surface_t *s, int x, int y, int len,
 /** @brief Set one logical pixel, within the clip; marks the list not
  *         whole, clipped or not. */
 void tiku_pixel(tiku_surface_t *s, int x, int y, tiku_rgb_t c);
+
+/** @brief Fill a disc centred at (@p cx, @p cy) with @p radius in @p c. */
+void tiku_fill_circle(tiku_surface_t *s, int cx, int cy, int radius,
+                      tiku_rgb_t c);
+
+/** @brief Draw a line from (@p x0, @p y0) to (@p x1, @p y1) @p thickness
+ *         pixels wide in @p c. */
+void tiku_line(tiku_surface_t *s, int x0, int y0, int x1, int y1,
+               int thickness, tiku_rgb_t c);
+
+/** @brief Draw a clockwise ring arc from 12 o'clock spanning @p permille
+ *         thousandths of a full turn between @p r_in and @p r_out. */
+void tiku_ring_arc(tiku_surface_t *s, int cx, int cy, int r_out, int r_in,
+                   int permille, tiku_rgb_t c);
 
 /** @brief Expand a logical surface into a native framebuffer: a whole
  *         number scale repeats each pixel, any other takes the nearest. */

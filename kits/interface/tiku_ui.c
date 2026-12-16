@@ -60,6 +60,24 @@ tiku_ui_step_w(void)
 #define FRAME()   tiku_tint(PANEL, TIKU_DARKEN_4)
 #define DARK()    tiku_tint(PANEL, 1.40f)
 
+/** @brief Disabled label ink, preserving R5 light shades and dark legibility. */
+static tiku_rgb_t
+disabled_ink(void)
+{
+    return tiku_theme_is_dark()
+        ? tiku_dim(TIKU_C_TEXT, PANEL)
+        : tiku_tint(PANEL, 1.30f);
+}
+
+/** @brief Theme-aware hairline border around cards and rounded controls. */
+static tiku_rgb_t
+subtle_border(void)
+{
+    return tiku_theme_is_dark()
+        ? tiku_rgb_mix(PANEL, TIKU_C_TEXT, 54u)
+        : tiku_tint(PANEL, TIKU_DARKEN_2);
+}
+
 void
 tiku_ui_panel(tiku_surface_t *s, tiku_rect_t r)
 {
@@ -146,17 +164,23 @@ tiku_ui_button(tiku_surface_t *s, tiku_rect_t r,
     }
     tiku_rect_t f = r;
     tiku_rgb_t text = (state & TIKU_S_DISABLED)
-                           ? tiku_tint(PANEL, 1.30f)
+                           ? disabled_ink()
                            : TIKU_C_TEXT;
     const tiku_font_t *font = tiku_font_plain();
 
     tiku_rgb_t face = PANEL;
+    tiku_rgb_t border = DARK();
 
     if (state & TIKU_S_DEFAULT) {
         /* The default button, the one Return presses, is filled with
          * the selection colour. */
         face = TIKU_C_SELECT;
+        border = tiku_tint(face, 1.25f);
         if (!(state & TIKU_S_DISABLED)) { text = TIKU_C_SELTEXT; }
+    } else if (state & TIKU_S_ON) {
+        /* A latched toggle button takes a tinted face and accent frame. */
+        face = tiku_rgb_mix(PANEL, TIKU_C_SELECT, 56u);
+        border = TIKU_C_SELECT;
     }
     if (state & TIKU_S_PRESSED) {
         /* Pressed darkens the face, and the label moves a pixel down and
@@ -164,9 +188,7 @@ tiku_ui_button(tiku_surface_t *s, tiku_rect_t r,
         face = tiku_tint(face, 1.16f);
     }
     tiku_fill_round(s, f, 4, TIKU_CORNER_ALL, face);
-    tiku_frame_round(s, f, 4, TIKU_CORNER_ALL,
-                     (state & TIKU_S_DEFAULT) ? tiku_tint(face, 1.25f)
-                                              : DARK());
+    tiku_frame_round(s, f, 4, TIKU_CORNER_ALL, border);
     if (state & TIKU_S_FOCUS) {
         tiku_frame_round(s, tiku_inset(f, 2), 3, TIKU_CORNER_ALL,
                          TIKU_C_FOCUS);
@@ -278,8 +300,11 @@ tiku_ui_menufield(tiku_surface_t *s, tiku_rect_t r,
     int rec = tiku_gfx_rec_enter(s);
     const tiku_font_t *font = tiku_font_plain();
     tiku_rgb_t text = (state & TIKU_S_DISABLED)
-                           ? tiku_tint(PANEL, 1.30f)
+                           ? disabled_ink()
                            : TIKU_C_TEXT;
+    tiku_rgb_t mark = (state & TIKU_S_DISABLED)
+                           ? disabled_ink()
+                           : (tiku_theme_is_dark() ? TIKU_C_TEXT : DARK());
     int size, ax, ay, hin, vin, pen, i, y;
 
     if (TIKU_GFX_RECORDING_ENABLED && rec) {
@@ -315,8 +340,8 @@ tiku_ui_menufield(tiku_surface_t *s, tiku_rect_t r,
     pen = (vin / 2 > 0) ? vin / 2 : 1;
     for (i = 0; i < pen; i++) {
         for (y = 0; y <= (size - 2 * hin) / 2; y++) {
-            tiku_pixel(s, ax + hin + y, ay + vin + y + i, DARK());
-            tiku_pixel(s, ax + size - hin - y, ay + vin + y + i, DARK());
+            tiku_pixel(s, ax + hin + y, ay + vin + y + i, mark);
+            tiku_pixel(s, ax + size - hin - y, ay + vin + y + i, mark);
         }
     }
     tiku_gfx_rec_leave(s, rec);
@@ -333,7 +358,7 @@ tiku_ui_checkbox(tiku_surface_t *s, tiku_rect_t r,
     }
     tiku_rect_t b = box_rect(r);
     tiku_rgb_t text = (state & TIKU_S_DISABLED)
-                           ? tiku_tint(PANEL, 1.30f) : TIKU_C_TEXT;
+                           ? disabled_ink() : TIKU_C_TEXT;
 
     tiku_fill(s, b, (state & TIKU_S_PRESSED)
                          ? tiku_tint(PANEL, TIKU_DARKEN_1)
@@ -345,7 +370,7 @@ tiku_ui_checkbox(tiku_surface_t *s, tiku_rect_t r,
         /* The mark is a solid square. */
         tiku_rect_t m = tiku_inset(b, 3);
         tiku_fill(s, m, (state & TIKU_S_DISABLED)
-                             ? tiku_tint(PANEL, 1.30f)
+                             ? disabled_ink()
                              : TIKU_C_TEXT);
     }
     if (state & TIKU_S_FOCUS) {
@@ -371,7 +396,7 @@ tiku_ui_radio(tiku_surface_t *s, tiku_rect_t r,
     }
     tiku_rect_t b = box_rect(r);
     tiku_rgb_t text = (state & TIKU_S_DISABLED)
-                           ? tiku_tint(PANEL, 1.30f) : TIKU_C_TEXT;
+                           ? disabled_ink() : TIKU_C_TEXT;
     int cx = b.x + b.w / 2, cy = b.y + b.h / 2, rad = b.w / 2;
     int y;
 
@@ -401,7 +426,7 @@ tiku_ui_radio(tiku_surface_t *s, tiku_rect_t r,
             int half = (y * y >= 4) ? 1 : 2;
             tiku_hline(s, cx - half, cy + y, 2 * half + 1,
                             (state & TIKU_S_DISABLED)
-                            ? tiku_tint(PANEL, 1.30f)
+                            ? disabled_ink()
                             : TIKU_C_TEXT);
         }
     }
@@ -493,7 +518,7 @@ tiku_ui_textfield_scroll(tiku_surface_t *s, tiku_rect_t r,
 
         tiku_text(s, f, r.x + 3 - scroll_px, ty, text,
                   (state & TIKU_S_DISABLED)
-                  ? tiku_tint(PANEL, 1.30f) : TIKU_C_TEXT);
+                  ? disabled_ink() : TIKU_C_TEXT);
         if (hi > lo) {
             tiku_rect_t hl;
 
@@ -571,9 +596,10 @@ void
 tiku_ui_arrow(tiku_surface_t *s, tiku_rect_t r, int dir, int enabled)
 {
     int cx = r.x + r.w / 2, cy = r.y + r.h / 2, i;
-    /* A disabled arrow is drawn lighter. */
-    tiku_rgb_t ink = enabled ? DARK()
-                             : tiku_tint(DARK(), TIKU_LIGHTEN_2);
+    /* A disabled arrow is dimmed; dark themes use text ink for contrast. */
+    tiku_rgb_t ink = tiku_theme_is_dark()
+        ? (enabled ? TIKU_C_TEXT : tiku_dim(TIKU_C_TEXT, PANEL))
+        : (enabled ? DARK() : tiku_tint(DARK(), TIKU_LIGHTEN_2));
 
     if (s == NULL) {
         return;
@@ -690,7 +716,7 @@ tiku_ui_switch(tiku_surface_t *s, tiku_rect_t r, const char *label,
     }
     if (label != NULL && label[0] != '\0') {
         tiku_text(s, f, r.x, r.y + (r.h - f->height) / 2 + f->ascent, label,
-                  dim ? tiku_tint(PANEL, 1.30f) : TIKU_C_TEXT);
+                  dim ? disabled_ink() : TIKU_C_TEXT);
     }
 }
 
@@ -1071,4 +1097,260 @@ tiku_ui_group(tiku_surface_t *s, tiku_rect_t r, const char *label)
         in.h = 0;
     }
     return in;
+}
+
+void
+tiku_ui_textfield_field(tiku_surface_t *s, tiku_rect_t r,
+                        const tiku_field_t *field,
+                        const tiku_field_input_t *input, unsigned state)
+{
+    int scroll = (input != NULL) ? input->scroll : 0;
+    int focused = (state & TIKU_S_FOCUS) != 0u;
+    int caret, sel_a, sel_b;
+
+    if (field == NULL) {
+        tiku_ui_textfield_scroll(s, r, "", -1, 0, 0, state, 0);
+        return;
+    }
+    caret = (focused && field->active) ? field->caret : -1;
+    sel_a = focused ? field->sel_a : 0;
+    sel_b = focused ? field->sel_b : 0;
+
+    if (field->masked) {
+        char mask[TIKU_FIELD_MAX];
+        int n = 0, mc = -1, ma = 0, mb = 0;
+
+        for (int i = 0; i < field->len && n + 1 < TIKU_FIELD_MAX; i++) {
+            if (i == caret) { mc = n; }
+            if (i == sel_a) { ma = n; }
+            if (i == sel_b) { mb = n; }
+            if (((unsigned char)field->text[i] & 0xc0u) != 0x80u) {
+                mask[n++] = '*';
+            }
+        }
+        if (caret == field->len) { mc = n; }
+        if (sel_a == field->len) { ma = n; }
+        if (sel_b == field->len) { mb = n; }
+        mask[n] = '\0';
+        tiku_ui_textfield_scroll(s, r, mask, mc, ma, mb, state, scroll);
+        return;
+    }
+    tiku_ui_textfield_scroll(s, r, field->text, caret, sel_a, sel_b,
+                             state, scroll);
+}
+
+void
+tiku_ui_card(tiku_surface_t *s, tiku_rect_t r, int radius, tiku_rgb_t face)
+{
+    if (s == NULL || r.w <= 0 || r.h <= 0) {
+        return;
+    }
+    if (radius < 0) { radius = 0; }
+    tiku_fill_round(s, r, radius, TIKU_CORNER_ALL, face);
+    tiku_frame_round(s, r, radius, TIKU_CORNER_ALL, subtle_border());
+}
+
+int
+tiku_ui_chip_w(const tiku_font_t *f, const char *label, int pad_x)
+{
+    const tiku_font_t *font = (f != NULL) ? f : tiku_font_plain();
+
+    if (pad_x < 0) { pad_x = 0; }
+    return tiku_text_width(font, (label != NULL) ? label : "") + 2 * pad_x;
+}
+
+void
+tiku_ui_chip(tiku_surface_t *s, tiku_rect_t r, const char *label,
+             tiku_rgb_t bg, tiku_rgb_t border, tiku_rgb_t text)
+{
+    const tiku_font_t *f = tiku_font_plain();
+    int rad;
+    tiku_rect_t saved;
+
+    if (s == NULL || r.w <= 0 || r.h <= 0) {
+        return;
+    }
+    rad = (r.h >= 12) ? 4 : r.h / 2;
+    tiku_fill_round(s, r, rad, TIKU_CORNER_ALL, bg);
+    if (border != bg) {
+        tiku_frame_round(s, r, rad, TIKU_CORNER_ALL, border);
+    }
+    if (label != NULL && label[0] != '\0') {
+        saved = s->clip;
+        tiku_clip_set(s, tiku_rect_intersect(saved, tiku_inset(r, 2)));
+        (void)tiku_text_centered(s, f, r, label, text);
+        tiku_clip_set(s, saved);
+    }
+}
+
+void
+tiku_ui_bar(tiku_surface_t *s, tiku_rect_t r, float fraction,
+            tiku_rgb_t track, tiku_rgb_t fill)
+{
+    int rad, fw;
+
+    if (s == NULL || r.w <= 0 || r.h <= 0) {
+        return;
+    }
+    if (!(fraction >= 0.0f)) { fraction = 0.0f; }
+    if (fraction > 1.0f) { fraction = 1.0f; }
+    rad = r.h / 2;
+    tiku_fill_round(s, r, rad, TIKU_CORNER_ALL, track);
+    fw = (int)((float)r.w * fraction + 0.5f);
+    if (fw > 0) {
+        if (fw > r.w) { fw = r.w; }
+        tiku_fill_round(s, (tiku_rect_t){ r.x, r.y, fw, r.h },
+                        rad, TIKU_CORNER_ALL, fill);
+    }
+}
+
+int
+tiku_ui_segmented_hit(tiku_rect_t r, int count, int x, int y)
+{
+    int idx;
+
+    if (count <= 0 || !tiku_rect_contains(r, x, y)) {
+        return -1;
+    }
+    idx = ((x - r.x) * count) / r.w;
+    if (idx < 0) { idx = 0; }
+    if (idx >= count) { idx = count - 1; }
+    return idx;
+}
+
+void
+tiku_ui_segmented(tiku_surface_t *s, tiku_rect_t r,
+                  const char *const *labels, int count,
+                  int active, int pressed, unsigned state)
+{
+    const tiku_font_t *f = tiku_font_plain();
+    int dis = (state & TIKU_S_DISABLED) != 0u;
+    tiku_rgb_t border = subtle_border();
+    tiku_rect_t saved;
+    int i;
+
+    if (s == NULL || r.w <= 0 || r.h <= 0 || count <= 0) {
+        return;
+    }
+    tiku_fill_round(s, r, 4, TIKU_CORNER_ALL, PANEL);
+    saved = s->clip;
+    for (i = 0; i < count; i++) {
+        int x0 = r.x + (i * r.w) / count;
+        int x1 = r.x + ((i + 1) * r.w) / count;
+        tiku_rect_t seg = { x0, r.y, x1 - x0, r.h };
+        unsigned corners = 0u;
+        tiku_rgb_t fg = dis ? disabled_ink() : TIKU_C_TEXT;
+        tiku_rgb_t bg = PANEL;
+
+        if (i == 0) { corners |= TIKU_CORNER_TL | TIKU_CORNER_BL; }
+        if (i == count - 1) { corners |= TIKU_CORNER_TR | TIKU_CORNER_BR; }
+        if (i == active && !dis) {
+            bg = TIKU_C_SELECT;
+            fg = TIKU_C_SELTEXT;
+        } else if (i == active && dis) {
+            bg = tiku_rgb_mix(PANEL, TIKU_C_SELECT, 72u);
+        }
+        if (i == pressed && !dis) {
+            bg = tiku_tint(bg, 1.16f);
+        }
+        if (bg != PANEL) {
+            tiku_fill_round(s, seg, 4, corners, bg);
+        }
+        if (i > 0 && i != active && i - 1 != active) {
+            tiku_vline(s, x0, r.y + 4, r.h - 8, border);
+        }
+        if (labels != NULL && labels[i] != NULL) {
+            tiku_clip_set(s, tiku_rect_intersect(saved, tiku_inset(seg, 2)));
+            (void)tiku_text_centered(s, f, seg, labels[i], fg);
+            tiku_clip_set(s, saved);
+        }
+    }
+    tiku_frame_round(s, r, 4, TIKU_CORNER_ALL, border);
+    if (state & TIKU_S_FOCUS) {
+        tiku_frame_round(s, tiku_inset(r, 2), 3, TIKU_CORNER_ALL,
+                         TIKU_C_FOCUS);
+    }
+}
+
+void
+tiku_ui_tile(tiku_surface_t *s, tiku_rect_t r, const char *label,
+             unsigned state, tiku_rect_t *art_out)
+{
+    const tiku_font_t *f = tiku_font_plain();
+    int dis = (state & TIKU_S_DISABLED) != 0u;
+    int selected = (state & TIKU_S_ON) != 0u;
+    int focused = (state & TIKU_S_FOCUS) != 0u;
+    int held = (state & TIKU_S_PRESSED) != 0u;
+    tiku_rgb_t outer = selected ? TIKU_C_SELECT
+                     : (focused ? TIKU_C_FOCUS : subtle_border());
+    tiku_rgb_t face = held ? PANEL : TIKU_C_DOC;
+    tiku_rect_t inner = tiku_inset(r, 3);
+    int label_h = (label != NULL && label[0] != '\0') ? f->height + 6 : 0;
+
+    if (s == NULL || r.w <= 0 || r.h <= 0) {
+        if (art_out != NULL) { *art_out = (tiku_rect_t){ 0, 0, 0, 0 }; }
+        return;
+    }
+    tiku_fill_round(s, r, 5, TIKU_CORNER_ALL, outer);
+    tiku_fill_round(s, inner, 3, TIKU_CORNER_ALL, face);
+    if (selected && focused) {
+        tiku_frame_round(s, tiku_inset(r, 1), 4, TIKU_CORNER_ALL,
+                         TIKU_C_FOCUS);
+    }
+    if (label_h > 0) {
+        tiku_rect_t tr = { inner.x + 2, inner.y + inner.h - label_h,
+                           inner.w - 4, label_h };
+        tiku_rect_t saved = s->clip;
+        tiku_clip_set(s, tiku_rect_intersect(saved, tr));
+        (void)tiku_text_centered(s, f, tr, label,
+                                 dis ? disabled_ink() : TIKU_C_TEXT);
+        tiku_clip_set(s, saved);
+    }
+    if (art_out != NULL) {
+        int ah = inner.h - label_h - 4;
+        *art_out = (tiku_rect_t){
+            inner.x + 4, inner.y + 4,
+            inner.w > 8 ? inner.w - 8 : 0,
+            ah > 0 ? ah : 0
+        };
+    }
+}
+
+void
+tiku_ui_step_button(tiku_surface_t *s, tiku_rect_t r, int dir, unsigned state)
+{
+    int enabled = (state & TIKU_S_DISABLED) == 0u;
+
+    tiku_ui_button(s, r, "", state);
+    tiku_ui_arrow(s, r, dir, enabled);
+}
+
+unsigned
+tiku_ui_dialog_flags(const tiku_dialog_t *d, int id, int enabled)
+{
+    unsigned flags = enabled ? TIKU_S_NORMAL : TIKU_S_DISABLED;
+
+    if (d == NULL) {
+        return flags;
+    }
+    if (enabled && d->dflt == id) {
+        flags |= TIKU_S_DEFAULT;
+    }
+    if (tiku_dialog_pressed(d, id)) {
+        flags |= TIKU_S_PRESSED;
+    }
+    if (tiku_dialog_focused(d, id)) {
+        flags |= TIKU_S_FOCUS;
+    }
+    return flags;
+}
+
+void
+tiku_ui_dialog_button(tiku_surface_t *s, const tiku_dialog_t *d, int id,
+                      tiku_rect_t r, const char *label, int enabled)
+{
+    if (r.w <= 0 || r.h <= 0) {
+        return;
+    }
+    tiku_ui_button(s, r, label, tiku_ui_dialog_flags(d, id, enabled));
 }

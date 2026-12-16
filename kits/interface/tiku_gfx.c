@@ -353,6 +353,21 @@ tiku_dim(tiku_rgb_t ink, tiku_rgb_t ground)
         ((ink & 0xFFu) + (ground & 0xFFu)) / 2u);
 }
 
+tiku_rgb_t
+tiku_rgb_mix(tiku_rgb_t a, tiku_rgb_t b, unsigned alpha)
+{
+    unsigned inv;
+    unsigned r, g, bl;
+
+    if (alpha >= 255u) { return b; }
+    if (alpha == 0u)   { return a; }
+    inv = 255u - alpha;
+    r  = (((a >> 16) & 0xFFu) * inv + ((b >> 16) & 0xFFu) * alpha + 127u) / 255u;
+    g  = (((a >> 8) & 0xFFu)  * inv + ((b >> 8) & 0xFFu)  * alpha + 127u) / 255u;
+    bl = ((a & 0xFFu)         * inv + (b & 0xFFu)         * alpha + 127u) / 255u;
+    return TIKU_RGB(r, g, bl);
+}
+
 /* Display-list ink values use these byte-sized numeric identifiers. */
 _Static_assert(TIKU_INK_PLAIN == 0 && TIKU_INK_FAINT == 1 &&
                TIKU_INK_WORD == 2 && TIKU_INK_NUM == 3 &&
@@ -1190,6 +1205,203 @@ tiku_frame(tiku_surface_t *s, tiku_rect_t r, tiku_rgb_t c)
     tiku_vline(s, r.x, r.y, r.h, c);
     tiku_vline(s, r.x + r.w - 1, r.y, r.h, c);
     tiku_gfx_rec_leave(s, rec);
+}
+
+void
+tiku_fill_circle(tiku_surface_t *s, int cx, int cy, int radius,
+                 tiku_rgb_t c)
+{
+    int dy, dx;
+    long r2;
+
+    if (s == NULL || radius < 0) {
+        return;
+    }
+    if (radius == 0) {
+        tiku_pixel(s, cx, cy, c);
+        return;
+    }
+    r2 = (long)radius * (long)radius;
+    dx = radius;
+    tiku_hline(s, cx - radius, cy, 2 * radius + 1, c);
+    for (dy = 1; dy <= radius; dy++) {
+        long dy2 = (long)dy * (long)dy;
+        while (dx > 0 && (long)dx * (long)dx + dy2 > r2) {
+            dx--;
+        }
+        tiku_hline(s, cx - dx, cy - dy, 2 * dx + 1, c);
+        tiku_hline(s, cx - dx, cy + dy, 2 * dx + 1, c);
+    }
+}
+
+void
+tiku_line(tiku_surface_t *s, int x0, int y0, int x1, int y1,
+          int thickness, tiku_rgb_t c)
+{
+    int dx, dy, sx, sy, err, half;
+
+    if (s == NULL) {
+        return;
+    }
+    if (thickness < 1) {
+        thickness = 1;
+    }
+    if (y0 == y1) {
+        int lx = x0 < x1 ? x0 : x1;
+        int len = (x0 < x1 ? x1 - x0 : x0 - x1) + 1;
+        tiku_fill(s, (tiku_rect_t){ lx, y0 - thickness / 2, len, thickness }, c);
+        return;
+    }
+    if (x0 == x1) {
+        int ty = y0 < y1 ? y0 : y1;
+        int len = (y0 < y1 ? y1 - y0 : y0 - y1) + 1;
+        tiku_fill(s, (tiku_rect_t){ x0 - thickness / 2, ty, thickness, len }, c);
+        return;
+    }
+    dx = x1 >= x0 ? x1 - x0 : x0 - x1;
+    dy = y1 >= y0 ? y1 - y0 : y0 - y1;
+    sx = x0 < x1 ? 1 : -1;
+    sy = y0 < y1 ? 1 : -1;
+    err = dx - dy;
+    half = thickness / 2;
+    for (;;) {
+        if (thickness == 1) {
+            tiku_pixel(s, x0, y0, c);
+        } else {
+            tiku_fill(s, (tiku_rect_t){ x0 - half, y0 - half,
+                                        thickness, thickness }, c);
+        }
+        if (x0 == x1 && y0 == y1) {
+            break;
+        }
+        {
+            int e2 = 2 * err;
+            if (e2 > -dy) {
+                err -= dy;
+                x0 += sx;
+            }
+            if (e2 < dx) {
+                err += dx;
+                y0 += sy;
+            }
+        }
+    }
+}
+
+/* Quarter-turn sine table scaled by 16384 for 64 steps from 0 to 90 deg. */
+static const uint16_t arc_sin_q[65] = {
+        0,   402,   804,  1205,  1606,  2006,  2404,  2801,
+     3196,  3590,  3981,  4370,  4756,  5139,  5520,  5897,
+     6270,  6639,  7005,  7366,  7723,  8076,  8423,  8765,
+     9102,  9434,  9760, 10080, 10394, 10702, 11003, 11297,
+    11585, 11866, 12140, 12406, 12665, 12916, 13160, 13395,
+    13623, 13842, 14053, 14256, 14449, 14635, 14811, 14978,
+    15137, 15286, 15426, 15557, 15679, 15791, 15893, 15986,
+    16069, 16143, 16207, 16261, 16305, 16340, 16364, 16379,
+    16384
+};
+
+/** @brief Quarter-turn sine in 0..16384 for @p rem in 0..250 thousandths. */
+static int
+arc_sin_quarter(int rem)
+{
+    int scaled, idx, frac, a, b;
+
+    if (rem <= 0)   { return 0; }
+    if (rem >= 250) { return 16384; }
+    scaled = rem * 64;
+    idx = scaled / 250;
+    frac = scaled % 250;
+    a = arc_sin_q[idx];
+    b = arc_sin_q[idx + 1];
+    return a + ((b - a) * frac) / 250;
+}
+
+/** @brief Clockwise quadrant 0..3 from 12 o'clock for nonzero (dx, dy). */
+static int
+arc_quadrant(int dx, int dy)
+{
+    if (dx >= 0 && dy < 0)  { return 0; }
+    if (dx > 0 && dy >= 0)  { return 1; }
+    if (dx <= 0 && dy > 0)  { return 2; }
+    return 3;
+}
+
+void
+tiku_ring_arc(tiku_surface_t *s, int cx, int cy, int r_out, int r_in,
+              int permille, tiku_rgb_t c)
+{
+    int q, rem, sv, cv, tx, ty, dy;
+    long r_out2, r_in2;
+
+    if (s == NULL || r_out <= 0 || permille <= 0) {
+        return;
+    }
+    if (r_in < 0) {
+        r_in = 0;
+    }
+    if (r_in > r_out) {
+        return;
+    }
+    if (permille > 1000) {
+        permille = 1000;
+    }
+    r_out2 = (long)r_out * (long)r_out;
+    r_in2 = (long)r_in * (long)r_in;
+    q = permille / 250;
+    rem = permille % 250;
+    sv = arc_sin_quarter(rem);
+    cv = arc_sin_quarter(250 - rem);
+    switch (q) {
+    case 0:  tx = sv;  ty = -cv; break;
+    case 1:  tx = cv;  ty = sv;  break;
+    case 2:  tx = -sv; ty = cv;  break;
+    case 3:  tx = -cv; ty = -sv; break;
+    default: tx = 0;   ty = -16384; break;
+    }
+
+    for (dy = -r_out; dy <= r_out; dy++) {
+        long dy2 = (long)dy * (long)dy;
+        int dx = -r_out;
+
+        while (dx <= r_out) {
+            int run_start;
+            long d2 = (long)dx * (long)dx + dy2;
+            int inside = (d2 <= r_out2 && d2 >= r_in2);
+
+            if (inside && permille < 1000) {
+                int pq = (dx == 0 && dy == 0) ? 0 : arc_quadrant(dx, dy);
+                if (pq > q) {
+                    inside = 0;
+                } else if (pq == q &&
+                           (long)dx * (long)ty - (long)dy * (long)tx < 0) {
+                    inside = 0;
+                }
+            }
+            if (!inside) {
+                dx++;
+                continue;
+            }
+            run_start = dx;
+            dx++;
+            while (dx <= r_out) {
+                long d2n = (long)dx * (long)dx + dy2;
+                int ok = (d2n <= r_out2 && d2n >= r_in2);
+                if (ok && permille < 1000) {
+                    int pq = (dx == 0 && dy == 0) ? 0 : arc_quadrant(dx, dy);
+                    if (pq > q || (pq == q &&
+                        (long)dx * (long)ty - (long)dy * (long)tx < 0)) {
+                        ok = 0;
+                    }
+                }
+                if (!ok) {
+                    break;
+                }
+                dx++;
+            }
+            tiku_hline(s, cx + run_start, cy + dy, dx - run_start, c);
+        }
+    }
 }
 
 void
