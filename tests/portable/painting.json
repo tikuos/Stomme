@@ -2,7 +2,7 @@
   "width": 800,
   "height": 480,
   "format": "little-endian XRGB8888",
-  "sha256": "561ba87af7b97fb67919c453b1481015d3700ac2b54552c39ba9cc8887782a55",
+  "sha256": "455ba06e5cac83b7d68b7b247d5f90a27c981870ffcfbd42b7e75343570c2873",
   "reference_revision": "1c37e3a716893d9cc769280110284d2ac2ffd663",
   "reference": "Desktop Interface archive, default 12 px plain/bold fonts"
 }

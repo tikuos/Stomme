@@ -150,6 +150,33 @@ test_primitives_and_dark_ui(void)
     tiku_ui_step_button(&s, (tiku_rect_t){ 260, 140, 32, 32 }, 2, TIKU_S_NORMAL);
     tiku_ui_button(&s, (tiku_rect_t){ 300, 140, 80, 32 }, "Latched", TIKU_S_ON);
 
+    /* Raised vs pressed buttons invert their 2-pixel BeOS 3D bevels. */
+    {
+        tiku_rect_t b = { 20, 220, 84, 26 };
+        unsigned top_l, mid_l, bot_l;
+
+        tiku_theme_set(NULL);
+        tiku_ui_panel(&s, (tiku_rect_t){ 0, 210, 220, 50 });
+        tiku_ui_button(&s, b, "Apply", TIKU_S_NORMAL);
+        top_l = tiku_peek(&s, b.x + 10, b.y + 1) & 0xFFu;
+        mid_l = tiku_peek(&s, b.x + 10, b.y + b.h / 2) & 0xFFu;
+        bot_l = tiku_peek(&s, b.x + 10, b.y + b.h - 2) & 0xFFu;
+        assert(top_l >= mid_l + 20u);
+        assert(mid_l >= bot_l + 40u);
+        assert((tiku_peek(&s, b.x + 10, b.y + 2) & 0xFFu) > mid_l);
+        assert((tiku_peek(&s, b.x + 10, b.y + b.h - 3) & 0xFFu) < mid_l);
+        assert((tiku_peek(&s, b.x + 10, b.y + b.h - 1) & 0xFFu) <
+               (tiku_peek(&s, b.x + 10, b.y) & 0xFFu));
+
+        tiku_ui_button(&s, b, "Apply", TIKU_S_PRESSED);
+        top_l = tiku_peek(&s, b.x + 10, b.y + 1) & 0xFFu;
+        mid_l = tiku_peek(&s, b.x + 10, b.y + b.h / 2) & 0xFFu;
+        bot_l = tiku_peek(&s, b.x + 10, b.y + b.h - 2) & 0xFFu;
+        assert(top_l + 40u <= mid_l);
+        assert(bot_l > mid_l);
+        tiku_theme_set(tiku_theme_dark());
+    }
+
     tiku_dialog_init(&dlg);
     tiku_dialog_begin(&dlg, 1, -1);
     tiku_dialog_add(&dlg, 1, (tiku_rect_t){ 10, 180, 80, 28 },
