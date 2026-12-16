@@ -146,6 +146,15 @@ tiku_ui_button(tiku_surface_t *s, tiku_rect_t r,
                     const char *label, unsigned state)
 {
     int rec = tiku_gfx_rec_enter(s);
+    int dark = tiku_theme_is_dark();
+    int disabled = (state & TIKU_S_DISABLED) != 0u;
+    int sunken = ((state & TIKU_S_PRESSED) != 0u ||
+                  ((state & TIKU_S_ON) != 0u && !(state & TIKU_S_DEFAULT))) &&
+                 !disabled;
+    tiku_rect_t f = r;
+    tiku_rgb_t text = disabled ? disabled_ink() : TIKU_C_TEXT;
+    const tiku_font_t *font = tiku_font_plain();
+    tiku_rgb_t face, border;
 
     if (TIKU_GFX_RECORDING_ENABLED && rec) {
         (void)tiku_dl_button(s->record, r, label, state);
@@ -153,7 +162,7 @@ tiku_ui_button(tiku_surface_t *s, tiku_rect_t r,
     if (state & TIKU_S_ICON) {      /* the face only; the caller's icon */
         if (state & TIKU_S_PRESSED) {
             tiku_ui_sunken(s, r, PANEL);
-        } else if ((state & TIKU_S_HOT) && !(state & TIKU_S_DISABLED)) {
+        } else if ((state & TIKU_S_HOT) && !disabled) {
             tiku_ui_raised(s, r);
         }
         if (state & TIKU_S_FOCUS) {
@@ -162,40 +171,97 @@ tiku_ui_button(tiku_surface_t *s, tiku_rect_t r,
         tiku_gfx_rec_leave(s, rec);
         return;
     }
-    tiku_rect_t f = r;
-    tiku_rgb_t text = (state & TIKU_S_DISABLED)
-                           ? disabled_ink()
-                           : TIKU_C_TEXT;
-    const tiku_font_t *font = tiku_font_plain();
 
-    tiku_rgb_t face = PANEL;
-    tiku_rgb_t border = DARK();
-
-    if (state & TIKU_S_DEFAULT) {
-        /* The default button, the one Return presses, is filled with
-         * the selection colour. */
+    if (disabled) {
+        face = PANEL;
+        border = subtle_border();
+    } else if (state & TIKU_S_DEFAULT) {
+        /* Default button takes the selection colour with a deeper frame. */
         face = TIKU_C_SELECT;
-        border = tiku_tint(face, 1.25f);
-        if (!(state & TIKU_S_DISABLED)) { text = TIKU_C_SELTEXT; }
+        border = tiku_tint(face, 1.38f);
+        text = TIKU_C_SELTEXT;
     } else if (state & TIKU_S_ON) {
-        /* A latched toggle button takes a tinted face and accent frame. */
-        face = tiku_rgb_mix(PANEL, TIKU_C_SELECT, 56u);
+        /* Latched toggle button takes a tinted recessed face and accent frame. */
+        face = tiku_rgb_mix(PANEL, TIKU_C_SELECT, dark ? 96u : 72u);
         border = TIKU_C_SELECT;
+    } else {
+        face = dark ? tiku_rgb_mix(PANEL, TIKU_C_TEXT, 22u)
+                    : tiku_tint(PANEL, 0.85f);
+        border = dark ? tiku_tint(PANEL, 1.65f) : DARK();
     }
-    if (state & TIKU_S_PRESSED) {
-        /* Pressed darkens the face, and the label moves a pixel down and
-         * right. */
-        face = tiku_tint(face, 1.16f);
+    if ((state & TIKU_S_PRESSED) && !disabled) {
+        face = tiku_tint(face, 1.14f);
     }
-    tiku_fill_round(s, f, 4, TIKU_CORNER_ALL, face);
-    tiku_frame_round(s, f, 4, TIKU_CORNER_ALL, border);
+
+    tiku_fill_round(s, f, 3, TIKU_CORNER_ALL, face);
+
+    if (!disabled && f.w >= 6 && f.h >= 6) {
+        tiku_rgb_t top_c, bot_c, hi_top, hi_side, lo_bot, lo_side;
+        int dy, span = f.h - 3;
+
+        if (dark && !(state & TIKU_S_DEFAULT)) {
+            top_c = tiku_rgb_mix(face, TIKU_C_TEXT, 30u);
+            bot_c = tiku_tint(face, 1.24f);
+            hi_top = tiku_rgb_mix(face, TIKU_C_TEXT, 74u);
+            hi_side = tiku_rgb_mix(face, TIKU_C_TEXT, 48u);
+            lo_bot = tiku_tint(face, 1.56f);
+            lo_side = tiku_tint(face, 1.42f);
+        } else if (state & TIKU_S_DEFAULT) {
+            top_c = tiku_tint(face, 0.68f);
+            bot_c = tiku_tint(face, 1.18f);
+            hi_top = tiku_tint(face, 0.38f);
+            hi_side = tiku_tint(face, 0.58f);
+            lo_bot = tiku_tint(face, 1.38f);
+            lo_side = tiku_tint(face, 1.28f);
+        } else {
+            top_c = tiku_tint(face, 0.36f);
+            bot_c = tiku_tint(face, 1.15f);
+            hi_top = tiku_tint(face, 0.08f);
+            hi_side = tiku_tint(face, 0.28f);
+            lo_bot = tiku_tint(face, 1.32f);
+            lo_side = tiku_tint(face, 1.24f);
+        }
+
+        if (sunken) {
+            tiku_rgb_t tmp = top_c;
+            top_c = bot_c;
+            bot_c = tmp;
+        }
+        if (span < 1) {
+            span = 1;
+        }
+        for (dy = 1; dy <= f.h - 2; dy++) {
+            int inset = (dy == 1 || dy == f.h - 2) ? 2 : 1;
+            int lw = f.w - 2 * inset;
+            unsigned mix = (unsigned)(((dy - 1) * 255) / span);
+            if (lw > 0) {
+                tiku_hline(s, f.x + inset, f.y + dy, lw,
+                           tiku_rgb_mix(top_c, bot_c, mix));
+            }
+        }
+        if (sunken) {
+            /* Recessed BeOS bevel: shadow top/left, catchlight bottom/right. */
+            tiku_hline(s, f.x + 2, f.y + 1, f.w - 4, lo_bot);
+            tiku_vline(s, f.x + 1, f.y + 2, f.h - 4, lo_side);
+            tiku_hline(s, f.x + 2, f.y + f.h - 2, f.w - 4, hi_side);
+            tiku_vline(s, f.x + f.w - 2, f.y + 2, f.h - 4, hi_side);
+        } else {
+            /* Raised BeOS bevel: bright highlight top/left, shadow bottom/right. */
+            tiku_hline(s, f.x + 2, f.y + 1, f.w - 4, hi_top);
+            tiku_vline(s, f.x + 1, f.y + 2, f.h - 4, hi_side);
+            tiku_hline(s, f.x + 2, f.y + f.h - 2, f.w - 4, lo_bot);
+            tiku_vline(s, f.x + f.w - 2, f.y + 2, f.h - 4, lo_side);
+        }
+    }
+
+    tiku_frame_round(s, f, 3, TIKU_CORNER_ALL, border);
     if (state & TIKU_S_FOCUS) {
-        tiku_frame_round(s, tiku_inset(f, 2), 3, TIKU_CORNER_ALL,
+        tiku_frame_round(s, tiku_inset(f, 2), 2, TIKU_CORNER_ALL,
                          TIKU_C_FOCUS);
     }
     {
         tiku_rect_t t = f;
-        if (state & TIKU_S_PRESSED) {
+        if ((state & TIKU_S_PRESSED) && !disabled) {
             t.x += 1;
             t.y += 1;
         }
