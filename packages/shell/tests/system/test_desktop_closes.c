@@ -478,6 +478,164 @@ widget_mode_cycle(desktop_t *app)
     app->lens.used = saved_lens;
 }
 
+typedef struct {
+    tiku_workspace_t *ws;
+    int down;
+    int dragging;
+    int sx;
+    int sy;
+} test_wdrag_t;
+
+/** @brief Minimal body-drag handler matching floating desktop widgets. */
+static int
+test_widget_drag_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
+{
+    test_wdrag_t *d = ctx;
+
+    if (ev->type == TIKU_EVENT_POINTER_DOWN && ev->button == 1) {
+        d->down = 1;
+        d->dragging = 0;
+        d->sx = ev->x;
+        d->sy = ev->y;
+        return 0;
+    }
+    if (ev->type == TIKU_EVENT_POINTER_MOVE && d->down) {
+        if (!d->dragging && (abs(ev->x - d->sx) >= 5 || abs(ev->y - d->sy) >= 5)) {
+            tiku_workspace_begin_track(d->ws, w, TIKU_HIT_TAB, d->sx, d->sy);
+            d->dragging = 1;
+        }
+        if (d->dragging) {
+            (void)tiku_workspace_track(d->ws, ev->x, ev->y);
+        }
+        return 0;
+    }
+    if ((ev->type == TIKU_EVENT_POINTER_UP ||
+         ev->type == TIKU_EVENT_DEACTIVATED) && d->down) {
+        if (d->dragging && tiku_workspace_moving(d->ws) == w) {
+            tiku_workspace_end_track(d->ws);
+        }
+        d->down = 0;
+        d->dragging = 0;
+        return 0;
+    }
+    return 0;
+}
+
+/** @brief No-op handler representing a non-widget preferences window. */
+static int
+test_plain_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
+{
+    (void)w;
+    (void)ev;
+    (void)ctx;
+    return 0;
+}
+
+/** @brief Body-dragging a floating widget emits bounded damage like tab drag. */
+static void
+widget_body_drag_bounded(desktop_t *app)
+{
+    tiku_window_t *w;
+    tiku_window_t *other;
+    test_wdrag_t drag = { .ws = app->desk };
+    tiku_rect_t dmg, before, want;
+    tiku_event_t ev;
+
+    printf("Floating widget body drag uses bounded partial damage\n");
+    w = tiku_workspace_open(app->desk, "Widget",
+                            (tiku_rect_t){ 120, 100, 220, 180 },
+                            NULL, &drag, NULL);
+    check(w != NULL, "opened floating widget window");
+    if (w == NULL) {
+        return;
+    }
+    w->auto_hide_tab = 1;
+    tiku_window_set_opaque(w, 1);
+    tiku_window_set_handlers(w, test_widget_drag_event, NULL, NULL);
+    tiku_workspace_activate(app->desk, w);
+    app->dirty = 0;
+
+    /* Press in widget body while already focused: no full-screen damage. */
+    ev = (tiku_event_t){
+        .type = TIKU_EVENT_POINTER_DOWN, .button = 1, .x = 200, .y = 180
+    };
+    check(windows_press(app, &ev, &dmg) == 1, "widget press is handled");
+    check(!tiku_trk_damage_is_all(dmg) && dmg.w == 0,
+          "pressing focused widget body does not force full-screen repaint");
+
+    /* Small sub-slop move: no full-screen damage. */
+    ev = (tiku_event_t){
+        .type = TIKU_EVENT_POINTER_MOVE, .x = 202, .y = 181
+    };
+    check(windows_move(app, &ev, &dmg) == 1, "sub-slop move is handled");
+    check(!tiku_trk_damage_is_all(dmg) && dmg.w == 0,
+          "sub-slop move inside widget body does not force full-screen repaint");
+
+    /* Move past slop: transitions to workspace move with bounded union rect. */
+    before = w->frame;
+    ev = (tiku_event_t){
+        .type = TIKU_EVENT_POINTER_MOVE, .x = 240, .y = 200
+    };
+    check(windows_move(app, &ev, &dmg) == 1, "drag move is handled");
+    want = tiku_rect_union(before, w->frame);
+    check(w->frame.x == before.x + 40 && w->frame.y == before.y + 20,
+          "widget frame moves by pointer delta");
+    check(!tiku_trk_damage_is_all(dmg) &&
+          dmg.x == want.x && dmg.y == want.y &&
+          dmg.w == want.w && dmg.h == want.h,
+          "body-drag move damages only old+new widget frame union");
+
+    /* Second drag step: still bounded. */
+    before = w->frame;
+    ev = (tiku_event_t){
+        .type = TIKU_EVENT_POINTER_MOVE, .x = 265, .y = 215
+    };
+    check(windows_move(app, &ev, &dmg) == 1, "second drag move is handled");
+    want = tiku_rect_union(before, w->frame);
+    check(!tiku_trk_damage_is_all(dmg) &&
+          dmg.x == want.x && dmg.y == want.y &&
+          dmg.w == want.w && dmg.h == want.h,
+          "subsequent body-drag moves remain bounded");
+
+    /* Release after drag: ends tracking without full-screen repaint. */
+    ev = (tiku_event_t){
+        .type = TIKU_EVENT_POINTER_UP, .button = 1, .x = 265, .y = 215
+    };
+    check(windows_release(app, &ev, &dmg) == 1, "drag release is handled");
+    check(!tiku_workspace_tracking(app->desk) &&
+          !tiku_trk_damage_is_all(dmg) && dmg.w == 0,
+          "releasing body drag ends tracking without full-screen damage");
+
+    /* Non-widget built-in window keeps existing full-damage contract. */
+    other = tiku_workspace_open(app->desk, "Prefs",
+                                (tiku_rect_t){ 40, 40, 200, 140 },
+                                NULL, NULL, NULL);
+    check(other != NULL, "opened non-widget window");
+    if (other != NULL) {
+        tiku_window_set_handlers(other, test_plain_event, NULL, NULL);
+        ev = (tiku_event_t){
+            .type = TIKU_EVENT_POINTER_DOWN, .button = 1, .x = 80, .y = 100
+        };
+        (void)windows_press(app, &ev, &dmg);
+        check(tiku_trk_damage_is_all(dmg),
+              "non-widget window press keeps full damage");
+        ev = (tiku_event_t){
+            .type = TIKU_EVENT_POINTER_MOVE, .x = 90, .y = 105
+        };
+        (void)windows_move(app, &ev, &dmg);
+        check(tiku_trk_damage_is_all(dmg),
+              "non-widget window move keeps full damage");
+        ev = (tiku_event_t){
+            .type = TIKU_EVENT_POINTER_UP, .button = 1, .x = 90, .y = 105
+        };
+        (void)windows_release(app, &ev, &dmg);
+        check(tiku_trk_damage_is_all(dmg),
+              "non-widget window release keeps full damage");
+        tiku_workspace_close(app->desk, other);
+    }
+    tiku_workspace_close(app->desk, w);
+}
+
 int
 main(void)
 {
@@ -581,6 +739,7 @@ main(void)
     desktop_context_menu(app, a);
     deskbar_autohide_tap(app);
     widget_mode_cycle(app);
+    widget_body_drag_bounded(app);
     for (i = 0; i < app->folder_count; i++) {
         tiku_trk_poseview_free(app->folders[i].view);
     }

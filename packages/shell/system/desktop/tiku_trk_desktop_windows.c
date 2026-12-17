@@ -589,7 +589,20 @@ windows_press(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
     }
     if (folder_of(app, w) == NULL && w->event != NULL) {
         /* A window with a handler of its own, a built-in application's,
-         * takes its content's presses and its press's moves and release. */
+         * takes its content's presses and its press's moves and release.
+         * Floating widgets (auto_hide_tab) emit their own bounded content
+         * damage and body-drag moves. */
+        if (w->auto_hide_tab) {
+            desktop_scope_t scope;
+
+            desktop_scope_begin(app, &scope);
+            tiku_workspace_activate(app->desk, w);
+            if (ev->button == 1) app->prefs_track = w;
+            (void)tiku_window_send(w, ev);
+            *damage = desktop_scope_bound(app, &scope, NULL,
+                                          tiku_trk_damage_none(), 0);
+            return 1;
+        }
         tiku_workspace_activate(app->desk, w);
         if (ev->button == 1) app->prefs_track = w;
         (void)tiku_window_send(w, ev);
@@ -615,23 +628,33 @@ windows_move(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
         return 1;
     }
     if (app->prefs_track != NULL && app->prefs_track->open) {
+        tiku_window_t *pw = app->prefs_track;
+        tiku_rect_t before = pw->frame;
         tiku_event_t pe = *ev;
 
         if (alert_model(app)->open) pe.type = TIKU_EVENT_DEACTIVATED;
-        (void)tiku_window_send(app->prefs_track, &pe);
-        if (alert_model(app)->open) app->prefs_track = NULL;
-#if TIKU_SHELL_BOARD_SERVICES
-
-        *damage = tiku_trk_damage_all();
+        (void)tiku_window_send(pw, &pe);
+        if (alert_model(app)->open) {
+            app->prefs_track = NULL;
+            *damage = tiku_trk_damage_all();
+        } else if (tiku_workspace_moving(app->desk) == pw) {
+            *damage = memcmp(&before, &pw->frame, sizeof before) != 0
+                          ? tiku_rect_union(before, pw->frame)
+                          : tiku_trk_damage_none();
+        } else if (pw->auto_hide_tab) {
+            *damage = tiku_trk_damage_none();
+        } else {
+            *damage = tiku_trk_damage_all();
+        }
         return 1;
     }
+#if TIKU_SHELL_BOARD_SERVICES
     if (!alert_model(app)->open && desktop_deviceprefs_popup(app)) {
         (void)tiku_window_send(desktop_deviceprefs_handle(app), ev);
-#endif
-
         *damage = tiku_trk_damage_all();
         return 1;
     }
+#endif
     if (tiku_trk_sounds_window_tracking(&app->sounds_window)) {
         /* The volume knob is held: every move goes to it. */
         (void)tiku_window_send(
@@ -722,11 +745,17 @@ windows_release(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
     if (app->prefs_track != NULL) {
         tiku_window_t *pw = app->prefs_track;
         tiku_event_t pe = *ev;
+        int was_moving = (tiku_workspace_moving(app->desk) == pw);
+        int is_widget = pw->auto_hide_tab;
 
         if (alert_model(app)->open) pe.type = TIKU_EVENT_DEACTIVATED;
         if (ev->button == 1) app->prefs_track = NULL;
         if (pw->open) (void)tiku_window_send(pw, &pe);
-        *damage = tiku_trk_damage_all();
+        if (was_moving || (is_widget && !alert_model(app)->open)) {
+            *damage = tiku_trk_damage_none();
+        } else {
+            *damage = tiku_trk_damage_all();
+        }
         return 1;
     }
     if (tiku_trk_sounds_window_tracking(&app->sounds_window)) {
