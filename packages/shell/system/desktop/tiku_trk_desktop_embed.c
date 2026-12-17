@@ -455,11 +455,19 @@ tiku_trk_builtin_shell_launch(const char *id)
     if (app == NULL || id == NULL || id[0] == '\0') {
         return 0;
     }
-    if (snprintf(module, sizeof module, "%s%s", TIKU_TRK_LAUNCH_BUILTIN, id) >=
-        (int)sizeof module) {
-        return 0;
+    if (snprintf(module, sizeof module, "%s%s", TIKU_TRK_LAUNCH_BUILTIN, id) <
+        (int)sizeof module &&
+        desktop_launch_builtin_path(app, module)) {
+        return 1;
     }
-    return desktop_launch_builtin_path(app, module);
+#if TIKU_SHELL_PACKAGE_HOST
+    if (snprintf(module, sizeof module, "%s%s", TIKU_TRK_LAUNCH_PACKAGE, id) <
+        (int)sizeof module &&
+        desktop_launch_builtin_path(app, module)) {
+        return 1;
+    }
+#endif
+    return 0;
 }
 
 int

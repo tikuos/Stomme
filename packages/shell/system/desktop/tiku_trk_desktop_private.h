@@ -123,7 +123,9 @@
 #include <unistd.h>
 
 /* How many applications this desktop hosts in its own process. */
-#define TIKU_TRK_EMBED_MAX 8
+#ifndef TIKU_TRK_EMBED_MAX
+#define TIKU_TRK_EMBED_MAX 16
+#endif
 /* The most windows one hosted application may hold at once; each is told
  * apart by the window id the services carry. */
 #define TIKU_TRK_EMBED_WINDOWS 8
