@@ -665,12 +665,130 @@ widget_return_release(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
         return 0;
     }
     if (widget_return_in(app, ev->x, ev->y)) {
-        desktop_set_widget_mode(app, 0, 0);
+        desktop_set_widget_mode(app, 0, -1);
         *damage = tiku_trk_damage_all();
     } else {
         *damage = tiku_inset(desktop_widget_return_rect(app), -4);
     }
     return 1;
+}
+
+/** @brief Whether (@p x, @p y) lands on the expanded touch target of the Snap pill. */
+static int
+widget_snap_in(const desktop_t *app, int x, int y)
+{
+    tiku_rect_t r = tiku_inset(desktop_widget_snap_rect(app), -6);
+
+    return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+}
+
+static int
+widget_snap_hit(void *self, int x, int y)
+{
+    desktop_t *app = self;
+
+    return app->widget_mode && widget_snap_in(app, x, y);
+}
+
+static int
+widget_snap_press(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
+{
+    desktop_t *app = self;
+
+    *damage = tiku_trk_damage_none();
+    if (!app->widget_mode || ev->button != 1u) {
+        return 0;
+    }
+    app->widget_snap_pressed = 1;
+    *damage = tiku_inset(desktop_widget_snap_rect(app), -4);
+    return 1;
+}
+
+static int
+widget_snap_move(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
+{
+    desktop_t *app = self;
+
+    *damage = tiku_trk_damage_none();
+    if (!app->widget_mode || !app->widget_snap_pressed) {
+        return 0;
+    }
+    if (!widget_snap_in(app, ev->x, ev->y)) {
+        app->widget_snap_pressed = 0;
+        *damage = tiku_inset(desktop_widget_snap_rect(app), -4);
+    }
+    return 1;
+}
+
+static int
+widget_snap_release(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
+{
+    desktop_t *app = self;
+    int was_pressed = app->widget_snap_pressed;
+
+    *damage = tiku_trk_damage_none();
+    app->widget_snap_pressed = 0;
+    if (!app->widget_mode || !was_pressed) {
+        return 0;
+    }
+    if (widget_snap_in(app, ev->x, ev->y)) {
+        desktop_arrange_widgets(app);
+        *damage = tiku_trk_damage_all();
+    } else {
+        *damage = tiku_inset(desktop_widget_snap_rect(app), -4);
+    }
+    return 1;
+}
+
+extern int tiku_trk_builtin_arrange_widgets(void) __attribute__((weak));
+
+void
+desktop_arrange_widgets(desktop_t *app)
+{
+    int sw, sh, x, y, row_h, n, i, margin = 12, gap = 12;
+
+    if (app == NULL || app->desk == NULL || app->surf == NULL) {
+        return;
+    }
+    if ((uintptr_t)tiku_trk_builtin_arrange_widgets != 0u &&
+        tiku_trk_builtin_arrange_widgets()) {
+        return;
+    }
+    sw = app->surf->w;
+    sh = app->surf->h;
+    x = margin;
+    y = app->widget_mode ? 48 : (app->gbar_on == 1 ? 36 : margin);
+    row_h = 0;
+    n = tiku_workspace_count(app->desk);
+    for (i = 0; i < n; i++) {
+        tiku_window_t *w = tiku_workspace_at(app->desk, i);
+        int max_x = sw - margin;
+
+        if (w == NULL || !w->open || w->hidden || w->minimized ||
+            !w->auto_hide_tab) {
+            continue;
+        }
+        if (!app->widget_mode && app->deskbar != NULL) {
+            tiku_rect_t bar = tiku_trk_deskbar_frame(app->deskbar);
+            if (bar.w > 0 && bar.x > sw / 2 && bar.h > bar.w &&
+                bar.x - margin < max_x) {
+                max_x = bar.x - margin;
+            }
+        }
+        if (x > margin && x + w->frame.w > max_x) {
+            x = margin;
+            y += row_h + gap;
+            row_h = 0;
+        }
+        w->frame.x = x;
+        w->frame.y = (y + w->frame.h <= sh - margin) ? y : margin;
+        x += w->frame.w + gap;
+        if (w->frame.h > row_h) {
+            row_h = w->frame.h;
+        }
+    }
+    tiku_workspace_cache_forget(app->desk, NULL);
+    desktop_damage_all(app);
 }
 
 void
@@ -772,10 +890,13 @@ desktop_set_widget_mode(desktop_t *app, int enable, int restore_theme)
     }
     if (enable) {
         int widget_count = 0;
+        int cur_theme = tiku_trk_prefs_get(prefs_model(app), "DarkMode");
         tiku_window_t *fw;
 
+        app->widget_prev_theme = (cur_theme >= 0 && cur_theme <= 2) ? cur_theme : 0;
         app->widget_mode = 1;
         app->widget_return_pressed = 0;
+        app->widget_snap_pressed = 0;
         app->widget_hid_count = 0;
         if (app->deskbar != NULL) {
             tiku_trk_deskbar_close_menu(app->deskbar);
@@ -824,8 +945,13 @@ desktop_set_widget_mode(desktop_t *app, int enable, int restore_theme)
         }
         desktop_apply_theme_now(app, 1);
     } else {
+        int target_theme = (restore_theme >= 0 && restore_theme <= 2)
+                               ? restore_theme
+                               : app->widget_prev_theme;
+
         app->widget_mode = 0;
         app->widget_return_pressed = 0;
+        app->widget_snap_pressed = 0;
         tiku_trk_desktop_view_set_hide_icons(&app->desktop_view, 0);
         n = tiku_workspace_count(app->desk);
         for (i = 0; i < n; i++) {
@@ -841,8 +967,8 @@ desktop_set_widget_mode(desktop_t *app, int enable, int restore_theme)
             }
         }
         app->widget_hid_count = 0;
-        if (restore_theme >= 0 && restore_theme <= 2) {
-            desktop_apply_theme_now(app, restore_theme);
+        if (target_theme >= 0 && target_theme <= 2) {
+            desktop_apply_theme_now(app, target_theme);
         } else {
             tiku_workspace_cache_forget(app->desk, NULL);
             desktop_damage_all(app);
@@ -865,6 +991,11 @@ desktop_responders_attach(desktop_t *app)
         .name = "widget-return", .self = app, .hit = widget_return_hit,
         .press = widget_return_press, .move = widget_return_move,
         .release = widget_return_release
+    };
+    app->widget_snap_responder = (tiku_trk_responder_t){
+        .name = "widget-snap", .self = app, .hit = widget_snap_hit,
+        .press = widget_snap_press, .move = widget_snap_move,
+        .release = widget_snap_release
     };
     app->gbar_responder = (tiku_trk_responder_t){
 #if TIKU_SHELL_BOARD_SERVICES
@@ -902,6 +1033,8 @@ desktop_responders_attach(desktop_t *app)
     desktop_bar_attach(app);
     (void)tiku_trk_responders_push(&app->responders,
                                    &app->widget_return_responder);
+    (void)tiku_trk_responders_push(&app->responders,
+                                   &app->widget_snap_responder);
     (void)tiku_trk_responders_push(&app->responders, &app->gbar_responder);
     desktop_infowin_attach(app);
     desktop_help_attach(app);

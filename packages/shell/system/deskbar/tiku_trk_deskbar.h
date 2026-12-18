@@ -409,6 +409,8 @@ typedef enum {
     TIKU_TRK_DB_KILL_TEAM,        /* kill it (DB-020)               */
     TIKU_TRK_DB_QUIT_TEAM,        /* ask it to quit (DB-028)        */
     TIKU_TRK_DB_TOGGLE_DARK,      /* the tray's theme switch        */
+    TIKU_TRK_DB_WIDGET_MODE,      /* enter Widgets-only desktop     */
+    TIKU_TRK_DB_SNAP_WIDGETS,     /* snap widgets into best layout  */
     TIKU_TRK_DB_LAUNCH_APP,       /* `path` is the program to start */
     TIKU_TRK_DB_HELP,             /* the desktop's help pages       */
     TIKU_TRK_DB_TOGGLE_REPLICANTS, /* the bar flips it; the shell saves */
@@ -937,6 +939,12 @@ tiku_rect_t tiku_trk_deskbar_leaf_button_rect(const tiku_trk_deskbar_t *db);
 
 /** @brief Where the theme switch sits, as last laid out. */
 tiku_rect_t tiku_trk_deskbar_switch_rect(const tiku_trk_deskbar_t *db);
+
+/** @brief Where the Widget Mode button sits, as last laid out. */
+tiku_rect_t tiku_trk_deskbar_widget_btn_rect(const tiku_trk_deskbar_t *db);
+
+/** @brief Where the widget layout Snap button sits, as last laid out. */
+tiku_rect_t tiku_trk_deskbar_snap_btn_rect(const tiku_trk_deskbar_t *db);
 
 /** @brief Where the Deskbar's dotted drag grip sits, as last laid out. */
 tiku_rect_t tiku_trk_deskbar_grip_rect(const tiku_trk_deskbar_t *db);

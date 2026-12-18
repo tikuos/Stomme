@@ -411,7 +411,8 @@ lens_wanted(desktop_t *app, int x, int y, tiku_rect_t *menu)
     }
     under = tiku_workspace_hit(app->desk, x, y, &w);
     if (app->widget_mode) {
-        if (lens_in(tiku_inset(desktop_widget_return_rect(app), -6), x, y)) {
+        if (lens_in(tiku_inset(desktop_widget_return_rect(app), -6), x, y) ||
+            lens_in(tiku_inset(desktop_widget_snap_rect(app), -6), x, y)) {
             return 0;
         }
     } else if (app->deskbar != NULL &&
@@ -419,7 +420,9 @@ lens_wanted(desktop_t *app, int x, int y, tiku_rect_t *menu)
         lens_in(tiku_trk_deskbar_frame(app->deskbar), x, y) &&
         (under == TIKU_HIT_NONE || tiku_trk_deskbar_raised(app->deskbar))) {
         return !lens_in(tiku_trk_deskbar_leaf_button_rect(app->deskbar), x, y) &&
-               !lens_in(tiku_inset(tiku_trk_deskbar_switch_rect(app->deskbar), -2), x, y);
+               !lens_in(tiku_inset(tiku_trk_deskbar_switch_rect(app->deskbar), -2), x, y) &&
+               !lens_in(tiku_trk_deskbar_widget_btn_rect(app->deskbar), x, y) &&
+               !lens_in(tiku_trk_deskbar_snap_btn_rect(app->deskbar), x, y);
     }
     for (dy = -DESKTOP_LENS_NEAR; dy <= DESKTOP_LENS_NEAR;
          dy += DESKTOP_LENS_NEAR / 2) {

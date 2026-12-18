@@ -288,6 +288,7 @@ desktop_scope_begin(desktop_t *app, desktop_scope_t *scope)
     int overlays[] = { app->folder_edit.renaming, app->finding,
                        app->qdrag_on, app->gbar_on, app->shot_pending,
                        app->widget_mode, app->widget_return_pressed,
+                       app->widget_snap_pressed,
                        alert_model(app)->open,
                        tiku_trk_drag_active(&app->drag),
                        tiku_trk_titleview_tracking(&app->tstrip),
@@ -474,6 +475,19 @@ desktop_widget_return_rect(const desktop_t *app)
     return (tiku_rect_t){ sw - w - 12, 12, w, h };
 }
 
+tiku_rect_t
+desktop_widget_snap_rect(const desktop_t *app)
+{
+    tiku_rect_t ret = desktop_widget_return_rect(app);
+    int tw = tiku_text_width(tiku_font_bold(), "Snap");
+    int w = tw + 34;
+
+    if (w < 78) {
+        w = 78;
+    }
+    return (tiku_rect_t){ ret.x - w - 8, ret.y, w, ret.h };
+}
+
 void
 desktop_draw_widget_return(desktop_t *app)
 {
@@ -526,6 +540,29 @@ desktop_draw_widget_return(desktop_t *app)
                                pill.x + pill.w - (track.x + track.w + 8),
                                pill.h };
     tiku_text_centered(s, bold, label_box, "Desktop", TIKU_C_TEXT);
+
+    /* Matching floating Snap pill beside Desktop for one-tap best placement. */
+    {
+        tiku_rect_t sp = desktop_widget_snap_rect(app);
+        tiku_rect_t sshadow = { sp.x + 1, sp.y + 2, sp.w, sp.h };
+        tiku_rgb_t sbg = app->widget_snap_pressed
+                             ? tiku_tint(TIKU_C_PANEL, 0.84f)
+                             : TIKU_C_PANEL;
+        int gx = sp.x + 10;
+        int gy = sp.y + (sp.h - 11) / 2;
+        tiku_rect_t slabel = { gx + 14, sp.y, sp.x + sp.w - (gx + 18), sp.h };
+
+        tiku_fill_round(s, sshadow, 6, TIKU_CORNER_ALL,
+                        TIKU_RGB(0x0a, 0x0d, 0x12));
+        tiku_fill_round(s, sp, 6, TIKU_CORNER_ALL, sbg);
+        tiku_frame_round(s, sp, 6, TIKU_CORNER_ALL, border);
+        /* Compact 2x2 grid glyph representing tidy widget snapping. */
+        tiku_fill(s, (tiku_rect_t){ gx,     gy,     5, 5 }, accent);
+        tiku_fill(s, (tiku_rect_t){ gx + 6, gy,     5, 5 }, accent);
+        tiku_fill(s, (tiku_rect_t){ gx,     gy + 6, 5, 5 }, accent);
+        tiku_fill(s, (tiku_rect_t){ gx + 6, gy + 6, 5, 5 }, accent);
+        tiku_text_centered(s, bold, slabel, "Snap", TIKU_C_TEXT);
+    }
 }
 
 void

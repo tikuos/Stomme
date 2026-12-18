@@ -163,5 +163,8 @@ int tiku_trk_builtin_shell_focus_title(const char *title, int prefix);
 /** @brief Optional product callback invoked when a shell-owned Deskbar tray
  *         icon @p id is clicked; returns nonzero if handled. */
 int tiku_trk_builtin_tray_hit(const char *id);
+/** @brief Optional product callback to arrange open desktop widgets into
+ *         non-overlapping screen placement; returns nonzero if handled. */
+int tiku_trk_builtin_arrange_widgets(void);
 
 #endif /* TIKU_TRK_BUILTIN_H_ */

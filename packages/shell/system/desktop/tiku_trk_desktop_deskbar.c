@@ -445,13 +445,20 @@ deskbar_pick_system(desktop_t *app, tiku_trk_db_pick_t *pick)
     case TIKU_TRK_DB_TOGGLE_DARK:
         if (app->theme_target < 0 && !alert_model(app)->open) {
             int mode = tiku_trk_prefs_get(prefs_model(app), "DarkMode");
+            int next = (mode >= 0 && mode < 2) ? mode + 1 : 0;
 
-            if (mode >= 2) {
-                desktop_set_widget_mode(app, 1, -1);
-            } else {
-                desktop_preview_theme(app, mode + 1);
-                desktop_save_theme(app);
-            }
+            desktop_preview_theme(app, next);
+            desktop_save_theme(app);
+        }
+        break;
+    case TIKU_TRK_DB_WIDGET_MODE:
+        if (app->theme_target < 0 && !alert_model(app)->open) {
+            desktop_set_widget_mode(app, 1, -1);
+        }
+        break;
+    case TIKU_TRK_DB_SNAP_WIDGETS:
+        if (!alert_model(app)->open) {
+            desktop_arrange_widgets(app);
         }
         break;
     case TIKU_TRK_DB_TOGGLE_REPLICANTS:

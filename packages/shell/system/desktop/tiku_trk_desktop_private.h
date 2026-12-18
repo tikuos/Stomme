@@ -740,7 +740,9 @@ typedef struct desktop {
     int                  theme_target;    /**< Deskbar selection pending presentation, or -1 */
     int                  theme_submitted; /**< the settings owner accepted the save */
     int                  widget_mode;     /**< 1 while desktop chrome and non-widget windows are hidden */
+    int                  widget_prev_theme; /**< theme active before entering widget mode */
     int                  widget_return_pressed; /**< 1 while pointer is held on the return pill */
+    int                  widget_snap_pressed; /**< 1 while pointer is held on the snap pill */
     uint32_t             widget_hid_ids[TIKU_WINDOW_MAX]; /**< generations hidden by widget mode */
     int                  widget_hid_count; /**< valid entries in widget_hid_ids */
     /** The global menu bar: 1 on, 0 off, -1 until the first sync. It is one
@@ -928,6 +930,7 @@ typedef struct desktop {
                                          *   themselves, in z-order */
     tiku_trk_responder_t  bar_responder; /**< the Deskbar's entry */
     tiku_trk_responder_t  widget_return_responder; /**< return pill in widget mode */
+    tiku_trk_responder_t  widget_snap_responder; /**< snap pill in widget mode */
     desktop_bar_t         bar;          /**< the Deskbar responder's state
                                          *   between events */
     tiku_trk_responder_t  info_hover_responder; /**< the field pop-up */
@@ -1481,9 +1484,13 @@ void desktop_save_theme(desktop_t *app);
 void desktop_apply_theme_now(desktop_t *app, int mode);
 /** @brief Enter (@p enable != 0) or leave (0) widgets-only mode. */
 void desktop_set_widget_mode(desktop_t *app, int enable, int restore_theme);
+/** @brief Snap open widgets into non-overlapping placement on screen. */
+void desktop_arrange_widgets(desktop_t *app);
 /** @brief Floating return-to-Desktop pill rectangle in widgets-only mode. */
 tiku_rect_t desktop_widget_return_rect(const desktop_t *app);
-/** @brief Paint the floating Desktop return toggle while in widgets-only mode. */
+/** @brief Floating Snap-layout pill rectangle in widgets-only mode. */
+tiku_rect_t desktop_widget_snap_rect(const desktop_t *app);
+/** @brief Paint the floating Desktop return and Snap pills in widgets-only mode. */
 void desktop_draw_widget_return(desktop_t *app);
 void set_backdrop_color(void *context, const tiku_trk_color_t *color);
 

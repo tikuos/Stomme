@@ -51,8 +51,23 @@ void sync_folder_preferences(desktop_t *app)
     }
 }
 
+static int allow_theme_change;
+static int theme_save_calls;
+
 /** @brief The menu and window closes in this fixture leave the theme alone. */
-void desktop_save_theme(desktop_t *app) { (void)app; check(0, "unexpected theme change"); }
+void desktop_save_theme(desktop_t *app)
+{
+    if (!allow_theme_change) {
+        (void)app;
+        check(0, "unexpected theme change");
+        return;
+    }
+    theme_save_calls++;
+    alert_model(app)->open = 0;
+    if (app->theme_target >= 0 && app->theme_target <= 2) {
+        desktop_apply_theme_now(app, app->theme_target);
+    }
+}
 
 /** @brief A last-folder close exposes its frame and keeps pending full damage. */
 static void last_folder_close(desktop_t *app, const char *path, int pending)
@@ -358,21 +373,23 @@ deskbar_autohide_tap(desktop_t *app)
     tiku_trk_deskbar_draw(app->deskbar, app->surf);
 }
 
-/** @brief Cycling past Monochrome enters Widgets-only mode and tapping the
- *         floating Desktop pill restores Desktop mode in Light theme. */
+/** @brief Theme switch cycles Light/Dark/Mono; dedicated Deskbar Widgets button
+ *         enters Widgets-only mode; floating Snap pill arranges widgets and
+ *         floating Desktop pill restores the prior theme. */
 static void
 widget_mode_cycle(desktop_t *app)
 {
-    tiku_window_t *w_app, *w_prehid, *w_widget;
-    tiku_trk_db_pick_t pick = { .what = TIKU_TRK_DB_TOGGLE_DARK };
-    tiku_rect_t pill, bar;
+    tiku_window_t *w_app, *w_prehid, *w_widget, *w_widget2;
+    tiku_trk_db_pick_t theme_pick = { .what = TIKU_TRK_DB_TOGGLE_DARK };
+    tiku_trk_db_pick_t widget_pick = { .what = TIKU_TRK_DB_WIDGET_MODE };
+    tiku_rect_t pill, snap_pill, bar;
     tiku_event_t down, up;
     desktop_loop_t lp;
     int saved_lens = app->lens.used;
     int px, py, painted = 0;
     tiku_rgb_t bg;
 
-    printf("Widgets-only mode cycle and floating Desktop return pill\n");
+    printf("Widgets-only mode button, floating Snap pill, and Desktop return pill\n");
     memset(&lp, 0, sizeof lp);
     desktop_responders_attach(app);
     tiku_trk_deskbar_set_dock(app->deskbar, TIKU_TRK_DB_RIGHT_EXPANDED);
@@ -389,21 +406,36 @@ widget_mode_cycle(desktop_t *app)
     w_widget = tiku_workspace_open(app->desk, "Clock",
                                    (tiku_rect_t){ 120, 120, 180, 120 },
                                    NULL, NULL, NULL);
-    check(w_app != NULL && w_prehid != NULL && w_widget != NULL,
-          "opened app, pre-hidden app, and widget windows");
-    if (w_app == NULL || w_prehid == NULL || w_widget == NULL) {
+    w_widget2 = tiku_workspace_open(app->desk, "Weather",
+                                    (tiku_rect_t){ 140, 130, 220, 140 },
+                                    NULL, NULL, NULL);
+    check(w_app != NULL && w_prehid != NULL && w_widget != NULL &&
+          w_widget2 != NULL,
+          "opened app, pre-hidden app, and overlapping widget windows");
+    if (w_app == NULL || w_prehid == NULL || w_widget == NULL ||
+        w_widget2 == NULL) {
         return;
     }
     w_prehid->hidden = 1;
     w_widget->auto_hide_tab = 1;
+    w_widget2->auto_hide_tab = 1;
 
-    /* Start in Monochrome (2) and press the Deskbar theme switch once. */
+    /* Theme switch cycles Monochrome (2) back to Light (0) without widget mode. */
     desktop_apply_theme_now(app, 2);
     check(app->theme_mode == 2 && !app->widget_mode,
           "starts in Monochrome desktop mode");
-    deskbar_pick_dispatch(app, &pick, 0, 0);
+    allow_theme_change = 1;
+    theme_save_calls = 0;
+    deskbar_pick_dispatch(app, &theme_pick, 0, 0);
+    allow_theme_change = 0;
+    check(!app->widget_mode && theme_save_calls == 1 && app->theme_mode == 0,
+          "theme switch past Monochrome cycles cleanly back to Light");
+    desktop_apply_theme_now(app, 2);
+
+    /* Dedicated Deskbar Widgets button enters Widgets-only mode from any theme. */
+    deskbar_pick_dispatch(app, &widget_pick, 0, 0);
     check(app->widget_mode == 1,
-          "toggle past Monochrome enters Widgets-only mode");
+          "dedicated Widgets button enters Widgets-only mode");
     check(app->theme_mode == 1 &&
           tiku_trk_prefs_get(prefs_model(app), "DarkMode") == 1,
           "Widgets-only mode applies Dark palette");
@@ -416,12 +448,13 @@ widget_mode_cycle(desktop_t *app)
           !app->gbar_responder.hit(app, 10, 4),
           "Deskbar, desktop folders, and global bar refuse hits in widget mode");
 
-    /* Paint the floating Desktop return pill and verify pixels change. */
+    /* Paint the floating Desktop and Snap pills and verify pixels change. */
     bg = TIKU_C_BACKDROP;
     tiku_fill(app->surf, (tiku_rect_t){ 0, 0, app->surf->w, app->surf->h },
               bg);
     desktop_draw_widget_return(app);
     pill = desktop_widget_return_rect(app);
+    snap_pill = desktop_widget_snap_rect(app);
     for (py = pill.y; py < pill.y + pill.h && !painted; py++) {
         for (px = pill.x; px < pill.x + pill.w; px++) {
             if (app->surf->px[py * app->surf->w + px] != bg) {
@@ -430,11 +463,29 @@ widget_mode_cycle(desktop_t *app)
             }
         }
     }
-    check(painted && pill.w >= 104 && pill.x + pill.w < app->surf->w,
-          "floating Desktop return pill renders inside the top-right corner");
+    check(painted && pill.w >= 104 && pill.x + pill.w < app->surf->w &&
+          snap_pill.w >= 78 && snap_pill.x + snap_pill.w < pill.x,
+          "floating Snap and Desktop pills render inside the top-right corner");
+
+    /* Tap the floating Snap pill to separate overlapping widgets. */
+    app->lens.used = 1;
+    down = (tiku_event_t){
+        .type = TIKU_EVENT_POINTER_DOWN, .button = 1,
+        .x = snap_pill.x + snap_pill.w / 2, .y = snap_pill.y + snap_pill.h / 2,
+        .time_us = 1500
+    };
+    up = down;
+    up.type = TIKU_EVENT_POINTER_UP;
+    up.time_us = 1520;
+    desktop_pointer_down(app, &down, &lp);
+    check(app->widget_snap_pressed == 1 && !app->lens.shown,
+          "tapping Snap pill presses it directly without touch lens");
+    desktop_pointer_up(app, &up, &lp);
+    check(app->widget_snap_pressed == 0 &&
+          w_widget2->frame.x >= w_widget->frame.x + w_widget->frame.w,
+          "releasing Snap pill separates overlapping widgets without overlap");
 
     /* Tap the floating Desktop pill with touch lens + Deskbar autohide active. */
-    app->lens.used = 1;
     down = (tiku_event_t){
         .type = TIKU_EVENT_POINTER_DOWN, .button = 1,
         .x = pill.x + pill.w / 2, .y = pill.y + pill.h / 2, .time_us = 2000
@@ -448,15 +499,16 @@ widget_mode_cycle(desktop_t *app)
     desktop_pointer_up(app, &up, &lp);
     check(app->widget_mode == 0 && app->widget_return_pressed == 0,
           "releasing Desktop pill exits Widgets-only mode");
-    check(app->theme_mode == 0 &&
-          tiku_trk_prefs_get(prefs_model(app), "DarkMode") == 0,
-          "returning to Desktop mode switches to Light palette");
+    check(app->theme_mode == 2 &&
+          tiku_trk_prefs_get(prefs_model(app), "DarkMode") == 2,
+          "returning to Desktop mode restores the previous theme");
     check(app->desktop_view.hide_icons == 0,
           "returning to Desktop mode restores desktop icons");
     check(w_app->hidden == 0 && w_prehid->hidden == 1 && w_widget->hidden == 0,
           "returning restores only windows hidden by widget mode");
 
     /* Verify builtin shell bridge API for /surface/widget_mode. */
+    desktop_apply_theme_now(app, 0);
     desktop_offer_builtins(app);
     {
         tiku_trk_builtin_shell_snapshot_t snap;
@@ -467,13 +519,14 @@ widget_mode_cycle(desktop_t *app)
         check(tiku_trk_builtin_shell_set_widget_mode(0) == 1 &&
               tiku_trk_builtin_shell_snapshot(&snap) == 1 &&
               snap.widget_mode == 0 && snap.theme == 0,
-              "builtin shell bridge exits widget mode back to Light");
+              "builtin shell bridge exits widget mode back to prior theme");
     }
     desktop_offer_builtins(NULL);
 
     tiku_workspace_close(app->desk, w_app);
     tiku_workspace_close(app->desk, w_prehid);
     tiku_workspace_close(app->desk, w_widget);
+    tiku_workspace_close(app->desk, w_widget2);
     tiku_trk_deskbar_set_autohide(app->deskbar, 0);
     app->lens.used = saved_lens;
 }
