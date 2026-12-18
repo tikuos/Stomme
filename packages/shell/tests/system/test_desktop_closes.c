@@ -441,6 +441,12 @@ widget_mode_cycle(desktop_t *app)
     w_prehid->hidden = 1;
     w_widget->auto_hide_tab = 1;
     w_widget2->auto_hide_tab = 1;
+    tiku_window_t *hit;
+    tiku_workspace_activate(app->desk, w_app);
+    tiku_workspace_activate(app->desk, w_widget2);
+    check(tiku_workspace_hit(app->desk, 195, 169, &hit) == TIKU_HIT_CONTENT &&
+          hit == w_app, "the program receives taps over an activated widget");
+    tiku_workspace_activate(app->desk, w_app);
 
     /* Theme switch cycles Monochrome (2) back to Light (0) without widget mode. */
     desktop_apply_theme_now(app, 2);
@@ -498,6 +504,10 @@ widget_mode_cycle(desktop_t *app)
           !app->folders_responder.hit(app, 10, 10) &&
           !app->gbar_responder.hit(app, 10, 4),
           "Deskbar, desktop folders, and global bar refuse hits in widget mode");
+
+    check(tiku_workspace_hit(app->desk, 195, 169, &hit) == TIKU_HIT_CONTENT &&
+          hit == w_widget2, "hidden programs let taps reach Weather");
+    tiku_workspace_activate(app->desk, w_widget2);
 
     /* Paint the floating Desktop and Snap pills and verify pixels change. */
     bg = TIKU_C_BACKDROP;
@@ -560,6 +570,10 @@ widget_mode_cycle(desktop_t *app)
           "returning to Desktop mode restores desktop icons");
     check(w_app->hidden == 0 && w_prehid->hidden == 1 && w_widget->hidden == 0,
           "returning restores only windows hidden by widget mode");
+
+    w_widget2->frame = w_app->frame;
+    check(tiku_workspace_hit(app->desk, 195, 169, &hit) == TIKU_HIT_CONTENT &&
+          hit == w_app, "the restored program covers the arranged widget");
 
     /* Verify builtin shell bridge API for /surface/widget_mode. */
     desktop_offer_builtins(app);
@@ -1174,6 +1188,19 @@ widget_magnetic_drag_snap(desktop_t *app)
     before = dragged->frame;
     check(before.x == 248 && before.y == 66, "tab keeps the pointer offset");
     check_widget_guides(app, dragged, 0);
+    tiku_rect_t mark = app->wsnap.marks[2];
+    normal = tiku_workspace_open(app->desk, "Program",
+                                 (tiku_rect_t){mark.x - 100, mark.y - 40, 180, 100},
+                                 NULL, NULL, NULL);
+    if (normal) {
+        tiku_rgb_t paper = TIKU_RGB(0x80, 0x50, 0x30);
+        tiku_fill(app->surf, normal->frame, paper);
+        desktop_draw_widget_snap_guides(app);
+        check(mark.w && app->surf->px[mark.y * tiku_surface_stride(app->surf) +
+                                       mark.x] == paper,
+              "alignment marks stay behind the program");
+        tiku_workspace_close(app->desk, normal);
+    }
     ev.type = TIKU_EVENT_POINTER_UP;
     ev.button = 1;
     (void)windows_release(app, &ev, &dmg);

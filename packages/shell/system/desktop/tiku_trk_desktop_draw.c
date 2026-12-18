@@ -676,6 +676,19 @@ desktop_draw_widget_return(desktop_t *app)
     }
 }
 
+/** @brief Suppress alignment marks where a program covers the widget layer. */
+static int
+widget_mark_covered(desktop_t *app, tiku_rect_t mark)
+{
+    for (int i = tiku_workspace_count(app->desk) - 1; i >= 0; i--) {
+        tiku_window_t *w = tiku_workspace_at(app->desk, i);
+        if (w->auto_hide_tab) break;
+        if (!w->minimized && !w->hidden && tiku_rect_overlaps(w->frame, mark))
+            return 1;
+    }
+    return 0;
+}
+
 void
 desktop_draw_widget_snap_guides(desktop_t *app)
 {
@@ -702,7 +715,7 @@ desktop_draw_widget_snap_guides(desktop_t *app)
     for (int i = 0; i < 4; i++) {
         tiku_rect_t mark = app->wsnap.marks[i];
 
-        if (!mark.w) continue;
+        if (!mark.w || widget_mark_covered(app, mark)) continue;
         if (mark.w < mark.h) {
             tiku_vline(s, mark.x + 1, mark.y, mark.h, halo);
             tiku_vline(s, mark.x, mark.y, mark.h, col);

@@ -59,6 +59,57 @@ static tiku_surface_t *client_cache(void *context, int width, int height,
     return &client;
 }
 
+/** @brief Program windows cover widgets in the frame and in pointer dispatch. */
+static int widget_layers(tiku_surface_t *s)
+{
+    tiku_workspace_t *ws = tiku_workspace_init(storage.bytes, sizeof storage.bytes, s, NULL);
+    tiku_rect_t frame = { 32, 24, 200, 160 }, overlap = { 112, 96, 12, 12 };
+    tiku_rgb_t blue = 0x1040ff, red = 0xff2010;
+    tiku_window_t *app, *widget, *clock, *panel, *hit;
+
+    CHECK(ws);
+    app = tiku_workspace_open(ws, "Settings", frame, paint, &blue, NULL);
+    widget = tiku_workspace_open(ws, "Weather", frame, paint, &red, &red);
+    CHECK(app && widget);
+    tiku_window_set_tab_auto_hide(widget, 1);
+    tiku_window_set_opaque(widget, 1);
+    tiku_window_set_opaque(app, 1);
+    tiku_workspace_draw(ws);
+    CHECK(pixels[96 * 320 + 112] == blue);
+    CHECK(tiku_workspace_hit(ws, 112, 96, &hit) == TIKU_HIT_CONTENT && hit == app);
+    CHECK(tiku_workspace_at(ws, 0) == widget && tiku_workspace_at(ws, 1) == app);
+    clock = tiku_workspace_open(ws, "Clock", frame, paint, &red, NULL);
+    panel = tiku_workspace_open(ws, "Panel", frame, paint, &blue, NULL);
+    CHECK(clock && panel);
+    tiku_window_set_tab_auto_hide(clock, 1);
+    CHECK(tiku_workspace_open(ws, "Weather", frame, paint, &red, &red) == widget);
+    CHECK(tiku_workspace_focused(ws) == widget);
+    CHECK(tiku_workspace_at(ws, 0) == clock && tiku_workspace_at(ws, 1) == widget);
+    CHECK(tiku_workspace_at(ws, 2) == app && tiku_workspace_at(ws, 3) == panel);
+    tiku_workspace_activate(ws, app);
+    tiku_workspace_activate(ws, widget);
+    widget->frame.x += 36;
+    tiku_workspace_begin_track(ws, widget, TIKU_HIT_TAB, 90, 30);
+    CHECK(tiku_workspace_track(ws, 100, 30));
+    tiku_clip_damage(s, &overlap);
+    tiku_workspace_draw(ws);
+    tiku_clip_damage(s, NULL);
+    CHECK(pixels[96 * 320 + 112] == blue);
+    CHECK(tiku_workspace_hit(ws, 112, 96, &hit) == TIKU_HIT_CONTENT && hit == app);
+    CHECK(tiku_workspace_hit(ws, 260, 96, &hit) == TIKU_HIT_CONTENT && hit == widget);
+    tiku_workspace_end_track(ws);
+    tiku_workspace_minimize(ws, app, frame);
+    CHECK(tiku_workspace_hit(ws, 112, 96, &hit) == TIKU_HIT_CONTENT && hit == panel);
+    panel->hidden = 1;
+    CHECK(tiku_workspace_hit(ws, 112, 96, &hit) == TIKU_HIT_CONTENT && hit == widget);
+    tiku_workspace_restore(ws, app);
+    CHECK(tiku_workspace_hit(ws, 112, 96, &hit) == TIKU_HIT_CONTENT && hit == app);
+    tiku_workspace_close(ws, clock);
+    CHECK(tiku_workspace_focused(ws) == app);
+    tiku_workspace_deinit(ws);
+    return 0;
+}
+
 /** @brief Exercise native window behavior without native heap entry points. */
 int main(void)
 {
@@ -171,6 +222,23 @@ int main(void)
     tiku_workspace_draw(ws);
     CHECK(!memcmp(reference, pixels, sizeof pixels));
     tiku_workspace_deinit(ws);
+    /* The shrinking image of a closed widget stays under a program. */
+    ops = (tiku_workspace_surfaces_t){ .capture = capture, .release = release };
+    ws = tiku_workspace_init(storage.bytes, sizeof storage.bytes, &s, &ops);
+    tiku_rect_t frame = { 32, 24, 200, 160 };
+    a = tiku_workspace_open(ws, "Clock", frame, paint, &red, NULL);
+    b = tiku_workspace_open(ws, "Editor", frame, paint, &blue, NULL);
+    CHECK(a && b);
+    tiku_window_set_tab_auto_hide(a, 1);
+    snapshot = (tiku_surface_t){ .w = 320, .h = 240, .scale = 1, .px = reference };
+    tiku_clip_reset(&snapshot);
+    tiku_fill(&snapshot, snapshot.clip, red);
+    tiku_workspace_set_now(ws, 1000);
+    tiku_workspace_close(ws, a);
+    tiku_workspace_draw(ws);
+    CHECK(tiku_workspace_animating(ws) && pixels[96 * 320 + 112] == blue);
+    tiku_workspace_deinit(ws);
+    CHECK(widget_layers(&s) == 0);
     ws=tiku_workspace_init(storage.bytes,sizeof storage.bytes,&s,NULL);
     for(int i=0;i<TIKU_WINDOW_MAX;++i)CHECK(tiku_workspace_open(ws,"Window",(tiku_rect_t){0,0,180,90},NULL,NULL,NULL));
     CHECK(!tiku_workspace_open(ws,"Full",(tiku_rect_t){0},NULL,NULL,NULL));

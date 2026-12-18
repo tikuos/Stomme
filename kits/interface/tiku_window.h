@@ -155,15 +155,13 @@ struct tiku_window {
     /* Its draw callback paints every pixel of its content, so a frame
      * whose clip lies inside that content draws nothing under it. */
     int                          opaque;
-    /* Left out of the workspace's drawing while set: a screenshot of the
-     * desk without the window that asked for it.  Nothing else about the
-     * window changes; whoever sets it clears it before the next frame. */
+    /* Hidden windows take no part in drawing or pointer hit testing. */
     int                          hidden;
     /* The pointer shape its content asks for, TIKU_CURSOR_*: shown while
      * the pointer is over the content and nothing of the desktop's own is
      * in hand.  0, the arrow, by default. */
     int                          cursor;
-    int                          auto_hide_tab; /**< hide tab while unfocused */
+    int                          auto_hide_tab; /**< Widget layer with a tab on focus. */
     int                          min_width, min_height; /**< minimum outer frame on a corner drag */
 };
 
@@ -225,7 +223,7 @@ tiku_window_t *tiku_workspace_find(
 
 /**
  * @brief Close @p window without asking: with the clock set it fades out
- *        where it was, focus passes to the window below, and its destroy
+ *        where it was, focus passes to the top visible window, and its destroy
  *        handler runs last.
  */
 void tiku_workspace_close(tiku_workspace_t *workspace,
@@ -240,7 +238,7 @@ void tiku_workspace_close(tiku_workspace_t *workspace,
 int tiku_workspace_request_close(tiku_workspace_t *workspace,
                                       tiku_window_t *window);
 
-/** @brief Raise @p window to the top and give it focus. */
+/** @brief Raise @p window within its layer and give it focus. */
 void tiku_workspace_activate(tiku_workspace_t *workspace,
                                   tiku_window_t *window);
 /** @brief Relinquish keyboard focus without changing window order. */
@@ -307,7 +305,8 @@ const tiku_menuset_t *tiku_window_menus(
 void tiku_window_set_size_controls(tiku_window_t *window,
                                         int resizable, int zoomable);
 
-/** @brief Hide an unfocused window's tab without moving its content.
+/** @brief Keep @p window below programs and hide its tab while unfocused.
+ *  @note Disabling this policy returns the window to the program layer.
  *  @note The owner schedules repaint after changing this policy. */
 void tiku_window_set_tab_auto_hide(tiku_window_t *window, int enabled);
 
@@ -366,7 +365,7 @@ void tiku_workspace_cache_stats(tiku_workspace_t *workspace,
 
 /**
  * @brief Draw the backdrop, every shown window from the bottom up, and
- *        the ghosts of windows closing and minimizing, within the clip.
+ *        the closing and minimizing windows of each layer, within the clip.
  */
 void tiku_workspace_draw(tiku_workspace_t *workspace);
 /**

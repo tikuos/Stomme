@@ -37,7 +37,7 @@ tiku_window_tab_button(void)
 struct tiku_workspace {
     uint64_t next_generation;
     tiku_surface_t *surface;
-    int order[TIKU_WINDOW_MAX];
+    int order[TIKU_WINDOW_MAX];  /**< Activation order, most recent last. */
     int count;
     int focused;
     tiku_rect_t reserved;
@@ -60,6 +60,7 @@ struct tiku_workspace {
     struct {
         tiku_surface_t *pixels;
         tiku_rect_t from, to;
+        int widget;             /**< Draw this image below programs. */
         int64_t since;
         int64_t length;         /* how long it takes, microseconds     */
     } ghost[4];
@@ -122,7 +123,30 @@ inside(tiku_rect_t rect, int x, int y)
            y >= rect.y && y < rect.y + rect.h;
 }
 
-/** @brief Where slot @p slot stands in the stacking order, or -1. */
+/**
+ * @brief List widgets below programs, keeping activation order in each layer.
+ * @return The first program index, or the window count if there are none.
+ * @note A window can acquire its widget role after opening.
+ */
+static int
+stack_slots(const tiku_workspace_t *ws, uint8_t slots[TIKU_WINDOW_MAX])
+{
+    int count = 0;
+
+    _Static_assert(TIKU_WINDOW_MAX <= UINT8_MAX + 1, "Window slot size");
+    for (int i = 0; i < ws->count; i++) {
+        int slot = ws->order[i];
+        if (ws->windows[slot].auto_hide_tab) slots[count++] = slot;
+    }
+    int first_program = count;
+    for (int i = 0; i < ws->count; i++) {
+        int slot = ws->order[i];
+        if (!ws->windows[slot].auto_hide_tab) slots[count++] = slot;
+    }
+    return first_program;
+}
+
+/** @brief Where slot @p slot stands in activation order, or -1. */
 static int
 order_index(tiku_workspace_t *workspace, int slot)
 {
@@ -189,7 +213,7 @@ void tiku_workspace_deinit(tiku_workspace_t *workspace)
         }
     }
     while (workspace->count > 0)
-        tiku_workspace_close(workspace, &workspace->windows[workspace->order[workspace->count-1]]);
+        tiku_workspace_close(workspace, tiku_workspace_at(workspace, workspace->count - 1));
     tiku_workspace_end_track(workspace);
 }
 
@@ -212,7 +236,9 @@ tiku_workspace_at(tiku_workspace_t *workspace, int index)
     if (workspace == NULL || index < 0 || index >= workspace->count) {
         return NULL;
     }
-    return &workspace->windows[workspace->order[index]];
+    uint8_t slots[TIKU_WINDOW_MAX];
+    stack_slots(workspace, slots);
+    return &workspace->windows[slots[index]];
 }
 
 tiku_window_t *
@@ -349,6 +375,7 @@ ghost_take(tiku_workspace_t *ws, tiku_window_t *window, tiku_rect_t to,
     if (from.y + from.h > ws->surface->h) { from.h = ws->surface->h - from.y; }
     ws->ghost[i].from = from;
     ws->ghost[i].to = to;
+    ws->ghost[i].widget = window->auto_hide_tab != 0;
     ws->ghost[i].since = ws->now;
     ws->ghost[i].length = length;
 }
@@ -361,9 +388,9 @@ motion_add(tiku_workspace_t *ws, tiku_rect_t r)
     ws->animating = 1;
 }
 
-/** @brief Every ghost on its way, laid over the windows; done ones let go. */
+/** @brief Draw closing and minimizing windows above their own layer. */
 static void
-ghosts_draw(tiku_workspace_t *ws)
+ghosts_draw(tiku_workspace_t *ws, int widget)
 {
     int i;
 
@@ -372,7 +399,7 @@ ghosts_draw(tiku_workspace_t *ws)
         float t;
         tiku_rect_t at;
 
-        if (ws->ghost[i].pixels == NULL) { continue; }
+        if (!ws->ghost[i].pixels || ws->ghost[i].widget != widget) continue;
         age = ws->now - ws->ghost[i].since;
         if (ws->now == 0 || age < 0 || age >= ws->ghost[i].length) {
             ws->surfaces.release(ws->surfaces.context, ws->ghost[i].pixels);
@@ -441,8 +468,16 @@ tiku_workspace_close(tiku_workspace_t *workspace,
         }
         workspace->count--;
     }
-    workspace->focused = (workspace->count > 0)
-                             ? workspace->order[workspace->count - 1] : -1;
+    uint8_t slots[TIKU_WINDOW_MAX];
+    stack_slots(workspace, slots);
+    workspace->focused = -1;
+    for (i = workspace->count - 1; i >= 0; i--) {
+        tiku_window_t *next = &workspace->windows[slots[i]];
+        if (!next->hidden && !next->minimized) {
+            workspace->focused = slots[i];
+            break;
+        }
+    }
     destroy = window->destroy;
     context = window->context;
     window->destroy = NULL;
@@ -549,12 +584,14 @@ tiku_workspace_hit(tiku_workspace_t *workspace, int x, int y,
 
     if (out != NULL) { *out = NULL; }
     if (workspace == NULL) { return TIKU_HIT_NONE; }
+    uint8_t slots[TIKU_WINDOW_MAX];
+    stack_slots(workspace, slots);
     for (i = workspace->count - 1; i >= 0; i--) {
         tiku_window_t *window =
-            &workspace->windows[workspace->order[i]];
+            &workspace->windows[slots[i]];
         tiku_rect_t tab, content;
 
-        if (!window->open || window->minimized) { continue; }
+        if (!window->open || window->minimized || window->hidden) { continue; }
         if (window->plain) {
             /* A plain window is all content. */
             if (!inside(window->frame, x, y)) { continue; }
@@ -1013,10 +1050,10 @@ tiku_workspace_set_backdrop(tiku_workspace_t *workspace,
  *        none.  Nothing under it shows through the clip.
  */
 static int
-covering(const tiku_workspace_t *workspace, tiku_rect_t clip)
+covering(const tiku_workspace_t *workspace, const uint8_t *slots, tiku_rect_t clip)
 {
     for (int i = workspace->count - 1; i >= 0; i--) {
-        const tiku_window_t *w = &workspace->windows[workspace->order[i]];
+        const tiku_window_t *w = &workspace->windows[slots[i]];
         tiku_rect_t c;
 
         if (!w->open || w->minimized || w->hidden || !w->opaque) continue;
@@ -1073,10 +1110,33 @@ draw_exposed_backdrop(tiku_workspace_t *ws)
     tiku_clip_set(s, clip);
 }
 
+/** @brief Paint the visible windows from @p first up to but excluding @p end. */
+static void
+draw_layer(tiku_workspace_t *workspace, const uint8_t *slots, int first, int end)
+{
+    for (int i = first; i < end; i++) {
+        tiku_window_t *window = &workspace->windows[slots[i]];
+
+        tiku_rect_t clip = workspace->surface->clip;
+        tiku_rect_t f = window->frame;
+        /* The shadow reaches past the frame, so a window just outside
+         * the clip may still lay something inside it. */
+        f.x -= TIKU_WINDOW_SHADOW; f.y -= TIKU_WINDOW_SHADOW;
+        f.w += 2 * TIKU_WINDOW_SHADOW; f.h += 2 * TIKU_WINDOW_SHADOW;
+        if (window->open && !window->minimized && !window->hidden &&
+            f.x < clip.x+clip.w && f.y < clip.y+clip.h &&
+            f.x+f.w > clip.x && f.y+f.h > clip.y) {
+            draw_window(workspace, window,
+                        slots[i] == workspace->focused);
+        }
+    }
+}
+
 void
 tiku_workspace_draw(tiku_workspace_t *workspace)
 {
-    int i, first;
+    int first, first_program;
+    uint8_t slots[TIKU_WINDOW_MAX];
 
     if (workspace == NULL || workspace->surface == NULL) { return; }
     {
@@ -1089,30 +1149,18 @@ tiku_workspace_draw(tiku_workspace_t *workspace)
             workspace->cache_font_gen = fg;
         }
     }
-    first = covering(workspace, workspace->surface->clip);
+    first_program = stack_slots(workspace, slots);
+    first = covering(workspace, slots, workspace->surface->clip);
     if (first < 0) {
         draw_exposed_backdrop(workspace);
         first = 0;
     }
     workspace->animating = 0;
-    for (i = first; i < workspace->count; i++) {
-        tiku_window_t *window =
-            &workspace->windows[workspace->order[i]];
-
-        tiku_rect_t clip = workspace->surface->clip;
-        tiku_rect_t f = window->frame;
-        /* The shadow reaches past the frame, so a window just outside
-         * the clip may still lay something inside it. */
-        f.x -= TIKU_WINDOW_SHADOW; f.y -= TIKU_WINDOW_SHADOW;
-        f.w += 2 * TIKU_WINDOW_SHADOW; f.h += 2 * TIKU_WINDOW_SHADOW;
-        if (window->open && !window->minimized && !window->hidden &&
-            f.x < clip.x+clip.w && f.y < clip.y+clip.h &&
-            f.x+f.w > clip.x && f.y+f.h > clip.y) {
-            draw_window(workspace, window,
-                        workspace->order[i] == workspace->focused);
-        }
-    }
-    ghosts_draw(workspace);
+    draw_layer(workspace, slots, first, first_program);
+    ghosts_draw(workspace, 1);
+    if (first < first_program) first = first_program;
+    draw_layer(workspace, slots, first, workspace->count);
+    ghosts_draw(workspace, 0);
 }
 
 void
