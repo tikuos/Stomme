@@ -84,6 +84,7 @@ void desktop_text_input(desktop_t *app, const tiku_event_t *ev)
     }
     if (ew != NULL) {
         if (embed_deliver(ew, ev)) embed_stop(ew->slot);
+        return;
     } else if (tiku_remote_owner(&app->remote, w) != NULL) {
         tiku_remote_event(&app->remote, w, ev);
         return;

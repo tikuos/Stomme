@@ -396,7 +396,6 @@ wheel(desktop_t *app, const tiku_event_t *ev, tiku_rect_t *damage)
             if (embed_deliver(ew, &we)) {
                 embed_stop(ew->slot);
             }
-            *damage = tiku_trk_damage_all();
         } else if (tiku_remote_owner(&app->remote, ww) != NULL) {
             tiku_remote_event(&app->remote, ww, &we);
             *damage = tiku_trk_damage_all();
@@ -550,9 +549,11 @@ windows_press(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
     }
     if (embed_win_of_window(app, w) != NULL) {
         struct embed_win *ew = embed_win_of_window(app, w);
+        desktop_scope_t scope;
         tiku_event_t rev = *ev;
         tiku_rect_t rc = tiku_window_content(w);
 
+        desktop_scope_begin(app, &scope);
         tiku_workspace_activate(app->desk, w);
         rev.x -= rc.x;
         rev.y -= rc.y;
@@ -561,7 +562,8 @@ windows_press(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
         } else {
             app->embed_press = ew;
         }
-        *damage = tiku_trk_damage_all();
+        *damage = desktop_scope_bound(app, &scope, NULL,
+                                      tiku_trk_damage_none(), 0);
         return 1;
     }
     if (tiku_remote_owner(&app->remote, w) != NULL) {
@@ -676,7 +678,7 @@ windows_move(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
         if (embed_deliver(ew, &rev)) {
             embed_stop(ew->slot);
         }
-        *damage = tiku_trk_damage_all();
+        *damage = tiku_trk_damage_none();
         return 1;
     }
     if (app->remote_press != NULL &&
@@ -782,7 +784,7 @@ windows_release(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
                 embed_stop(ew->slot);
             }
         }
-        *damage = tiku_trk_damage_all();
+        *damage = tiku_trk_damage_none();
         return 1;
     }
     if (app->remote_press != NULL) {
@@ -927,7 +929,6 @@ windows_key(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
             if (embed_deliver(ew, &rev)) {
                 embed_stop(ew->slot);
             }
-            desktop_damage_all(app);
             return 1;
         }
         if (tiku_remote_owner(&app->remote, rfw) != NULL) {

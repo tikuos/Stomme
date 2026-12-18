@@ -153,6 +153,10 @@ int tiku_trk_builtin_shell_trayicon_remove(const char *id);
 int tiku_trk_builtin_shell_embed_running(const char *descriptor_id);
 /** @brief Restore and activate the running embedded application @p descriptor_id. */
 int tiku_trk_builtin_shell_embed_raise(const char *descriptor_id);
+/** @brief Damage client-local @p rect inside embedded window @p win_id of
+ *         @p descriptor_id, clipped strictly to its content rectangle. */
+int tiku_trk_builtin_shell_embed_damage(const char *descriptor_id,
+                                        uint32_t win_id, tiku_rect_t rect);
 /** @brief Restore and activate an open window matching @p title (exact when
  *         @p prefix is 0, prefix match otherwise).  Returns 1 if found. */
 int tiku_trk_builtin_shell_focus_title(const char *title, int prefix);

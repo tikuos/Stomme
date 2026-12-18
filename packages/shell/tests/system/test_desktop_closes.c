@@ -636,6 +636,155 @@ widget_body_drag_bounded(desktop_t *app)
     tiku_workspace_close(app->desk, w);
 }
 
+/** @brief Minimal embedded app fixture to verify opaque content and bounded damage. */
+typedef struct {
+    const tiku_app_services_t *svc;
+    uint32_t                   win_id;
+    int                        events;
+} test_embed_scroll_t;
+
+static test_embed_scroll_t g_embed_scroll;
+
+static void test_embed_scroll_paint(void *app, uint32_t id, tiku_surface_t *s)
+{
+    (void)app; (void)id;
+    tiku_fill(s, (tiku_rect_t){ 0, 0, s->w, s->h }, TIKU_C_DOC);
+}
+
+static int test_embed_scroll_start(void **state, const tiku_app_services_t *svc)
+{
+    memset(&g_embed_scroll, 0, sizeof g_embed_scroll);
+    g_embed_scroll.svc = svc;
+    g_embed_scroll.win_id = svc->open_drawn(svc->ctx, "EmbedScroll", 320, 220,
+                                            test_embed_scroll_paint, &g_embed_scroll);
+    *state = &g_embed_scroll;
+    return g_embed_scroll.win_id ? 0 : -1;
+}
+
+static void test_embed_scroll_stop(void *state)
+{
+    (void)state;
+}
+
+static int test_embed_scroll_event(void *state, const tiku_event_t *ev)
+{
+    test_embed_scroll_t *st = state;
+    (void)ev;
+    st->events++;
+    return 0;
+}
+
+static const tiku_app_descriptor_t test_embed_scroll_desc = {
+    .id    = "test.embed.scroll",
+    .name  = "EmbedScroll",
+    .start = test_embed_scroll_start,
+    .stop  = test_embed_scroll_stop,
+    .event = test_embed_scroll_event
+};
+
+static int g_offer_embed_builtin;
+
+const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
+{
+    static const tiku_trk_builtin_t list[] = {
+        { .id = "embed-scroll", .name = "EmbedScroll",
+          .category = "applications", .descriptor = &test_embed_scroll_desc }
+    };
+    *count = g_offer_embed_builtin ? 1 : 0;
+    return g_offer_embed_builtin ? list : NULL;
+}
+
+/** @brief Embedded apps stay opaque with bounded content damage during drags and scrolls. */
+static void
+embed_scroll_damage_bounded(desktop_t *app)
+{
+    tiku_window_t *w;
+    tiku_rect_t content, dmg;
+    tiku_event_t ev;
+
+    printf("Embedded app press/move/release/wheel/key stay on bounded partial damage\n");
+    g_offer_embed_builtin = 1;
+    desktop_offer_builtins(app);
+    check(tiku_trk_builtin_shell_launch("embed-scroll") == 1,
+          "launched embedded scroll fixture");
+    w = tiku_workspace_focused(app->desk);
+    check(w != NULL && strcmp(w->title, "EmbedScroll") == 0,
+          "embedded scroll window is focused");
+    if (w == NULL) {
+        g_offer_embed_builtin = 0;
+        desktop_offer_builtins(NULL);
+        return;
+    }
+    content = tiku_window_content(w);
+    check(w->opaque == 1, "embedded window is marked opaque");
+
+    /* services->redraw() stays bounded to the window frame (dirty == 2). */
+    app->dirty = 0;
+    app->damage = (tiku_rect_t){ 0, 0, 0, 0 };
+    g_embed_scroll.svc->redraw(g_embed_scroll.svc->ctx, g_embed_scroll.win_id);
+    check(app->dirty == 2 &&
+          app->damage.x <= w->frame.x && app->damage.y <= w->frame.y &&
+          app->damage.x + app->damage.w >= w->frame.x + w->frame.w &&
+          app->damage.y + app->damage.h >= w->frame.y + w->frame.h,
+          "embed_svc_redraw damages window frame without full-screen refresh");
+
+    /* Press, drag-move, release, wheel, and key on focused embedded window must
+     * not force full-screen tiku_trk_damage_all() / TIKU_CACHE_REFRESH. */
+    app->dirty = 0;
+    ev = (tiku_event_t){
+        .type = TIKU_EVENT_POINTER_DOWN, .button = 1,
+        .x = content.x + 20, .y = content.y + 20
+    };
+    check(windows_press(app, &ev, &dmg) == 1, "embedded press is handled");
+    check(!tiku_trk_damage_is_all(dmg) && dmg.w == 0,
+          "focused embedded press does not force full-screen damage");
+
+    ev = (tiku_event_t){
+        .type = TIKU_EVENT_POINTER_MOVE,
+        .x = content.x + 20, .y = content.y + 44
+    };
+    check(windows_move(app, &ev, &dmg) == 1, "embedded drag move is handled");
+    check(!tiku_trk_damage_is_all(dmg) && dmg.w == 0,
+          "embedded drag move does not force full-screen damage");
+
+    ev = (tiku_event_t){
+        .type = TIKU_EVENT_POINTER_UP, .button = 1,
+        .x = content.x + 20, .y = content.y + 44
+    };
+    check(windows_release(app, &ev, &dmg) == 1, "embedded release is handled");
+    check(!tiku_trk_damage_is_all(dmg) && dmg.w == 0,
+          "embedded release does not force full-screen damage");
+
+    ev = (tiku_event_t){
+        .type = TIKU_EVENT_POINTER_DOWN, .button = 4,
+        .x = content.x + 20, .y = content.y + 20
+    };
+    check(windows_press(app, &ev, &dmg) == 1, "embedded wheel is handled");
+    check(!tiku_trk_damage_is_all(dmg) && dmg.w == 0,
+          "embedded wheel does not force full-screen damage");
+
+    app->dirty = 0;
+    ev = (tiku_event_t){ .type = TIKU_EVENT_KEY_DOWN, .key = TIKU_KEY_DOWN };
+    check(windows_key(app, &ev, &dmg) == 1, "embedded key is handled");
+    check(app->dirty == 0 && !tiku_trk_damage_is_all(dmg),
+          "embedded key does not force full-screen damage");
+
+    /* Sub-rectangle damage helper clips strictly inside client content. */
+    app->dirty = 0;
+    app->damage = (tiku_rect_t){ 0, 0, 0, 0 };
+    check(tiku_trk_builtin_shell_embed_damage("test.embed.scroll",
+              g_embed_scroll.win_id, (tiku_rect_t){ 8, 10, 120, 180 }) == 1,
+          "embed sub-rect damage succeeds");
+    check(app->dirty == 2 &&
+          app->damage.x == content.x + 8 && app->damage.y == content.y + 10 &&
+          app->damage.w == 120 && app->damage.h == 180,
+          "embed sub-rect damage bounds to exact content slice");
+
+    close_window(app, w);
+    g_offer_embed_builtin = 0;
+    desktop_offer_builtins(NULL);
+}
+
 int
 main(void)
 {
@@ -740,6 +889,7 @@ main(void)
     deskbar_autohide_tap(app);
     widget_mode_cycle(app);
     widget_body_drag_bounded(app);
+    embed_scroll_damage_bounded(app);
     for (i = 0; i < app->folder_count; i++) {
         tiku_trk_poseview_free(app->folders[i].view);
     }

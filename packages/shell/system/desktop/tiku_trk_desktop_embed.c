@@ -782,6 +782,52 @@ tiku_trk_builtin_shell_embed_raise(const char *descriptor_id)
 }
 
 int
+tiku_trk_builtin_shell_embed_damage(const char *descriptor_id,
+                                    uint32_t win_id, tiku_rect_t rect)
+{
+    desktop_t *app = builtin_desktop;
+
+    if (app == NULL || app->desk == NULL || descriptor_id == NULL ||
+        descriptor_id[0] == '\0' || win_id == 0u ||
+        rect.w <= 0 || rect.h <= 0) {
+        return 0;
+    }
+    for (int i = 0; i < TIKU_TRK_EMBED_MAX; i++) {
+        struct desktop_embed *slot = &app->embeds[i];
+
+        if (!slot->running || slot->descriptor == NULL ||
+            slot->descriptor->id == NULL ||
+            strcmp(slot->descriptor->id, descriptor_id) != 0) {
+            continue;
+        }
+        for (int j = 0; j < TIKU_TRK_EMBED_WINDOWS; j++) {
+            struct embed_win *ew = &slot->win[j];
+            tiku_rect_t c, r;
+
+            if (ew->window == NULL || ew->id != win_id) {
+                continue;
+            }
+            if (!ew->window->open || ew->window->minimized ||
+                ew->window->hidden) {
+                return 0;
+            }
+            c = tiku_window_content(ew->window);
+            r = tiku_rect_intersect(c, (tiku_rect_t){
+                c.x + rect.x, c.y + rect.y, rect.w, rect.h
+            });
+            if (r.w <= 0 || r.h <= 0) {
+                return 0;
+            }
+            tiku_workspace_cache_forget(app->desk, ew->window);
+            desktop_damage_rect(app, r);
+            return 1;
+        }
+        return 0;
+    }
+    return 0;
+}
+
+int
 tiku_trk_builtin_shell_focus_title(const char *title, int prefix)
 {
     desktop_t *app = builtin_desktop;
@@ -1184,6 +1230,7 @@ embed_open_window(void *ctx, const char *title, int w, int h,
     if (ew->window == NULL) {
         return 0;
     }
+    tiku_window_set_opaque(ew->window, 1);
     tiku_window_set_size_controls(ew->window, 0, 0);
     desktop_damage_all(app);
     return ew->id;
