@@ -740,7 +740,6 @@ typedef struct desktop {
     int                  theme_target;    /**< Deskbar selection pending presentation, or -1 */
     int                  theme_submitted; /**< the settings owner accepted the save */
     int                  widget_mode;     /**< 1 while desktop chrome and non-widget windows are hidden */
-    int                  widget_prev_theme; /**< theme active before entering widget mode */
     int                  widget_enter_pressed; /**< 1 while pointer is held on the lower-left Widgets pill */
     int                  widget_return_pressed; /**< 1 while pointer is held on the return pill */
     int                  widget_snap_pressed; /**< 1 while pointer is held on the snap pill */
@@ -1499,8 +1498,8 @@ void desktop_preview_theme(desktop_t *app, int mode);
 void desktop_save_theme(desktop_t *app);
 /** @brief Apply theme @p mode (0 light, 1 dark, 2 mono) immediately without modal alert. */
 void desktop_apply_theme_now(desktop_t *app, int mode);
-/** @brief Enter (@p enable != 0) or leave (0) widgets-only mode. */
-void desktop_set_widget_mode(desktop_t *app, int enable, int restore_theme);
+/** @brief Show widgets alone when @p enable is nonzero. Both views share the selected theme. */
+void desktop_set_widget_mode(desktop_t *app, int enable);
 /** @brief Snap open widgets into non-overlapping placement on screen. */
 void desktop_arrange_widgets(desktop_t *app);
 /** @brief Discrete lower-left pill rectangle that enters widgets-only mode. */

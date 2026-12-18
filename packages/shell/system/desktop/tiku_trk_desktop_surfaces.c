@@ -670,7 +670,7 @@ widget_enter_release(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
     }
     if (widget_enter_in(app, ev->x, ev->y) && app->theme_target < 0 &&
         !alert_model(app)->open) {
-        desktop_set_widget_mode(app, 1, -1);
+        desktop_set_widget_mode(app, 1);
         *damage = tiku_trk_damage_all();
     } else {
         *damage = tiku_inset(desktop_widget_enter_rect(app), -4);
@@ -737,7 +737,7 @@ widget_return_release(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
         return 0;
     }
     if (widget_return_in(app, ev->x, ev->y)) {
-        desktop_set_widget_mode(app, 0, -1);
+        desktop_set_widget_mode(app, 0);
         *damage = tiku_trk_damage_all();
     } else {
         *damage = tiku_inset(desktop_widget_return_rect(app), -4);
@@ -949,7 +949,7 @@ desktop_arrange_default_widgets(desktop_t *app)
 }
 
 void
-desktop_set_widget_mode(desktop_t *app, int enable, int restore_theme)
+desktop_set_widget_mode(desktop_t *app, int enable)
 {
     int i, n;
 
@@ -963,10 +963,8 @@ desktop_set_widget_mode(desktop_t *app, int enable, int restore_theme)
     desktop_widget_snap_clear(app);
     if (enable) {
         int widget_count = 0;
-        int cur_theme = tiku_trk_prefs_get(prefs_model(app), "DarkMode");
         tiku_window_t *fw;
 
-        app->widget_prev_theme = (cur_theme >= 0 && cur_theme <= 2) ? cur_theme : 0;
         app->widget_mode = 1;
         app->widget_enter_pressed = 0;
         app->widget_return_pressed = 0;
@@ -1017,12 +1015,7 @@ desktop_set_widget_mode(desktop_t *app, int enable, int restore_theme)
         if (fw != NULL) {
             tiku_workspace_deactivate(app->desk, fw);
         }
-        desktop_apply_theme_now(app, 1);
     } else {
-        int target_theme = (restore_theme >= 0 && restore_theme <= 2)
-                               ? restore_theme
-                               : app->widget_prev_theme;
-
         app->widget_mode = 0;
         app->widget_enter_pressed = 0;
         app->widget_return_pressed = 0;
@@ -1042,13 +1035,8 @@ desktop_set_widget_mode(desktop_t *app, int enable, int restore_theme)
             }
         }
         app->widget_hid_count = 0;
-        if (target_theme >= 0 && target_theme <= 2) {
-            desktop_apply_theme_now(app, target_theme);
-        } else {
-            tiku_workspace_cache_forget(app->desk, NULL);
-            desktop_damage_all(app);
-        }
     }
+    desktop_damage_all(app);
 }
 
 void

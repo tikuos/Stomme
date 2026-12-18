@@ -373,9 +373,24 @@ deskbar_autohide_tap(desktop_t *app)
     tiku_trk_deskbar_draw(app->deskbar, app->surf);
 }
 
-/** @brief Theme switch cycles Light/Dark/Mono; discrete lower-left Widgets pill
- *         enters Widgets-only mode; floating Snap pill arranges widgets and
- *         floating Desktop pill restores the prior theme. */
+/** @brief Check that a mode change redraws the view and keeps the selected theme. */
+static void
+check_widget_switch(desktop_t *app, int widgets, int theme)
+{
+    tiku_trk_builtin_shell_snapshot_t snap;
+    const tiku_theme_t *palette = tiku_theme();
+
+    app->dirty = 0;
+    check(tiku_trk_builtin_shell_set_widget_mode(widgets) == 1 &&
+          app->dirty && tiku_trk_builtin_shell_snapshot(&snap) == 1 &&
+          snap.widget_mode == widgets && snap.theme == theme &&
+          app->theme_mode == theme && tiku_theme() == palette &&
+          tiku_trk_prefs_get(prefs_model(app), "DarkMode") == theme,
+          widgets ? "opening Widgets keeps the selected theme"
+                  : "returning to Desktop keeps the selected theme");
+}
+
+/** @brief Exercise the theme switch and the Widgets, Snap and Desktop buttons. */
 static void
 widget_mode_cycle(desktop_t *app)
 {
@@ -464,9 +479,9 @@ widget_mode_cycle(desktop_t *app)
     desktop_pointer_up(app, &up, &lp);
     check(app->widget_mode == 1 && app->widget_enter_pressed == 0,
           "releasing lower-left Widgets button enters Widgets-only mode");
-    check(app->theme_mode == 1 &&
-          tiku_trk_prefs_get(prefs_model(app), "DarkMode") == 1,
-          "Widgets-only mode applies Dark palette");
+    check(app->theme_mode == 2 && tiku_theme() == tiku_theme_mono() &&
+          tiku_trk_prefs_get(prefs_model(app), "DarkMode") == 2,
+          "the Widgets button keeps Monochrome selected");
     check(app->desktop_view.hide_icons == 1,
           "Widgets-only mode hides desktop icons");
     check(w_app->hidden == 1 && w_prehid->hidden == 1 && w_widget->hidden == 0,
@@ -530,28 +545,25 @@ widget_mode_cycle(desktop_t *app)
     desktop_pointer_up(app, &up, &lp);
     check(app->widget_mode == 0 && app->widget_return_pressed == 0,
           "releasing Desktop pill exits Widgets-only mode");
-    check(app->theme_mode == 2 &&
+    check(app->theme_mode == 2 && tiku_theme() == tiku_theme_mono() &&
           tiku_trk_prefs_get(prefs_model(app), "DarkMode") == 2,
-          "returning to Desktop mode restores the previous theme");
+          "the Desktop button keeps Monochrome selected");
     check(app->desktop_view.hide_icons == 0,
           "returning to Desktop mode restores desktop icons");
     check(w_app->hidden == 0 && w_prehid->hidden == 1 && w_widget->hidden == 0,
           "returning restores only windows hidden by widget mode");
 
     /* Verify builtin shell bridge API for /surface/widget_mode. */
-    desktop_apply_theme_now(app, 0);
     desktop_offer_builtins(app);
-    {
-        tiku_trk_builtin_shell_snapshot_t snap;
-        check(tiku_trk_builtin_shell_set_widget_mode(1) == 1 &&
-              tiku_trk_builtin_shell_snapshot(&snap) == 1 &&
-              snap.widget_mode == 1 && snap.theme == 1,
-              "builtin shell bridge enters widget mode and updates snapshot");
-        check(tiku_trk_builtin_shell_set_widget_mode(0) == 1 &&
-              tiku_trk_builtin_shell_snapshot(&snap) == 1 &&
-              snap.widget_mode == 0 && snap.theme == 0,
-              "builtin shell bridge exits widget mode back to prior theme");
+    for (int theme = 0; theme <= 2; theme++) {
+        desktop_apply_theme_now(app, theme);
+        check_widget_switch(app, 1, theme);
+        check_widget_switch(app, 0, theme);
     }
+    check_widget_switch(app, 1, 2);
+    check(tiku_trk_builtin_shell_set_theme(0) == 1 && app->theme_mode == 0,
+          "Light can be selected while Widgets is open");
+    check_widget_switch(app, 0, 0);
     desktop_offer_builtins(NULL);
 
     tiku_workspace_close(app->desk, w_app);

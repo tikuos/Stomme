@@ -326,7 +326,7 @@ tiku_trk_builtin_shell_set_widget_mode(int enabled)
     if (app == NULL) {
         return 0;
     }
-    desktop_set_widget_mode(app, enabled != 0, -1);
+    desktop_set_widget_mode(app, enabled);
     return 1;
 }
 
