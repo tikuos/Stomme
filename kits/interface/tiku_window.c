@@ -943,6 +943,15 @@ draw_window_at(tiku_workspace_t *workspace, tiku_window_t *window,
     }
 }
 
+/** @brief Whether the opening animation offsets the window's drawn frame. */
+static int
+window_rising(const tiku_workspace_t *ws, const tiku_window_t *w)
+{
+    int64_t age = ws->now - w->opened_at;
+
+    return ws->now != 0 && w->opened_at != 0 && age >= 0 && age < RISE_US;
+}
+
 /**
  * @brief Draw @p window; one opened within RISE_US rises the last
  *        RISE_PX pixels into place as its shadow deepens.  Only the
@@ -952,10 +961,8 @@ static void
 draw_window(tiku_workspace_t *workspace, tiku_window_t *window,
             int active)
 {
-    int64_t age = workspace->now - window->opened_at;
-
-    if (workspace->now != 0 && window->opened_at != 0 &&
-        age >= 0 && age < RISE_US) {
+    if (window_rising(workspace, window)) {
+        int64_t age = workspace->now - window->opened_at;
         tiku_rect_t kept = window->frame;
         float t = ease_out((float)age / (float)RISE_US);
 
@@ -1010,11 +1017,10 @@ covering(const tiku_workspace_t *workspace, tiku_rect_t clip)
 {
     for (int i = workspace->count - 1; i >= 0; i--) {
         const tiku_window_t *w = &workspace->windows[workspace->order[i]];
-        int64_t age = workspace->now - w->opened_at;
         tiku_rect_t c;
 
         if (!w->open || w->minimized || w->hidden || !w->opaque) continue;
-        if (workspace->now != 0 && w->opened_at != 0 && age >= 0 && age < RISE_US) continue;
+        if (window_rising(workspace, w)) continue;
         c = tiku_window_content(w);
         if (clip.x >= c.x && clip.y >= c.y && clip.x + clip.w <= c.x + c.w &&
             clip.y + clip.h <= c.y + c.h) {
@@ -1024,10 +1030,52 @@ covering(const tiku_workspace_t *workspace, tiku_rect_t clip)
     return -1;
 }
 
+/** @brief Paint the desktop within the current clip. */
+static void
+draw_backdrop(tiku_workspace_t *ws)
+{
+    tiku_surface_t *s = ws->surface;
+
+    tiku_fill(s, (tiku_rect_t){0, 0, s->w, s->h}, TIKU_C_BACKDROP);
+    if (ws->backdrop) ws->backdrop(s, ws->backdrop_context);
+}
+
+/**
+ * @brief Leave the moving widget's opaque client for its cached blit.
+ * @note Its tab, border and shadow expose parts of the desktop. A window
+ *       still rising draws at an offset from its frame.
+ */
+static void
+draw_exposed_backdrop(tiku_workspace_t *ws)
+{
+    tiku_surface_t *s = ws->surface;
+    tiku_window_t *w = tiku_workspace_moving(ws);
+    tiku_rect_t bands[4], damage = s->damage, clip = s->clip, client;
+    int count;
+
+    if (!s->damage_active || !w || !w->open || !w->auto_hide_tab ||
+        !w->opaque || w->hidden || w->minimized || window_rising(ws, w)) {
+        draw_backdrop(ws);
+        return;
+    }
+    client = tiku_window_content(w);
+    if (!cached_client(ws, w, client, ws->track_window == ws->focused)) {
+        draw_backdrop(ws);
+        return;
+    }
+    count = exposed_bands(clip, client, bands);
+    for (int i = 0; i < count; i++) {
+        /* An icon may reset its clip while painting the desktop. */
+        tiku_clip_damage(s, &bands[i]);
+        draw_backdrop(ws);
+    }
+    tiku_clip_damage(s, &damage);
+    tiku_clip_set(s, clip);
+}
+
 void
 tiku_workspace_draw(tiku_workspace_t *workspace)
 {
-    tiku_rect_t all;
     int i, first;
 
     if (workspace == NULL || workspace->surface == NULL) { return; }
@@ -1041,15 +1089,9 @@ tiku_workspace_draw(tiku_workspace_t *workspace)
             workspace->cache_font_gen = fg;
         }
     }
-    all = (tiku_rect_t){ 0, 0, workspace->surface->w,
-                              workspace->surface->h };
     first = covering(workspace, workspace->surface->clip);
     if (first < 0) {
-        tiku_fill(workspace->surface, all, TIKU_C_BACKDROP);
-        if (workspace->backdrop != NULL) {
-            workspace->backdrop(workspace->surface,
-                                workspace->backdrop_context);
-        }
+        draw_exposed_backdrop(workspace);
         first = 0;
     }
     workspace->animating = 0;

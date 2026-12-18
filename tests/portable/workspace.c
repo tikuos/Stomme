@@ -25,6 +25,14 @@ static void overhang(tiku_window_t *w,tiku_surface_t *s,tiku_rect_t r,void *cont
     tiku_clip_set(s,(tiku_rect_t){r.x,r.y,10,10});tiku_clip_reset(s);
     tiku_fill(s,(tiku_rect_t){r.x,r.y+r.h-4,r.w,12},0x20c040);
 }
+/** @brief Count the desktop pixels exposed during a move. */
+static void backdrop(tiku_surface_t *s, void *context)
+{
+    int *area = context;
+    tiku_clip_reset(s);
+    *area += s->clip.w * s->clip.h;
+    tiku_fill(s, s->clip, 0x124a84);
+}
 /** @brief Count close notifications without changing workspace state. */
 static void destroy(tiku_window_t *w,void *context)
 { (void)w;(void)context;++destroyed; }
@@ -140,6 +148,28 @@ int main(void)
     tiku_workspace_cache_mode(ws,TIKU_CACHE_OFF);
     tiku_workspace_draw(ws);
     CHECK(!memcmp(reference,pixels,sizeof pixels));
+    /* The moving widget covers the middle of a partial repaint. */
+    int area = 0;
+    tiku_rect_t damage = { 6, 8, 288, 198 };
+    a->auto_hide_tab = 1;
+    tiku_window_set_opaque(a, 1);
+    tiku_workspace_set_backdrop(ws, backdrop, &area);
+    tiku_workspace_cache_mode(ws, TIKU_CACHE_REFRESH);
+    tiku_workspace_draw(ws);
+    CHECK(tiku_workspace_track(ws, 81, 60));
+    content = tiku_window_content(a);
+    tiku_clip_damage(&s, &damage);
+    tiku_workspace_cache_mode(ws, TIKU_CACHE_REUSE);
+    area = 0;
+    tiku_workspace_draw(ws);
+    CHECK(area == damage.w * damage.h - content.w * content.h);
+    CHECK(s.damage_active && !memcmp(&s.clip, &damage, sizeof damage));
+    memcpy(reference, pixels, sizeof pixels);
+    tiku_workspace_end_track(ws);
+    tiku_clip_damage(&s, NULL);
+    tiku_workspace_cache_mode(ws, TIKU_CACHE_OFF);
+    tiku_workspace_draw(ws);
+    CHECK(!memcmp(reference, pixels, sizeof pixels));
     tiku_workspace_deinit(ws);
     ws=tiku_workspace_init(storage.bytes,sizeof storage.bytes,&s,NULL);
     for(int i=0;i<TIKU_WINDOW_MAX;++i)CHECK(tiku_workspace_open(ws,"Window",(tiku_rect_t){0,0,180,90},NULL,NULL,NULL));
