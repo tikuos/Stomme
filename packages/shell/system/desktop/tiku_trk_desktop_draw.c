@@ -463,6 +463,7 @@ draw_frame(desktop_t *app, const tiku_rect_t *damage, int64_t started)
         tiku_trk_deskbar_draw(app->deskbar, app->surf);
         desktop_draw_widget_enter(app);
     }
+    desktop_draw_widget_snap_guides(app);
     if (tiku_workspace_animating(app->desk)) {
         /* The next frame damages only where the animation moves. */
         desktop_damage(app, tiku_workspace_motion(app->desk));
@@ -672,6 +673,95 @@ desktop_draw_widget_return(desktop_t *app)
         tiku_fill(s, (tiku_rect_t){ gx,     gy + 6, 5, 5 }, accent);
         tiku_fill(s, (tiku_rect_t){ gx + 6, gy + 6, 5, 5 }, accent);
         tiku_text_centered(s, bold, slabel, "Snap", TIKU_C_TEXT);
+    }
+}
+
+/** @brief Paint one vertical magnetic snap guide at @p x from @p y0 to @p y1. */
+static void
+draw_widget_snap_v(tiku_surface_t *s, int x, int y0, int y1, int kind,
+                   tiku_rgb_t col, tiku_rgb_t halo)
+{
+    int y;
+
+    if (y1 < y0) {
+        return;
+    }
+    if (kind == 3) {
+        for (y = y0; y <= y1; y += 8) {
+            int seg = (y + 4 <= y1) ? 5 : (y1 - y + 1);
+
+            tiku_vline(s, x + 1, y, seg, halo);
+            tiku_vline(s, x, y, seg, col);
+        }
+    } else {
+        tiku_vline(s, x + 1, y0, y1 - y0 + 1, halo);
+        tiku_vline(s, x, y0, y1 - y0 + 1, col);
+        if (kind == 1) {
+            tiku_hline(s, x - 3, y0, 7, col);
+            tiku_hline(s, x - 3, y1, 7, col);
+        }
+    }
+}
+
+/** @brief Paint one horizontal magnetic snap guide at @p y from @p x0 to @p x1. */
+static void
+draw_widget_snap_h(tiku_surface_t *s, int y, int x0, int x1, int kind,
+                   tiku_rgb_t col, tiku_rgb_t halo)
+{
+    int x;
+
+    if (x1 < x0) {
+        return;
+    }
+    if (kind == 3) {
+        for (x = x0; x <= x1; x += 8) {
+            int seg = (x + 4 <= x1) ? 5 : (x1 - x + 1);
+
+            tiku_hline(s, x, y + 1, seg, halo);
+            tiku_hline(s, x, y, seg, col);
+        }
+    } else {
+        tiku_hline(s, x0, y + 1, x1 - x0 + 1, halo);
+        tiku_hline(s, x0, y, x1 - x0 + 1, col);
+        if (kind == 1) {
+            tiku_vline(s, x0, y - 3, 7, col);
+            tiku_vline(s, x1, y - 3, 7, col);
+        }
+    }
+}
+
+void
+desktop_draw_widget_snap_guides(desktop_t *app)
+{
+    tiku_surface_t *s;
+    tiku_rgb_t col, halo;
+
+    if (app == NULL || app->surf == NULL || app->desk == NULL ||
+        app->wsnap.win == NULL || !app->wsnap.win->open ||
+        tiku_workspace_moving(app->desk) != app->wsnap.win) {
+        return;
+    }
+    if (app->wsnap.v_kind == 0 && app->wsnap.h_kind == 0) {
+        return;
+    }
+    s = app->surf;
+    if (tiku_theme_achromatic()) {
+        col = TIKU_RGB(0xff, 0xff, 0xff);
+        halo = TIKU_RGB(0x00, 0x00, 0x00);
+    } else if (tiku_theme_is_dark()) {
+        col = TIKU_RGB(0xff, 0xc8, 0x45);
+        halo = TIKU_RGB(0x0c, 0x10, 0x18);
+    } else {
+        col = TIKU_C_TAB;
+        halo = TIKU_RGB(0x16, 0x24, 0x36);
+    }
+    if (app->wsnap.v_kind != 0) {
+        draw_widget_snap_v(s, app->wsnap.vx, app->wsnap.vy0, app->wsnap.vy1,
+                           app->wsnap.v_kind, col, halo);
+    }
+    if (app->wsnap.h_kind != 0) {
+        draw_widget_snap_h(s, app->wsnap.hy, app->wsnap.hx0, app->wsnap.hx1,
+                           app->wsnap.h_kind, col, halo);
     }
 }
 

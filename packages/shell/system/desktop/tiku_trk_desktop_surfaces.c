@@ -960,6 +960,7 @@ desktop_set_widget_mode(desktop_t *app, int enable, int restore_theme)
     if (enable == app->widget_mode) {
         return;
     }
+    desktop_widget_snap_clear(app);
     if (enable) {
         int widget_count = 0;
         int cur_theme = tiku_trk_prefs_get(prefs_model(app), "DarkMode");
