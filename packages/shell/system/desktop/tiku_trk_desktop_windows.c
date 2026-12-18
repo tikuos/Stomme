@@ -257,6 +257,16 @@ widget_mark_damage(const desktop_t *app, tiku_rect_t damage)
     return damage;
 }
 
+extern int tiku_trk_builtin_widget_snap_on_release(void) __attribute__((weak));
+
+/** @brief Whether to show alignment marks and align the widget on release. */
+static int
+widget_snap_enabled(void)
+{
+    return !tiku_trk_builtin_widget_snap_on_release ||
+           tiku_trk_builtin_widget_snap_on_release();
+}
+
 /** @brief Preview the drop without changing the pointer-to-window offset. */
 static tiku_rect_t
 desktop_widget_snap_move(desktop_t *app, tiku_window_t *w, tiku_rect_t before)
@@ -269,7 +279,9 @@ desktop_widget_snap_move(desktop_t *app, tiku_window_t *w, tiku_rect_t before)
     desktop_widget_snap_clear(app);
     app->wsnap.win = w;
     app->wsnap.generation = w->generation;
-    (void)widget_drop_target(app, w, app->wsnap.marks);
+    if (widget_snap_enabled()) {
+        (void)widget_drop_target(app, w, app->wsnap.marks);
+    }
     return widget_mark_damage(app, damage);
 }
 
@@ -286,7 +298,9 @@ desktop_widget_snap_end(desktop_t *app, tiku_window_t *w, const tiku_event_t *ev
 
         /* The release may carry the final pointer sample. */
         (void)tiku_workspace_track(app->desk, ev->x, ev->y);
-        w->frame = widget_drop_target(app, w, NULL);
+        if (widget_snap_enabled()) {
+            w->frame = widget_drop_target(app, w, NULL);
+        }
         if (before.x != w->frame.x || before.y != w->frame.y) {
             damage = tiku_trk_damage_union(damage, before);
             damage = tiku_trk_damage_union(damage, w->frame);

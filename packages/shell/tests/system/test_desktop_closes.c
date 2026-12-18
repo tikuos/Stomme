@@ -25,6 +25,14 @@
 
 static int fails;
 
+static int snap_on_release = 1;
+
+/** @brief Read the product preference for the active test. */
+int tiku_trk_builtin_widget_snap_on_release(void)
+{
+    return snap_on_release;
+}
+
 /** @brief One result line; a failure counts. */
 static void
 check(int ok, const char *what)
@@ -1228,6 +1236,24 @@ widget_magnetic_drag_snap(desktop_t *app)
     (void)windows_release(app, &ev, &dmg);
     check(dragged->frame.x == 24 && dragged->frame.y == 72,
           "release twelve pixels from alignment leaves both axes free");
+
+    /* With alignment off, the final pointer sample still moves the card. */
+    snap_on_release = 0;
+    ev = (tiku_event_t){
+        .type = TIKU_EVENT_POINTER_DOWN, .button = 1, .x = 104, .y = 152
+    };
+    (void)windows_press(app, &ev, &dmg);
+    ev = (tiku_event_t){.type = TIKU_EVENT_POINTER_MOVE, .x = 96, .y = 97};
+    (void)windows_move(app, &ev, &dmg);
+    check(!app->wsnap.marks[0].w && !app->wsnap.marks[2].w,
+          "free placement hides both alignment previews");
+    ev = (tiku_event_t){
+        .type = TIKU_EVENT_POINTER_UP, .button = 1, .x = 98, .y = 99
+    };
+    (void)windows_release(app, &ev, &dmg);
+    check(dragged->frame.x == 18 && dragged->frame.y == 19,
+          "free placement follows the last sample inside the snap range");
+    snap_on_release = 1;
 
     /* Programmatic moves bypass magnetic snapping so session restore/Snap stay exact. */
     check(desktop_window_resource_perform(app, dragged, TIKU_TRK_WINDOW_MOVE,

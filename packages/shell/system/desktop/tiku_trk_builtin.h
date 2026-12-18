@@ -166,5 +166,8 @@ int tiku_trk_builtin_tray_hit(const char *id);
 /** @brief Optional product callback to arrange open desktop widgets into
  *         non-overlapping screen placement; returns nonzero if handled. */
 int tiku_trk_builtin_arrange_widgets(void);
+/** @brief Optional product preference for alignment guides and snapping on drop.
+ *  @return Nonzero to align nearby widgets. The shell defaults to enabled. */
+int tiku_trk_builtin_widget_snap_on_release(void);
 
 #endif /* TIKU_TRK_BUILTIN_H_ */
