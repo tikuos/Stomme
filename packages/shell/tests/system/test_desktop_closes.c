@@ -373,7 +373,7 @@ deskbar_autohide_tap(desktop_t *app)
     tiku_trk_deskbar_draw(app->deskbar, app->surf);
 }
 
-/** @brief Theme switch cycles Light/Dark/Mono; dedicated Deskbar Widgets button
+/** @brief Theme switch cycles Light/Dark/Mono; discrete lower-left Widgets pill
  *         enters Widgets-only mode; floating Snap pill arranges widgets and
  *         floating Desktop pill restores the prior theme. */
 static void
@@ -381,15 +381,14 @@ widget_mode_cycle(desktop_t *app)
 {
     tiku_window_t *w_app, *w_prehid, *w_widget, *w_widget2;
     tiku_trk_db_pick_t theme_pick = { .what = TIKU_TRK_DB_TOGGLE_DARK };
-    tiku_trk_db_pick_t widget_pick = { .what = TIKU_TRK_DB_WIDGET_MODE };
-    tiku_rect_t pill, snap_pill, bar;
+    tiku_rect_t enter_pill, pill, snap_pill, bar;
     tiku_event_t down, up;
     desktop_loop_t lp;
     int saved_lens = app->lens.used;
-    int px, py, painted = 0;
+    int px, py, painted = 0, enter_painted = 0;
     tiku_rgb_t bg;
 
-    printf("Widgets-only mode button, floating Snap pill, and Desktop return pill\n");
+    printf("Lower-left Widgets button, floating Snap pill, and Desktop return pill\n");
     memset(&lp, 0, sizeof lp);
     desktop_responders_attach(app);
     tiku_trk_deskbar_set_dock(app->deskbar, TIKU_TRK_DB_RIGHT_EXPANDED);
@@ -432,10 +431,39 @@ widget_mode_cycle(desktop_t *app)
           "theme switch past Monochrome cycles cleanly back to Light");
     desktop_apply_theme_now(app, 2);
 
-    /* Dedicated Deskbar Widgets button enters Widgets-only mode from any theme. */
-    deskbar_pick_dispatch(app, &widget_pick, 0, 0);
-    check(app->widget_mode == 1,
-          "dedicated Widgets button enters Widgets-only mode");
+    /* Discrete lower-left Widgets button renders in bottom-left and enters widget mode. */
+    bg = TIKU_C_BACKDROP;
+    tiku_fill(app->surf, (tiku_rect_t){ 0, 0, app->surf->w, app->surf->h }, bg);
+    app->surf->damage = (tiku_rect_t){ 0, 0, 0, 0 };
+    desktop_draw_widget_enter(app);
+    enter_pill = desktop_widget_enter_rect(app);
+    for (py = enter_pill.y; py < enter_pill.y + enter_pill.h && !enter_painted; py++) {
+        for (px = enter_pill.x; px < enter_pill.x + enter_pill.w; px++) {
+            if (app->surf->px[py * app->surf->w + px] != bg) {
+                enter_painted = 1;
+                break;
+            }
+        }
+    }
+    check(enter_painted && enter_pill.x == 12 &&
+          enter_pill.y + enter_pill.h == app->surf->h - 12,
+          "discrete lower-left Widgets button renders in bottom-left corner");
+
+    app->lens.used = 1;
+    down = (tiku_event_t){
+        .type = TIKU_EVENT_POINTER_DOWN, .button = 1,
+        .x = enter_pill.x + enter_pill.w / 2,
+        .y = enter_pill.y + enter_pill.h / 2, .time_us = 1000
+    };
+    up = down;
+    up.type = TIKU_EVENT_POINTER_UP;
+    up.time_us = 1020;
+    desktop_pointer_down(app, &down, &lp);
+    check(app->widget_enter_pressed == 1 && !app->lens.shown,
+          "tapping lower-left Widgets button presses directly without touch lens");
+    desktop_pointer_up(app, &up, &lp);
+    check(app->widget_mode == 1 && app->widget_enter_pressed == 0,
+          "releasing lower-left Widgets button enters Widgets-only mode");
     check(app->theme_mode == 1 &&
           tiku_trk_prefs_get(prefs_model(app), "DarkMode") == 1,
           "Widgets-only mode applies Dark palette");

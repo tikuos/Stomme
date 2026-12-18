@@ -42,15 +42,6 @@ db_status_row(void)
     return (h > SWITCH_H + 8) ? h : SWITCH_H + 8;
 }
 
-/** @brief Height of the Deskbar widget action button row on side docks. */
-int
-db_action_row(void)
-{
-    int h = tiku_font_plain()->height + 8;
-
-    return (h > 22) ? h : 22;
-}
-
 /** @brief Whether @p dock sits against the left screen edge. */
 static int
 dock_left(tiku_trk_db_dock_t dock)
@@ -81,16 +72,15 @@ db_tray_bottom(const tiku_trk_deskbar_t *db)
     return well.y + well.h + 2;
 }
 
-/** @brief Where the application list starts: below the tray strip, the
- *         widget action row, and its lower groove on side docks. */
+/** @brief Where the application list starts: below the tray strip and its
+ *         lower groove on side docks. */
 int
 db_list_y(const tiku_trk_deskbar_t *db)
 {
     if (!tiku_trk_deskbar_vertical(db->dock)) {
         return db->frame.y + 2;
     }
-    return db_tray_bottom(db) + TRAY_GROOVE + 2 + db_action_row() + 2 +
-           TRAY_GROOVE + 2;
+    return db_tray_bottom(db) + TRAY_GROOVE + 2;
 }
 
 /** @brief Alias for the tray's top coordinate. */
@@ -303,94 +293,10 @@ tiku_trk_deskbar_grip_rect(const tiku_trk_deskbar_t *db)
     };
 }
 
-tiku_rect_t
-tiku_trk_deskbar_snap_btn_rect(const tiku_trk_deskbar_t *db)
-{
-    tiku_rect_t none = { 0, 0, 0, 0 };
-
-    if (db == NULL || !tiku_trk_deskbar_shown(db)) {
-        return none;
-    }
-    if (tiku_trk_deskbar_vertical(db->dock)) {
-        int y = db_tray_bottom(db) + TRAY_GROOVE + 2;
-        int h = db_action_row();
-        int total_w = db->frame.w - 6;
-        int gap = 4;
-        int w1;
-
-        if (total_w < 32) {
-            return none;
-        }
-        w1 = (total_w - gap) * 58 / 100;
-        return (tiku_rect_t){ db->frame.x + 3 + w1 + gap, y,
-                              total_w - gap - w1, h };
-    }
-    {
-        tiku_rect_t well = db_tray_well_rect(db);
-        int h = (db->frame.h > 6) ? db->frame.h - 6 : 0;
-        int w = tiku_text_width(tiku_font_plain(), "Snap") + 14;
-        int x;
-
-        if (w < 42) {
-            w = 42;
-        }
-        x = well.x - 4 - w;
-        if (h <= 0 || x < db->frame.x + 2 + HLEAF_W + 4) {
-            return none;
-        }
-        return (tiku_rect_t){ x, db->frame.y + 3, w, h };
-    }
-}
-
-tiku_rect_t
-tiku_trk_deskbar_widget_btn_rect(const tiku_trk_deskbar_t *db)
-{
-    tiku_rect_t none = { 0, 0, 0, 0 };
-
-    if (db == NULL || !tiku_trk_deskbar_shown(db)) {
-        return none;
-    }
-    if (tiku_trk_deskbar_vertical(db->dock)) {
-        int y = db_tray_bottom(db) + TRAY_GROOVE + 2;
-        int h = db_action_row();
-        int total_w = db->frame.w - 6;
-        int gap = 4;
-
-        if (total_w < 32) {
-            return none;
-        }
-        return (tiku_rect_t){ db->frame.x + 3, y,
-                              (total_w - gap) * 58 / 100, h };
-    }
-    {
-        tiku_rect_t snap = tiku_trk_deskbar_snap_btn_rect(db);
-        int h = (db->frame.h > 6) ? db->frame.h - 6 : 0;
-        int w = tiku_text_width(tiku_font_plain(), "Widgets") + 14;
-        int x;
-
-        if (snap.w <= 0 || h <= 0) {
-            return none;
-        }
-        if (w < 58) {
-            w = 58;
-        }
-        x = snap.x - 4 - w;
-        if (x < db->frame.x + 2 + HLEAF_W + 4) {
-            return none;
-        }
-        return (tiku_rect_t){ x, db->frame.y + 3, w, h };
-    }
-}
-
 /** @brief Right boundary for horizontal-dock application buttons. */
 int
 db_hstrip_right(const tiku_trk_deskbar_t *db)
 {
-    tiku_rect_t wb = tiku_trk_deskbar_widget_btn_rect(db);
-
-    if (wb.w > 0) {
-        return wb.x - 4;
-    }
     return db_tray_well_rect(db).x - 4;
 }
 

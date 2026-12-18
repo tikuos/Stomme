@@ -606,6 +606,78 @@ info_hover_text(desktop_t *app, char *out, size_t max)
  */
 /* the floating return-to-Desktop toggle shown in widgets-only mode */
 
+/** @brief Whether (@p x, @p y) lands on the expanded touch target of the lower-left Widgets pill. */
+static int
+widget_enter_in(const desktop_t *app, int x, int y)
+{
+    tiku_rect_t r = tiku_inset(desktop_widget_enter_rect(app), -6);
+
+    return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+}
+
+static int
+widget_enter_hit(void *self, int x, int y)
+{
+    desktop_t *app = self;
+
+    if (app->widget_mode || app->popup != NULL || alert_model(app)->open ||
+        (app->deskbar != NULL && tiku_trk_deskbar_menu_open(app->deskbar))) {
+        return 0;
+    }
+    return widget_enter_in(app, x, y);
+}
+
+static int
+widget_enter_press(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
+{
+    desktop_t *app = self;
+
+    *damage = tiku_trk_damage_none();
+    if (app->widget_mode || ev->button != 1u) {
+        return 0;
+    }
+    app->widget_enter_pressed = 1;
+    *damage = tiku_inset(desktop_widget_enter_rect(app), -4);
+    return 1;
+}
+
+static int
+widget_enter_move(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
+{
+    desktop_t *app = self;
+
+    *damage = tiku_trk_damage_none();
+    if (app->widget_mode || !app->widget_enter_pressed) {
+        return 0;
+    }
+    if (!widget_enter_in(app, ev->x, ev->y)) {
+        app->widget_enter_pressed = 0;
+        *damage = tiku_inset(desktop_widget_enter_rect(app), -4);
+    }
+    return 1;
+}
+
+static int
+widget_enter_release(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
+{
+    desktop_t *app = self;
+    int was_pressed = app->widget_enter_pressed;
+
+    *damage = tiku_trk_damage_none();
+    app->widget_enter_pressed = 0;
+    if (app->widget_mode || !was_pressed) {
+        return 0;
+    }
+    if (widget_enter_in(app, ev->x, ev->y) && app->theme_target < 0 &&
+        !alert_model(app)->open) {
+        desktop_set_widget_mode(app, 1, -1);
+        *damage = tiku_trk_damage_all();
+    } else {
+        *damage = tiku_inset(desktop_widget_enter_rect(app), -4);
+    }
+    return 1;
+}
+
 /** @brief Whether (@p x, @p y) lands on the expanded touch target of the pill. */
 static int
 widget_return_in(const desktop_t *app, int x, int y)
@@ -895,6 +967,7 @@ desktop_set_widget_mode(desktop_t *app, int enable, int restore_theme)
 
         app->widget_prev_theme = (cur_theme >= 0 && cur_theme <= 2) ? cur_theme : 0;
         app->widget_mode = 1;
+        app->widget_enter_pressed = 0;
         app->widget_return_pressed = 0;
         app->widget_snap_pressed = 0;
         app->widget_hid_count = 0;
@@ -950,6 +1023,7 @@ desktop_set_widget_mode(desktop_t *app, int enable, int restore_theme)
                                : app->widget_prev_theme;
 
         app->widget_mode = 0;
+        app->widget_enter_pressed = 0;
         app->widget_return_pressed = 0;
         app->widget_snap_pressed = 0;
         tiku_trk_desktop_view_set_hide_icons(&app->desktop_view, 0);
@@ -986,6 +1060,11 @@ desktop_responders_attach(desktop_t *app)
     };
     app->spring_responder = (tiku_trk_responder_t){
         .name = "spring", .self = app, .move = spring_move
+    };
+    app->widget_enter_responder = (tiku_trk_responder_t){
+        .name = "widget-enter", .self = app, .hit = widget_enter_hit,
+        .press = widget_enter_press, .move = widget_enter_move,
+        .release = widget_enter_release
     };
     app->widget_return_responder = (tiku_trk_responder_t){
         .name = "widget-return", .self = app, .hit = widget_return_hit,
@@ -1031,6 +1110,8 @@ desktop_responders_attach(desktop_t *app)
     desktop_keys_attach(app);
     desktop_windows_attach(app);
     desktop_bar_attach(app);
+    (void)tiku_trk_responders_push(&app->responders,
+                                   &app->widget_enter_responder);
     (void)tiku_trk_responders_push(&app->responders,
                                    &app->widget_return_responder);
     (void)tiku_trk_responders_push(&app->responders,

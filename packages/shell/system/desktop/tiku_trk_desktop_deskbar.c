@@ -451,16 +451,6 @@ deskbar_pick_system(desktop_t *app, tiku_trk_db_pick_t *pick)
             desktop_save_theme(app);
         }
         break;
-    case TIKU_TRK_DB_WIDGET_MODE:
-        if (app->theme_target < 0 && !alert_model(app)->open) {
-            desktop_set_widget_mode(app, 1, -1);
-        }
-        break;
-    case TIKU_TRK_DB_SNAP_WIDGETS:
-        if (!alert_model(app)->open) {
-            desktop_arrange_widgets(app);
-        }
-        break;
     case TIKU_TRK_DB_TOGGLE_REPLICANTS:
         /* The bar has already flipped it; the setting is saved with the
          * rest of the Deskbar's. */

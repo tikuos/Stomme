@@ -145,32 +145,7 @@ main(void)
                                      sw.y + sw.h / 2, 0u, 1, 1, &pick) &&
               pick.what == TIKU_TRK_DB_TOGGLE_DARK, "DEV-002",
               "so does the strip along the top of the screen");
-        {
-            tiku_rect_t wb = tiku_trk_deskbar_widget_btn_rect(db);
-            tiku_rect_t sb = tiku_trk_deskbar_snap_btn_rect(db);
-            check(wb.w > 0 && sb.w > 0 && wb.x + wb.w < sb.x &&
-                  tiku_trk_deskbar_click(db, wb.x + wb.w / 2,
-                                         wb.y + wb.h / 2, 0u, 1, 1, &pick) &&
-                  pick.what == TIKU_TRK_DB_WIDGET_MODE &&
-                  tiku_trk_deskbar_click(db, sb.x + sb.w / 2,
-                                         sb.y + sb.h / 2, 0u, 1, 1, &pick) &&
-                  pick.what == TIKU_TRK_DB_SNAP_WIDGETS, "DEV-002",
-                  "horizontal dock exposes dedicated Widgets and Snap buttons");
-        }
         tiku_trk_deskbar_set_dock(db, TIKU_TRK_DB_RIGHT_EXPANDED);
-        tiku_trk_deskbar_draw(db, s);
-        {
-            tiku_rect_t wb = tiku_trk_deskbar_widget_btn_rect(db);
-            tiku_rect_t sb = tiku_trk_deskbar_snap_btn_rect(db);
-            check(wb.w > 0 && sb.w > 0 && wb.x + wb.w < sb.x &&
-                  tiku_trk_deskbar_click(db, wb.x + wb.w / 2,
-                                         wb.y + wb.h / 2, 0u, 1, 1, &pick) &&
-                  pick.what == TIKU_TRK_DB_WIDGET_MODE &&
-                  tiku_trk_deskbar_click(db, sb.x + sb.w / 2,
-                                         sb.y + sb.h / 2, 0u, 1, 1, &pick) &&
-                  pick.what == TIKU_TRK_DB_SNAP_WIDGETS, "DEV-002",
-                  "vertical dock exposes dedicated Widgets and Snap buttons");
-        }
     }
 
     printf("the global bar owns the top of the screen (DEV-003)\n");
@@ -816,9 +791,10 @@ main(void)
               "eight on a narrow screen shrink to the minimum and even "
               "that will not fit: the ends grow arrows");
         {
-            /* Wider than the app strip alone: the far end carries the theme
-             * switch plus the Widgets and Snap buttons. */
-            tiku_surface_t *mid = tiku_surface_new(952, 150,
+            /* 36 px wider than the strip alone: its far end belongs to
+             * the theme switch, and the breathing room this row measures
+             * excludes it. */
+            tiku_surface_t *mid = tiku_surface_new(836, 150,
                                               TIKU_C_BACKDROP);
 
             tiku_trk_deskbar_draw(db, mid);

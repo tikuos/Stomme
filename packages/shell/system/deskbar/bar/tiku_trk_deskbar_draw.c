@@ -169,36 +169,6 @@ tiku_trk_deskbar_leaf_button_rect(const tiku_trk_deskbar_t *db)
     return r;
 }
 
-/** @brief Whether (@p x, @p y) falls inside @p r. */
-static int
-rect_has(tiku_rect_t r, int x, int y)
-{
-    return r.w > 0 && r.h > 0 && x >= r.x && x < r.x + r.w &&
-           y >= r.y && y < r.y + r.h;
-}
-
-static void db_draw_groove(tiku_surface_t *s, int x, int y, int w);
-
-/** @brief Draw the Deskbar's dedicated Widgets Mode and Snap buttons. */
-static void
-db_draw_widget_actions(const tiku_trk_deskbar_t *db, tiku_surface_t *s)
-{
-    tiku_rect_t wb = tiku_trk_deskbar_widget_btn_rect(db);
-    tiku_rect_t sb = tiku_trk_deskbar_snap_btn_rect(db);
-
-    if (wb.w > 0 && wb.h > 0) {
-        tiku_ui_button(s, wb, "Widgets",
-                       db->widget_btn_hover ? TIKU_S_HOT : 0u);
-    }
-    if (sb.w > 0 && sb.h > 0) {
-        tiku_ui_button(s, sb, "Snap",
-                       db->snap_btn_hover ? TIKU_S_HOT : 0u);
-    }
-    if (tiku_trk_deskbar_vertical(db->dock) && wb.w > 0 && wb.h > 0) {
-        db_draw_groove(s, db->frame.x + 2, wb.y + wb.h + 2, db->frame.w - 4);
-    }
-}
-
 /** @brief Whether the last pointer position is over the shown button. */
 static int
 leaf_button_hovered(const tiku_trk_deskbar_t *db)
@@ -376,23 +346,6 @@ tiku_trk_deskbar_motion(tiku_trk_deskbar_t *db, int x, int y)
         hover_touch(db, tiku_trk_deskbar_leaf_button_rect(db));
         changed = 1;
     }
-    {
-        tiku_rect_t wb = tiku_trk_deskbar_widget_btn_rect(db);
-        tiku_rect_t sb = tiku_trk_deskbar_snap_btn_rect(db);
-        int wh = rect_has(wb, x, y);
-        int sh = rect_has(sb, x, y);
-
-        if (wh != db->widget_btn_hover) {
-            db->widget_btn_hover = wh;
-            hover_touch(db, wb);
-            changed = 1;
-        }
-        if (sh != db->snap_btn_hover) {
-            db->snap_btn_hover = sh;
-            hover_touch(db, sb);
-            changed = 1;
-        }
-    }
     rowh = font->height + 6;
     mrowh = db_menu_rowh(db);
     if (db->menu_open) {
@@ -474,19 +427,6 @@ tiku_trk_deskbar_motion(tiku_trk_deskbar_t *db, int x, int y)
         int tip_y = -1;
         /* A tray icon under the pointer takes the tip first. */
         changed |= tray_hover(db, x, y, tip, sizeof tip, &tip_y);
-        if (tip_y < 0 && !db->menu_open && db->win_menu_team < 0 &&
-            !db->clock_menu_open && !db->calendar_open) {
-            tiku_rect_t wb = tiku_trk_deskbar_widget_btn_rect(db);
-            tiku_rect_t sb = tiku_trk_deskbar_snap_btn_rect(db);
-
-            if (rect_has(wb, x, y)) {
-                snprintf(tip, sizeof tip, "Widget Mode");
-                tip_y = wb.y;
-            } else if (rect_has(sb, x, y)) {
-                snprintf(tip, sizeof tip, "Snap widgets into best placement");
-                tip_y = sb.y;
-            }
-        }
         {
             tiku_rect_t cl = db_clock_rect(db);
 
@@ -1152,7 +1092,6 @@ tiku_trk_deskbar_draw(tiku_trk_deskbar_t *db, tiku_surface_t *s)
     db_draw_tray(db, s, f, &y);
     db_draw_switch(db, s);
     db_draw_clock(db, s, f, &y);
-    db_draw_widget_actions(db, s);
 
     db_draw_mini(db, s, f);
     db_draw_teams(db, s, f, team_h, &y);

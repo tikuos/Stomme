@@ -105,8 +105,6 @@ struct tiku_trk_deskbar {
     int                  pointer_x;   /**< last pointer x; -1 when away   */
     int                  pointer_y;   /**< last pointer y; -1 when away   */
     int                  leaf_hover;  /**< pointer over the TikuOS button */
-    int                  widget_btn_hover; /**< pointer over Widgets button */
-    int                  snap_btn_hover;   /**< pointer over Snap button    */
     int                  scroll;      /**< first application row shown    */
     int                  overflow;    /**< the list ran past the tray     */
     int                  menu_open;     /**< the leaf menu is showing     */
@@ -211,7 +209,6 @@ void db_open_sub(tiku_trk_deskbar_t *db, int at);
 
 /* tiku_trk_deskbar_layout.c */
 int db_status_row(void);
-int db_action_row(void);
 int db_list_rows(const tiku_trk_deskbar_t *db);
 int db_list_y(const tiku_trk_deskbar_t *db);
 int db_tray_y(const tiku_trk_deskbar_t *db);

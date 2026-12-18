@@ -741,6 +741,7 @@ typedef struct desktop {
     int                  theme_submitted; /**< the settings owner accepted the save */
     int                  widget_mode;     /**< 1 while desktop chrome and non-widget windows are hidden */
     int                  widget_prev_theme; /**< theme active before entering widget mode */
+    int                  widget_enter_pressed; /**< 1 while pointer is held on the lower-left Widgets pill */
     int                  widget_return_pressed; /**< 1 while pointer is held on the return pill */
     int                  widget_snap_pressed; /**< 1 while pointer is held on the snap pill */
     uint32_t             widget_hid_ids[TIKU_WINDOW_MAX]; /**< generations hidden by widget mode */
@@ -929,6 +930,7 @@ typedef struct desktop {
     tiku_trk_responders_t responders;   /**< the surfaces that answer events for
                                          *   themselves, in z-order */
     tiku_trk_responder_t  bar_responder; /**< the Deskbar's entry */
+    tiku_trk_responder_t  widget_enter_responder; /**< lower-left Widgets pill on desktop */
     tiku_trk_responder_t  widget_return_responder; /**< return pill in widget mode */
     tiku_trk_responder_t  widget_snap_responder; /**< snap pill in widget mode */
     desktop_bar_t         bar;          /**< the Deskbar responder's state
@@ -1486,6 +1488,10 @@ void desktop_apply_theme_now(desktop_t *app, int mode);
 void desktop_set_widget_mode(desktop_t *app, int enable, int restore_theme);
 /** @brief Snap open widgets into non-overlapping placement on screen. */
 void desktop_arrange_widgets(desktop_t *app);
+/** @brief Discrete lower-left pill rectangle that enters widgets-only mode. */
+tiku_rect_t desktop_widget_enter_rect(const desktop_t *app);
+/** @brief Paint the discrete lower-left Widgets button on the normal desktop. */
+void desktop_draw_widget_enter(desktop_t *app);
 /** @brief Floating return-to-Desktop pill rectangle in widgets-only mode. */
 tiku_rect_t desktop_widget_return_rect(const desktop_t *app);
 /** @brief Floating Snap-layout pill rectangle in widgets-only mode. */

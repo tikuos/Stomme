@@ -78,25 +78,6 @@ tiku_trk_deskbar_click(tiku_trk_deskbar_t *db, int x, int y, unsigned mods,
             return 1;
         }
     }
-    {
-        tiku_rect_t wb = tiku_trk_deskbar_widget_btn_rect(db);
-        tiku_rect_t sb = tiku_trk_deskbar_snap_btn_rect(db);
-
-        if (wb.w > 0 && x >= wb.x && x < wb.x + wb.w &&
-            y >= wb.y && y < wb.y + wb.h) {
-            if (!secondary) {
-                pick->what = TIKU_TRK_DB_WIDGET_MODE;
-            }
-            return 1;
-        }
-        if (sb.w > 0 && x >= sb.x && x < sb.x + sb.w &&
-            y >= sb.y && y < sb.y + sb.h) {
-            if (!secondary) {
-                pick->what = TIKU_TRK_DB_SNAP_WIDGETS;
-            }
-            return 1;
-        }
-    }
     if (!tiku_trk_deskbar_vertical(db->dock)) {
         tiku_rect_t sw = tiku_trk_deskbar_switch_rect(db);
         tiku_rect_t cl = db_clock_rect(db);

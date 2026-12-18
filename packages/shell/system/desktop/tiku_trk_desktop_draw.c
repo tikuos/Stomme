@@ -287,8 +287,8 @@ desktop_scope_begin(desktop_t *app, desktop_scope_t *scope)
     const void *edited[] = { app->folder_edit.rename_folder };
     int overlays[] = { app->folder_edit.renaming, app->finding,
                        app->qdrag_on, app->gbar_on, app->shot_pending,
-                       app->widget_mode, app->widget_return_pressed,
-                       app->widget_snap_pressed,
+                       app->widget_mode, app->widget_enter_pressed,
+                       app->widget_return_pressed, app->widget_snap_pressed,
                        alert_model(app)->open,
                        tiku_trk_drag_active(&app->drag),
                        tiku_trk_titleview_tracking(&app->tstrip),
@@ -433,9 +433,11 @@ draw_frame(desktop_t *app, const tiku_rect_t *damage, int64_t started)
          * cover it; the drawing order is the z-order (DB-052). */
         tiku_trk_deskbar_draw(app->deskbar, app->surf);
         tiku_workspace_draw(app->desk);
+        desktop_draw_widget_enter(app);
     } else {
         tiku_workspace_draw(app->desk);
         tiku_trk_deskbar_draw(app->deskbar, app->surf);
+        desktop_draw_widget_enter(app);
     }
     if (tiku_workspace_animating(app->desk)) {
         /* The next frame damages only where the animation moves. */
@@ -459,6 +461,86 @@ draw_frame(desktop_t *app, const tiku_rect_t *damage, int64_t started)
     desktop_keyboard_paint(app);
 #endif
     tiku_clip_damage(app->surf, NULL);
+}
+
+tiku_rect_t
+desktop_widget_enter_rect(const desktop_t *app)
+{
+    int tw = tiku_text_width(tiku_font_plain(), "Widgets");
+    int w = tw + 30;
+    int h = 24;
+    int sw = (app != NULL && app->surf != NULL) ? app->surf->w : DESK_W;
+    int sh = (app != NULL && app->surf != NULL) ? app->surf->h : DESK_H;
+    int x = 12;
+    int y = sh - h - 12;
+
+    if (w < 80) {
+        w = 80;
+    }
+    if (app != NULL && app->deskbar != NULL &&
+        tiku_trk_deskbar_shown(app->deskbar)) {
+        tiku_rect_t bar = tiku_trk_deskbar_frame(app->deskbar);
+
+        if (bar.w > bar.h && bar.y > sh / 2 && bar.y - h - 10 < y) {
+            y = bar.y - h - 10;
+        } else if (bar.h > bar.w && bar.x < sw / 2 &&
+                   bar.y + bar.h > y - 4 && bar.x + bar.w + 12 > x) {
+            x = bar.x + bar.w + 12;
+        }
+    }
+    if (y < 12) {
+        y = 12;
+    }
+    return (tiku_rect_t){ x, y, w, h };
+}
+
+void
+desktop_draw_widget_enter(desktop_t *app)
+{
+    tiku_surface_t *s;
+    tiku_rect_t pill, label_box;
+    const tiku_font_t *plain;
+    tiku_rgb_t bg, border, ink, glyph;
+    int gx, gy;
+
+    if (app == NULL || app->widget_mode || app->surf == NULL) {
+        return;
+    }
+    s = app->surf;
+    pill = desktop_widget_enter_rect(app);
+    if (s->damage.w > 0 && s->damage.h > 0 &&
+        (pill.x + pill.w + 2 <= s->damage.x ||
+         pill.y + pill.h + 2 <= s->damage.y ||
+         pill.x - 1 >= s->damage.x + s->damage.w ||
+         pill.y - 1 >= s->damage.y + s->damage.h)) {
+        return;
+    }
+    plain = tiku_font_plain();
+    bg = app->widget_enter_pressed
+             ? tiku_tint(TIKU_C_PANEL, 0.86f)
+             : TIKU_C_PANEL;
+    border = tiku_tint(TIKU_C_PANEL, 1.34f);
+    ink = app->widget_enter_pressed
+              ? TIKU_C_TEXT
+              : tiku_dim(TIKU_C_TEXT, TIKU_C_PANEL);
+    glyph = app->widget_enter_pressed
+                ? (tiku_theme_achromatic() ? tiku_grey(TIKU_C_SELECT) : TIKU_C_SELECT)
+                : ink;
+
+    tiku_fill_round(s, pill, 5, TIKU_CORNER_ALL, bg);
+    tiku_frame_round(s, pill, 5, TIKU_CORNER_ALL, border);
+
+    /* Discrete 2x2 tile icon beside the label. */
+    gx = pill.x + 8;
+    gy = pill.y + (pill.h - 9) / 2;
+    tiku_fill(s, (tiku_rect_t){ gx,     gy,     4, 4 }, glyph);
+    tiku_fill(s, (tiku_rect_t){ gx + 5, gy,     4, 4 }, glyph);
+    tiku_fill(s, (tiku_rect_t){ gx,     gy + 5, 4, 4 }, glyph);
+    tiku_fill(s, (tiku_rect_t){ gx + 5, gy + 5, 4, 4 }, glyph);
+
+    label_box = (tiku_rect_t){ gx + 12, pill.y,
+                               pill.x + pill.w - (gx + 16), pill.h };
+    tiku_text_centered(s, plain, label_box, "Widgets", ink);
 }
 
 tiku_rect_t
