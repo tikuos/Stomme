@@ -808,6 +808,12 @@ void desktop_turn_begin(desktop_t *app, const desktop_options_t *o,
          * baseline and does not run. */
         static int64_t command_stamp;
         static int command_primed;
+#if TIKU_SHELL_POLL_SCALE > 1
+        static int64_t command_next_us;
+        int64_t cmd_now = tiku_trk_now();
+        if (!command_primed || cmd_now >= command_next_us) {
+            command_next_us = cmd_now + 250000;
+#endif
         struct stat cst;
         char cpath[TIKU_PATH_MAX];
         const char *chome = getenv("HOME");
@@ -828,6 +834,9 @@ void desktop_turn_begin(desktop_t *app, const desktop_options_t *o,
             }
         }
         command_primed = 1;
+#if TIKU_SHELL_POLL_SCALE > 1
+        }
+#endif
     }
     if (tiku_remote_poll(&app->remote) & TIKU_REMOTE_CHANGED) {
         desktop_damage_all(app);

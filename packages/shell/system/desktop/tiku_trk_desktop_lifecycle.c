@@ -41,6 +41,7 @@ static void record_settings_changed(void *context)
     tiku_trk_deskbar_apply_settings(app->deskbar,
                                     &app->deskbar_prefs_window.model.value);
     tiku_trk_fontprefs_apply(&app->fonts_window.model);
+    tiku_workspace_cache_forget(app->desk, NULL);
     desktop_damage_all(app);
 }
 

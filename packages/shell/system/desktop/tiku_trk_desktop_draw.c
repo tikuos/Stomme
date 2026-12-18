@@ -165,6 +165,7 @@ follow_font(desktop_t *app)
      * height from folder_render when it draws, after this runs.
      */
     tiku_trk_select_window_refit(&app->select_window);
+    tiku_workspace_cache_forget(app->desk, NULL);
     desktop_damage_all(app);
 }
 
@@ -320,6 +321,29 @@ desktop_scope_begin(desktop_t *app, desktop_scope_t *scope)
         overlays, sizeof overlays), app->status, strlen(app->status));
 }
 
+/**
+ * @brief Add @p rect to @p damage, deferring it to the next frame when their
+ *        union would exceed twice their combined area.
+ */
+static tiku_rect_t
+scope_add_rect(desktop_t *app, tiku_rect_t damage, tiku_rect_t rect)
+{
+    tiku_rect_t joined;
+
+    if (tiku_trk_damage_is_none(rect) || tiku_trk_damage_is_all(damage)) {
+        return damage;
+    }
+    if (tiku_trk_damage_is_none(damage)) {
+        return rect;
+    }
+    joined = tiku_rect_union(damage, rect);
+    if (rect_area(joined) > 2 * (rect_area(damage) + rect_area(rect))) {
+        desktop_damage_later(app, rect);
+        return damage;
+    }
+    return joined;
+}
+
 tiku_rect_t
 desktop_scope_bound(desktop_t *app, const desktop_scope_t *before,
                     tiku_window_t *own, tiku_rect_t also, int menus)
@@ -370,17 +394,17 @@ desktop_scope_bound(desktop_t *app, const desktop_scope_t *before,
         }
     }
     if (now.focused != before->focused) {
-        if (before->focused != NULL) {
-            damage = tiku_trk_damage_union(damage, before->focused->frame);
-        }
         if (now.focused != NULL) {
-            damage = tiku_trk_damage_union(damage, now.focused->frame);
+            damage = scope_add_rect(app, damage, now.focused->frame);
+        }
+        if (before->focused != NULL) {
+            damage = scope_add_rect(app, damage, before->focused->frame);
         }
         if (!app->widget_mode) {
-            damage = tiku_trk_damage_union(damage,
-                                           tiku_trk_deskbar_frame(app->deskbar));
+            damage = scope_add_rect(app, damage,
+                                    tiku_trk_deskbar_frame(app->deskbar));
             if (app->gbar_on == 1) {
-                damage = tiku_trk_damage_union(damage, global_bar_rect(app));
+                damage = scope_add_rect(app, damage, global_bar_rect(app));
             }
         }
     }

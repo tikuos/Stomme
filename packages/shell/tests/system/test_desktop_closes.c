@@ -866,6 +866,117 @@ embed_scroll_damage_bounded(desktop_t *app)
     desktop_offer_builtins(NULL);
 }
 
+/** @brief Count widget content draws for cache-retention verification. */
+static void
+test_widget_count_draw(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
+                       void *ctx)
+{
+    int *draws = ctx;
+
+    (void)w;
+    if (draws != NULL) (*draws)++;
+    tiku_fill(s, r, TIKU_C_PANEL);
+}
+
+/** @brief Minimal event handler so a test floating widget accepts presses. */
+static int
+test_widget_noop_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
+{
+    (void)w;
+    (void)ev;
+    (void)ctx;
+    return 1;
+}
+
+/**
+ * @brief Floating widget caches stay warm across full-frame refreshes and
+ *        focus toggles, invalidate on theme/font changes, and bound damage
+ *        when focusing or unfocusing away from the Deskbar.
+ */
+static void
+widget_cache_and_focus_bounded(desktop_t *app)
+{
+    tiku_window_t *w;
+    tiku_rect_t dmg;
+    tiku_event_t ev;
+    int draws = 0;
+
+    printf("Floating widget cache retention and bounded focus damage\n");
+    tiku_trk_deskbar_set_dock(app->deskbar, TIKU_TRK_DB_RIGHT_EXPANDED);
+    tiku_trk_deskbar_draw(app->deskbar, app->surf);
+    w = tiku_workspace_open(app->desk, "CacheWidget",
+                            (tiku_rect_t){ 20, 60, 200, 140 },
+                            test_widget_count_draw, &draws, NULL);
+    check(w != NULL, "opened cached floating widget");
+    if (w == NULL) return;
+    w->auto_hide_tab = 1;
+    tiku_window_set_opaque(w, 1);
+    tiku_window_set_handlers(w, test_widget_noop_event, NULL, NULL);
+    tiku_workspace_activate(app->desk, w);
+
+    /* Initial full frame populates the cache. */
+    tiku_workspace_cache_mode(app->desk, TIKU_CACHE_REFRESH);
+    tiku_workspace_draw(app->desk);
+    check(draws == 1, "first full frame draws widget once");
+
+    /* Subsequent full-frame refresh reuses the floating widget's cache. */
+    tiku_workspace_cache_mode(app->desk, TIKU_CACHE_REFRESH);
+    tiku_workspace_draw(app->desk);
+    check(draws == 1, "TIKU_CACHE_REFRESH reuses floating widget cache");
+
+    /* Deactivating the widget keeps its cache and bounds damage. */
+#if TIKU_SHELL_NOTE_TABS
+    app->damage_next = (tiku_rect_t){ 0, 0, 0, 0 };
+    ev = (tiku_event_t){
+        .type = TIKU_EVENT_POINTER_DOWN, .button = 1, .x = 400, .y = 300
+    };
+    check(windows_press(app, &ev, &dmg) == 0, "background tap passes through");
+    check(!tiku_trk_damage_is_all(dmg) &&
+          dmg.x == w->frame.x && dmg.y == w->frame.y &&
+          dmg.w == w->frame.w && dmg.h == w->frame.h,
+          "unfocusing floating widget bounds damage to widget frame");
+    check(app->damage_next.w > 0, "unfocusing defers Deskbar repaint");
+#else
+    tiku_workspace_deactivate(app->desk, w);
+#endif
+
+    /* Drawing unfocused reuses cached client pixels without redrawing. */
+    tiku_workspace_cache_mode(app->desk, TIKU_CACHE_REUSE);
+    tiku_workspace_draw(app->desk);
+    check(draws == 1, "focus deactivation reuses floating widget cache");
+
+    /* Focusing left-side widget splits right-side Deskbar into damage_next. */
+    app->dirty = 0;
+    app->damage_next = (tiku_rect_t){ 0, 0, 0, 0 };
+    ev = (tiku_event_t){
+        .type = TIKU_EVENT_POINTER_DOWN, .button = 1, .x = 80, .y = 120
+    };
+    check(windows_press(app, &ev, &dmg) == 1, "refocusing widget is handled");
+    check(!tiku_trk_damage_is_all(dmg) && dmg.w < app->surf->w / 2,
+          "focusing left-side widget does not stretch damage to right Deskbar");
+    check(app->damage_next.w > 0,
+          "focusing left-side widget schedules Deskbar in damage_next");
+    app->prefs_track = NULL;
+
+    /* Theme switch invalidates the cached floating widget automatically. */
+    tiku_theme_set(tiku_theme_dark());
+    tiku_workspace_cache_mode(app->desk, TIKU_CACHE_REFRESH);
+    tiku_workspace_draw(app->desk);
+    check(draws == 2, "theme change invalidates floating widget cache");
+    tiku_theme_set(NULL);
+    tiku_workspace_cache_mode(app->desk, TIKU_CACHE_REFRESH);
+    tiku_workspace_draw(app->desk);
+    check(draws == 3, "restoring theme invalidates floating widget cache");
+
+    /* Explicit cache forget forces a single redraw. */
+    tiku_workspace_cache_forget(app->desk, w);
+    tiku_workspace_cache_mode(app->desk, TIKU_CACHE_REUSE);
+    tiku_workspace_draw(app->desk);
+    check(draws == 4, "explicit cache forget redraws floating widget");
+
+    tiku_workspace_close(app->desk, w);
+}
+
 int
 main(void)
 {
@@ -971,6 +1082,7 @@ main(void)
     widget_mode_cycle(app);
     widget_body_drag_bounded(app);
     embed_scroll_damage_bounded(app);
+    widget_cache_and_focus_bounded(app);
     for (i = 0; i < app->folder_count; i++) {
         tiku_trk_poseview_free(app->folders[i].view);
     }

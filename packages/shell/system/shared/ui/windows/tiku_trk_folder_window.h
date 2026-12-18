@@ -173,6 +173,7 @@ struct tiku_trk_folder_window {
     tiku_rgb_t            *bg_rgb;         /* owns the opaque picture's pixels */
     char                       bg_shown[TIKU_PATH_MAX]; /* its file */
     tiku_trk_bg_t bg_applied; /**< background used by the last image draw */
+    int                        bg_cached;  /* 0: uncached, 1: picture, -1: none */
     int                        bg_drawn;   /* labels need a halo over it */
     /* The rows' or icons' pixels, kept between frames and blitted to the
      * frame whole, since the shell redraws the screen from the backdrop

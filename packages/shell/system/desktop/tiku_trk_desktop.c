@@ -109,6 +109,7 @@ sync_folder_preferences(desktop_t *app)
             if (desk != NULL) {
                 tiku_trk_folder_window_forget(desk);
             }
+            tiku_workspace_cache_forget(app->desk, NULL);
             desktop_damage_all(app);
         }
     }

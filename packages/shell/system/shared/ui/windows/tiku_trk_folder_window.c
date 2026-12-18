@@ -336,6 +336,7 @@ tiku_trk_folder_window_free_background(tiku_trk_folder_window_t *folder)
     folder->bg_rgb = NULL;
     tiku_image_free(&folder->bg_image);
     folder->bg_shown[0] = '\0';
+    folder->bg_cached = 0;
 }
 
 /** @brief Transfer an opaque image's allocation into the native RGB cache. */
@@ -361,32 +362,45 @@ tiku_trk_folder_window_draw_background(tiku_trk_folder_window_t *folder,
     tiku_trk_bg_t bg;
     int i, dx, dy, dw, dh;
 
-    /* The picture record is in the backend's store, with the folder's
-     * other per-node state. */
-    if (render == NULL || render->backend == NULL ||
-        render->backend->ops->state_store == NULL) {
+    /* Reuse the cached background record until tiku_trk_folder_window_forget()
+     * clears it, avoiding a state-store read and parse on every frame. */
+    if (folder->bg_cached < 0) {
         return 0;
     }
-    store = render->backend->ops->state_store(render->backend);
-    if (store == NULL) {
-        return 0;
-    }
-    /* A record that keeps only a layout mode draws no picture, so the
-     * template's picture applies as it does to a node with no record. */
-    if (!tiku_trk_bg_load_picture(store, folder->path, &bg) &&
-        !tiku_trk_bg_load_picture(store, TIKU_TRK_BG_TEMPLATE_NODE, &bg)) {
-        return 0;
-    }
-    if (strcmp(bg.path, folder->bg_shown) != 0) {
-        tiku_trk_folder_window_free_background(folder);
-        if (tiku_image_load(bg.path, &folder->bg_image) !=
-            TIKU_IMG_OK) {
+    if (folder->bg_cached > 0) {
+        bg = folder->bg_applied;
+    } else {
+        /* The picture record is in the backend's store, with the folder's
+         * other per-node state. */
+        if (render == NULL || render->backend == NULL ||
+            render->backend->ops->state_store == NULL) {
             return 0;
         }
-        prepare_background(folder);
-        snprintf(folder->bg_shown, sizeof folder->bg_shown, "%s", bg.path);
+        store = render->backend->ops->state_store(render->backend);
+        if (store == NULL) {
+            return 0;
+        }
+        /* A record that keeps only a layout mode draws no picture, so the
+         * template's picture applies as it does to a node with no record. */
+        if (!tiku_trk_bg_load_picture(store, folder->path, &bg) &&
+            !tiku_trk_bg_load_picture(store, TIKU_TRK_BG_TEMPLATE_NODE, &bg)) {
+            tiku_trk_folder_window_free_background(folder);
+            folder->bg_cached = -1;
+            return 0;
+        }
+        if (strcmp(bg.path, folder->bg_shown) != 0) {
+            tiku_trk_folder_window_free_background(folder);
+            if (tiku_image_load(bg.path, &folder->bg_image) !=
+                TIKU_IMG_OK) {
+                folder->bg_cached = -1;
+                return 0;
+            }
+            prepare_background(folder);
+            snprintf(folder->bg_shown, sizeof folder->bg_shown, "%s", bg.path);
+        }
+        folder->bg_applied = bg;
+        folder->bg_cached = 1;
     }
-    folder->bg_applied = bg;
     for (i = 0; tiku_trk_bg_place(&bg, content.w, content.h,
                                   folder->bg_image.w, folder->bg_image.h,
                                   i, &dx, &dy, &dw, &dh); i++) {
@@ -1049,6 +1063,7 @@ tiku_trk_folder_window_forget(tiku_trk_folder_window_t *folder)
         folder->kept.w = 0;
         folder->kept.h = 0;
         folder->kept_ready = 0;
+        folder->bg_cached = 0;
     }
 }
 

@@ -233,10 +233,17 @@ tiku_trk_builtin_shell_snapshot(tiku_trk_builtin_shell_snapshot_t *out)
     out->font_size = tiku_font_size();
     {
         static tiku_trk_fontprefs_offer_t offer;
+        static int offer_primed;
+        static unsigned offer_gen;
+        unsigned cur_gen = tiku_font_generation();
         int chosen;
         size_t pos = 0u;
 
-        (void)tiku_trk_fontprefs_offer(&offer);
+        if (!offer_primed || cur_gen != offer_gen) {
+            (void)tiku_trk_fontprefs_offer(&offer);
+            offer_gen = cur_gen;
+            offer_primed = 1;
+        }
         chosen = tiku_trk_fontprefs_chosen(&app->fonts_window.model, &offer);
         if (chosen >= 0 && chosen < offer.count) {
             snprintf(out->font_family, sizeof out->font_family, "%s",
@@ -702,16 +709,21 @@ tiku_trk_builtin_shell_trayicon_set(const char *id, const char *icon,
                                     const char *text, const char *tip)
 {
     desktop_t *app = builtin_desktop;
+    tiku_rect_t before;
     int rc;
 
     if (app == NULL || app->deskbar == NULL) {
         return 0;
     }
+    before = tiku_trk_deskbar_frame(app->deskbar);
     rc = tiku_trk_deskbar_trayicon_set(app->deskbar,
                                        TIKU_TRK_DB_TRAY_OWNER_SHELL,
                                        id, icon, text, tip);
     if (rc > 0) {
-        desktop_damage_all(app);
+        if (!app->widget_mode) {
+            desktop_damage(app, tiku_rect_union(before,
+                                                tiku_trk_deskbar_frame(app->deskbar)));
+        }
         return 1;
     }
     return 0;
@@ -721,13 +733,18 @@ int
 tiku_trk_builtin_shell_trayicon_remove(const char *id)
 {
     desktop_t *app = builtin_desktop;
+    tiku_rect_t before;
 
     if (app == NULL || app->deskbar == NULL) {
         return 0;
     }
+    before = tiku_trk_deskbar_frame(app->deskbar);
     if (tiku_trk_deskbar_trayicon_remove(app->deskbar,
                                          TIKU_TRK_DB_TRAY_OWNER_SHELL, id)) {
-        desktop_damage_all(app);
+        if (!app->widget_mode) {
+            desktop_damage(app, tiku_rect_union(before,
+                                                tiku_trk_deskbar_frame(app->deskbar)));
+        }
         return 1;
     }
     return 0;

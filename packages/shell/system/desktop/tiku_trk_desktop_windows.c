@@ -480,7 +480,13 @@ windows_press(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
         tiku_window_t *focused = tiku_workspace_focused(app->desk);
         if (ev->button == 1 && focused && focused->auto_hide_tab) {
             tiku_workspace_deactivate(app->desk, focused);
-            *damage = tiku_trk_damage_all();
+            *damage = focused->frame;
+            if (!app->widget_mode) {
+                desktop_damage_later(app, tiku_trk_deskbar_frame(app->deskbar));
+                if (app->gbar_on == 1) {
+                    desktop_damage_later(app, global_bar_rect(app));
+                }
+            }
         }
 #endif
 
@@ -567,15 +573,18 @@ windows_press(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
         return 1;
     }
     if (tiku_remote_owner(&app->remote, w) != NULL) {
+        desktop_scope_t scope;
         tiku_event_t rev = *ev;
         tiku_rect_t rc = tiku_window_content(w);
 
+        desktop_scope_begin(app, &scope);
         tiku_workspace_activate(app->desk, w);
         rev.x -= rc.x;
         rev.y -= rc.y;
         tiku_remote_event(&app->remote, w, &rev);
         app->remote_press = w;
-        *damage = tiku_trk_damage_all();
+        *damage = desktop_scope_bound(app, &scope, NULL,
+                                      tiku_trk_damage_none(), 0);
         return 1;
     }
     if (w == tiku_trk_find_window_handle(&app->find_window)) {
@@ -689,7 +698,7 @@ windows_move(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
         rev.x -= rc.x;
         rev.y -= rc.y;
         tiku_remote_event(&app->remote, app->remote_press, &rev);
-        *damage = tiku_trk_damage_all();
+        *damage = tiku_trk_damage_none();
         return 1;
     }
     if (!tiku_trk_drag_active(&app->drag)) {
@@ -797,7 +806,7 @@ windows_release(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
             tiku_remote_event(&app->remote, app->remote_press, &rev);
         }
         app->remote_press = NULL;
-        *damage = tiku_trk_damage_all();
+        *damage = tiku_trk_damage_none();
         return 1;
     }
     if (app->qdrag_on) {

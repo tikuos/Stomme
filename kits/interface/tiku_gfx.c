@@ -585,17 +585,37 @@ tiku_copy_bits(tiku_surface_t *s, tiku_rect_t src, int dx,
     }
 }
 
+/** @brief Exact floor division by 255 for 0 <= @p v <= 65025. */
+static inline unsigned
+div255(unsigned v)
+{
+    return (v + 1u + (v >> 8)) >> 8;
+}
+
 /** @brief One pixel, @p c laid over it at @p a of 255. */
-static void
+static inline void
 blend_px(tiku_rgb_t *px, tiku_rgb_t c, unsigned a)
 {
     unsigned inv = 255u - a;
     tiku_rgb_t p = *px;
-    unsigned r = (((c >> 16) & 0xFFu) * a + ((p >> 16) & 0xFFu) * inv) / 255u;
-    unsigned g = (((c >> 8) & 0xFFu) * a + ((p >> 8) & 0xFFu) * inv) / 255u;
-    unsigned b = ((c & 0xFFu) * a + (p & 0xFFu) * inv) / 255u;
+    unsigned r = div255(((c >> 16) & 0xFFu) * a + ((p >> 16) & 0xFFu) * inv);
+    unsigned g = div255(((c >> 8) & 0xFFu) * a + ((p >> 8) & 0xFFu) * inv);
+    unsigned b = div255((c & 0xFFu) * a + (p & 0xFFu) * inv);
 
     *px = (tiku_rgb_t)((r << 16) | (g << 8) | b);
+}
+
+/** @brief Scale one pixel toward black by @p inv of 255 (exact / 255). */
+static inline void
+darken_px(tiku_rgb_t *px, unsigned inv)
+{
+    uint32_t p = (uint32_t)*px & 0x00FFFFFFu;
+    uint32_t rb = (p & 0x00FF00FFu) * inv;
+    uint32_t g = ((p >> 8) & 0xFFu) * inv;
+
+    rb = ((rb + 0x00010001u + ((rb >> 8) & 0x00FF00FFu)) >> 8) & 0x00FF00FFu;
+    g = (g + 1u + (g >> 8)) & 0xFF00u;
+    *px = (tiku_rgb_t)(rb | g);
 }
 
 /**
@@ -633,6 +653,45 @@ native_box(tiku_rect_t r, int scale)
                           (r.x + r.w) * scale, (r.y + r.h) * scale};
 }
 
+#define CORNER_LUT_MAX 16
+
+/**
+ * @brief Cached quarter-disc coverage table for native radius @p rad <= 16.
+ *
+ * Indexed by (v * rad + u) where u and v measure distance in pixels outward
+ * from the disc's inner corner; all four corners reflect this one table.
+ */
+static const unsigned char *
+corner_lut_get(int rad, int sc, int ring)
+{
+    static struct {
+        int rad, sc;
+        unsigned char cov[CORNER_LUT_MAX * CORNER_LUT_MAX];
+    } cache[2];
+    int slot = ring ? 1 : 0;
+
+    if (rad <= 0 || rad > CORNER_LUT_MAX) {
+        return NULL;
+    }
+    if (cache[slot].rad != rad || cache[slot].sc != sc) {
+        for (int v = 0; v < rad; v++) {
+            for (int u = 0; u < rad; u++) {
+                unsigned a = corner_coverage(u, v, 0, 0, rad);
+
+                if (ring) {
+                    unsigned in = corner_coverage(u, v, 0, 0, rad - sc);
+
+                    a = (a > in) ? a - in : 0u;
+                }
+                cache[slot].cov[v * rad + u] = (unsigned char)a;
+            }
+        }
+        cache[slot].rad = rad;
+        cache[slot].sc = sc;
+    }
+    return cache[slot].cov;
+}
+
 /**
  * @brief The corners of @p r, each blended by how much the disc covers.
  *
@@ -648,31 +707,49 @@ round_corners(tiku_surface_t *s, tiku_rect_t r, int radius, unsigned corners,
     long stride = tiku_surface_stride(s);
     int rad = radius * sc;
     native_box_t box = native_box(r, sc), clip = native_box(s->clip, sc);
+    const unsigned char *lut;
     int k, x, y;
 
     if (rad <= 0 || r.w < 2 * radius || r.h < 2 * radius) {
         return;
     }
+    lut = corner_lut_get(rad, sc, ring);
     for (k = 0; k < 4; k++) {
         /* Each corner's square of pixels, and the disc's centre for it. */
-        int left = (k & 1) ? box.x1 - rad : box.x0;
+        int left, top, cx, cy, x0, x1, y0, y1;
 
         if (!(corners & (1u << k))) { continue; }
+        left = (k & 1) ? box.x1 - rad : box.x0;
+        top = (k & 2) ? box.y1 - rad : box.y0;
+        x0 = left > clip.x0 ? left : clip.x0;
+        x1 = (left + rad) < clip.x1 ? (left + rad) : clip.x1;
+        y0 = top > clip.y0 ? top : clip.y0;
+        y1 = (top + rad) < clip.y1 ? (top + rad) : clip.y1;
+        if (x0 >= x1 || y0 >= y1) { continue; }
+        if (lut != NULL) {
+            for (y = y0; y < y1; y++) {
+                tiku_rgb_t *row = s->px + (long)y * stride;
+                int v = (k & 2) ? (y - top) : (rad - 1 - (y - top));
+                const unsigned char *lrow = lut + v * rad;
 
-        int top = (k & 2) ? box.y1 - rad : box.y0;
-        int cx = (k & 1) ? box.x1 - rad : box.x0 + rad;
-        int cy = (k & 2) ? box.y1 - rad : box.y0 + rad;
+                for (x = x0; x < x1; x++) {
+                    int u = (k & 1) ? (x - left) : (rad - 1 - (x - left));
+                    unsigned a = lrow[u];
 
-        for (y = top; y < top + rad; y++) {
-            tiku_rgb_t *row;
+                    if (a >= 255u) { row[x] = c; }
+                    else if (a > 0u) { blend_px(&row[x], c, a); }
+                }
+            }
+            continue;
+        }
+        cx = (k & 1) ? box.x1 - rad : box.x0 + rad;
+        cy = (k & 2) ? box.y1 - rad : box.y0 + rad;
+        for (y = y0; y < y1; y++) {
+            tiku_rgb_t *row = s->px + (long)y * stride;
 
-            if (y < clip.y0 || y >= clip.y1) { continue; }
-            row = s->px + (long)y * stride;
-            for (x = left; x < left + rad; x++) {
-                unsigned a;
+            for (x = x0; x < x1; x++) {
+                unsigned a = corner_coverage(x, y, cx, cy, rad);
 
-                if (x < clip.x0 || x >= clip.x1) { continue; }
-                a = corner_coverage(x, y, cx, cy, rad);
                 if (ring) {
                     unsigned in = corner_coverage(x, y, cx, cy, rad - sc);
 
@@ -898,12 +975,12 @@ tiku_frame_round(tiku_surface_t *s, tiku_rect_t r, int radius,
 }
 
 /** @brief One shadowed pixel: the alpha for its distance, then the blend. */
-static void
+static inline void
 shadow_px(tiku_rgb_t *px, long d2, const unsigned char *alpha)
 {
     unsigned a = alpha[d2];
 
-    if (a > 0u) { blend_px(px, 0u, a); }
+    if (a > 0u) { darken_px(px, 255u - a); }
 }
 
 /**
@@ -911,12 +988,17 @@ shadow_px(tiku_rgb_t *px, long d2, const unsigned char *alpha)
  *
  * Rows [y0, y1) of the band, columns [x0, x1) of it: the strip's every
  * pixel is outside the box, so only its distance decides its darkness.
+ * The straight middle span has dx == 0 and reuses one alpha across the row.
  */
 static void
 shadow_strip(tiku_surface_t *s, long stride, int x0, int y0, int x1, int y1,
              int bx0, int by0, int bx1, int by1, long rad2,
              const unsigned char *alpha)
 {
+    int mid0 = (x0 > bx0) ? x0 : bx0;
+    int mid1 = (x1 < bx1 + 1) ? x1 : (bx1 + 1);
+    int left_end = (x1 < bx0) ? x1 : bx0;
+    int right_start = (x0 > bx1 + 1) ? x0 : (bx1 + 1);
     int x, y;
 
     for (y = y0; y < y1; y++) {
@@ -925,8 +1007,33 @@ shadow_strip(tiku_surface_t *s, long stride, int x0, int y0, int x1, int y1,
         long dy2 = dy * dy;
 
         if (dy2 >= rad2) { continue; }
-        for (x = x0; x < x1; x++) {
-            long dx = (x < bx0) ? bx0 - x : (x > bx1) ? x - bx1 : 0;
+        for (x = x0; x < left_end; x++) {
+            long dx = bx0 - x;
+            long d2 = dy2 + dx * dx;
+
+            if (d2 < rad2) { shadow_px(&row[x], d2, alpha); }
+        }
+        if (mid0 < mid1) {
+            unsigned a = alpha[dy2];
+
+            if (a > 0u) {
+                unsigned inv = 255u - a;
+                tiku_rgb_t *p = row + mid0;
+                int n = mid1 - mid0;
+
+                for (; n >= 4; n -= 4, p += 4) {
+                    darken_px(p, inv);
+                    darken_px(p + 1, inv);
+                    darken_px(p + 2, inv);
+                    darken_px(p + 3, inv);
+                }
+                while (n-- > 0) {
+                    darken_px(p++, inv);
+                }
+            }
+        }
+        for (x = right_start; x < x1; x++) {
+            long dx = x - bx1;
             long d2 = dy2 + dx * dx;
 
             if (d2 < rad2) { shadow_px(&row[x], d2, alpha); }
@@ -935,29 +1042,46 @@ shadow_strip(tiku_surface_t *s, long stride, int x0, int y0, int x1, int y1,
 }
 
 /**
- * @brief Fill @p alpha, indexed by squared native distance from a shadow's
- *        edge, for radius @p rad: @p strength of 255 at the edge, falling
- *        off as the square of the distance left, 0 at the radius.
+ * @brief Return a cached alpha table indexed by squared native distance for
+ *        radius @p rad (at most 32) and @p strength: two entries keep both
+ *        active and idle window shadows resident across frames.
  */
-static void
-shadow_alpha(unsigned char *alpha, int rad, float strength)
+static const unsigned char *
+shadow_alpha_get(int rad, float strength)
 {
+    static struct {
+        int rad;
+        unsigned edge;
+        unsigned char table[32 * 32 + 1];
+    } cache[2];
+    static int next_slot;
     unsigned edge = (unsigned)(strength * 255.0f + 0.5f);
-    long rad2 = (long)rad * rad;
+    long rad2;
+    int slot;
 
+    for (slot = 0; slot < 2; slot++) {
+        if (cache[slot].rad == rad && cache[slot].edge == edge) {
+            return cache[slot].table;
+        }
+    }
+    slot = next_slot;
+    next_slot ^= 1;
+    rad2 = (long)rad * rad;
     for (long d2 = 0; d2 < rad2; d2++) {
         long t = rad2 - d2;
-        alpha[d2] = (unsigned char)((long)edge * t / rad * t / rad / rad2);
+        cache[slot].table[d2] =
+            (unsigned char)((long)edge * t / rad * t / rad / rad2);
     }
+    cache[slot].rad = rad;
+    cache[slot].edge = edge;
+    return cache[slot].table;
 }
 
 void
 tiku_shadow(tiku_surface_t *s, tiku_rect_t r, int radius, int corner,
             float strength)
 {
-    /* The table holds a radius of 32 native pixels; rad is clamped to
-     * it below. */
-    unsigned char alpha[32 * 32 + 1];
+    const unsigned char *alpha;
     native_box_t box, band, cover, clip;
     int sc, rad, cr;
     long stride;
@@ -973,7 +1097,7 @@ tiku_shadow(tiku_surface_t *s, tiku_rect_t r, int radius, int corner,
     rad = radius * sc;
     if (rad > 32) { rad = 32; }
     cr = (corner > 0) ? corner * sc : 0;
-    shadow_alpha(alpha, rad, strength);
+    alpha = shadow_alpha_get(rad, strength);
     /* The box the shadow falls from, native and dropped 2 logical pixels
      * (the light is a little above), and the band around it. */
     box.x0 = r.x * sc; box.y0 = r.y * sc + 2 * sc;

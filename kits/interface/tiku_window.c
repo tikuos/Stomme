@@ -65,6 +65,8 @@ struct tiku_workspace {
     } ghost[4];
     int cache_mode;
     size_t cache_bytes;
+    const tiku_theme_t *cache_theme;
+    unsigned cache_font_gen;
     uint64_t content_draws, cache_hits;
     tiku_workspace_surfaces_t surfaces;
     tiku_window_t windows[TIKU_WINDOW_MAX];
@@ -92,9 +94,16 @@ void tiku_workspace_cache_mode(tiku_workspace_t *ws, int mode)
 {
     if (!ws) return;
     ws->cache_mode = mode;
-    if (mode != TIKU_CACHE_REUSE) tiku_workspace_cache_forget(ws, NULL);
-    if (mode == TIKU_CACHE_OFF)
+    if (mode == TIKU_CACHE_REFRESH) {
+        /* Floating widgets invalidate their own cache when their content
+         * changes, so a full-frame repaint keeps their pixels warm. */
+        for (int i = 0; i < TIKU_WINDOW_MAX; i++) {
+            if (!ws->windows[i].auto_hide_tab) ws->cache[i].valid = 0;
+        }
+    } else if (mode == TIKU_CACHE_OFF) {
+        tiku_workspace_cache_forget(ws, NULL);
         for (int i = 0; i < TIKU_WINDOW_MAX; i++) cache_free(ws, i);
+    }
 }
 
 void tiku_workspace_cache_stats(tiku_workspace_t *ws,
@@ -753,9 +762,12 @@ cached_client(tiku_workspace_t *ws, tiku_window_t *w, tiku_rect_t r, int active)
 {
     int slot = (int)(w - ws->windows);
     const tiku_surface_t *p = ws->cache[slot].pixels;
+    int mode_ok = ws->cache_mode == TIKU_CACHE_REUSE ||
+        (ws->cache_mode == TIKU_CACHE_REFRESH && w->auto_hide_tab);
+    int active_ok = ws->cache[slot].active == active || w->auto_hide_tab;
 
-    return w->draw && !ws->surface->record && ws->cache_mode == TIKU_CACHE_REUSE &&
-           ws->cache[slot].valid && ws->cache[slot].active == active && p &&
+    return w->draw && !ws->surface->record && mode_ok &&
+           ws->cache[slot].valid && active_ok && p &&
            p->w == r.w && p->h == r.h &&
            p->scale == (ws->surface->scale > 0 ? ws->surface->scale : 1);
 }
@@ -1019,6 +1031,16 @@ tiku_workspace_draw(tiku_workspace_t *workspace)
     int i, first;
 
     if (workspace == NULL || workspace->surface == NULL) { return; }
+    {
+        const tiku_theme_t *th = tiku_theme();
+        unsigned fg = tiku_font_generation();
+
+        if (th != workspace->cache_theme || fg != workspace->cache_font_gen) {
+            tiku_workspace_cache_forget(workspace, NULL);
+            workspace->cache_theme = th;
+            workspace->cache_font_gen = fg;
+        }
+    }
     all = (tiku_rect_t){ 0, 0, workspace->surface->w,
                               workspace->surface->h };
     first = covering(workspace, workspace->surface->clip);

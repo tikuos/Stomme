@@ -18,6 +18,7 @@
 #include "tiku_icons.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 /** @brief Blend one premultiplied source pixel over an opaque destination. */
 static tiku_rgb_t
@@ -486,6 +487,84 @@ paint_pixels(tiku_surface_t *s, const uint32_t *pixels, int width, int height,
     int64_t start = ((int64_t)x0 - dst.x) * width;
     int first = (int)(start / dst.w), phase = (int)(start % dst.w);
     int step = width / dst.w, extra = width % dst.w;
+    int span_w = x1 - x0;
+    if (rgb && s->scale <= 1) {
+        static uint16_t sx_lut[1024];
+        static int lut_w, lut_dst_x, lut_dst_w, lut_x0, lut_x1;
+        int use_lut = !mono && width != dst.w && span_w <= 1024 &&
+                      width <= 65535;
+        size_t prev_sy = (size_t)-1;
+        const tiku_rgb_t *prev_out = NULL;
+
+        if (use_lut && (lut_w != width || lut_dst_x != dst.x ||
+                        lut_dst_w != dst.w || lut_x0 != x0 || lut_x1 != x1)) {
+            int sx = first, remainder = phase;
+
+            for (int i = 0; i < span_w; i++) {
+                sx_lut[i] = (uint16_t)sx;
+                sx += step;
+                if (remainder >= dst.w - extra) {
+                    sx++;
+                    remainder -= dst.w - extra;
+                } else {
+                    remainder += extra;
+                }
+            }
+            lut_w = width;
+            lut_dst_x = dst.x;
+            lut_dst_w = dst.w;
+            lut_x0 = x0;
+            lut_x1 = x1;
+        }
+        for (int y = y0; y < y1; y++) {
+            size_t sy = (size_t)((((int64_t)y - dst.y) * height) / dst.h);
+            tiku_rgb_t *out = s->px + (long)y * stride + x0;
+
+            if (prev_out != NULL && sy == prev_sy) {
+                memcpy(out, prev_out, (size_t)span_w * sizeof *out);
+                continue;
+            }
+            const uint32_t *src = pixels + sy * (size_t)width;
+            if (use_lut) {
+                int i = 0;
+
+                for (; i + 4 <= span_w; i += 4) {
+                    out[i]     = src[sx_lut[i]] & 0xffffffu;
+                    out[i + 1] = src[sx_lut[i + 1]] & 0xffffffu;
+                    out[i + 2] = src[sx_lut[i + 2]] & 0xffffffu;
+                    out[i + 3] = src[sx_lut[i + 3]] & 0xffffffu;
+                }
+                for (; i < span_w; i++) {
+                    out[i] = src[sx_lut[i]] & 0xffffffu;
+                }
+            } else if (!mono && width == dst.w) {
+                int sx = first;
+
+                for (int i = 0; i < span_w; i++) {
+                    out[i] = src[sx++] & 0xffffffu;
+                }
+            } else {
+                int sx = first, remainder = phase;
+
+                for (int i = 0; i < span_w; i++) {
+                    tiku_rgb_t c = src[sx] & 0xffffffu;
+
+                    if (mono) c = tiku_grey(c);
+                    out[i] = c;
+                    sx += step;
+                    if (remainder >= dst.w - extra) {
+                        sx++;
+                        remainder -= dst.w - extra;
+                    } else {
+                        remainder += extra;
+                    }
+                }
+            }
+            prev_sy = sy;
+            prev_out = out;
+        }
+        return;
+    }
     for (int y = y0; y < y1; y++) {
         size_t sy = (size_t)((((int64_t)y - dst.y) * height) / dst.h);
         const uint32_t *src = pixels + sy * width;
