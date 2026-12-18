@@ -532,7 +532,7 @@ desktop_draw_widget_enter(desktop_t *app)
     }
     s = app->surf;
     pill = desktop_widget_enter_rect(app);
-    if (s->damage.w > 0 && s->damage.h > 0 &&
+    if (s->damage_active &&
         (pill.x + pill.w + 2 <= s->damage.x ||
          pill.y + pill.h + 2 <= s->damage.y ||
          pill.x - 1 >= s->damage.x + s->damage.w ||

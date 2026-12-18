@@ -977,6 +977,91 @@ widget_cache_and_focus_bounded(desktop_t *app)
     tiku_workspace_close(app->desk, w);
 }
 
+/**
+ * @brief Lower-left Widgets button stays visible on full frames after a
+ *        partial frame elsewhere, and floating widget tabs auto-hide after
+ *        idle timeout without affecting normal windows.
+ */
+static void
+widget_enter_persistent_and_tab_timeout(desktop_t *app)
+{
+    tiku_rect_t top_right = { app->surf->w - 120, 0, 120, 120 };
+    tiku_rect_t pill = desktop_widget_enter_rect(app);
+    tiku_rgb_t sentinel = TIKU_RGB(0x11, 0x22, 0x33);
+    tiku_window_t *w, *normal;
+    int64_t t0 = 10000000LL;
+    int painted = 0;
+
+    printf("Persistent lower-left Widgets button and floating widget tab auto-hide\n");
+    app->widget_mode = 0;
+    /* Simulate a partial frame on the far top-right, leaving stale s->damage
+     * before a full frame redraws the entire screen. */
+    tiku_clip_damage(app->surf, &top_right);
+    tiku_clip_damage(app->surf, NULL);
+    tiku_fill(app->surf, pill, sentinel);
+    desktop_draw_widget_enter(app);
+    for (int y = pill.y; y < pill.y + pill.h && !painted; y++) {
+        for (int x = pill.x; x < pill.x + pill.w; x++) {
+            if (tiku_peek(app->surf, x, y) != sentinel) {
+                painted = 1;
+                break;
+            }
+        }
+    }
+    check(painted, "lower-left Widgets button draws on full frame after unrelated partial frame");
+
+    /* Floating widget auto-hides its top tab after DESKTOP_WIDGET_TAB_IDLE_US. */
+    w = tiku_workspace_open(app->desk, "TimedWidget",
+                            (tiku_rect_t){ 40, 80, 200, 140 },
+                            test_widget_count_draw, NULL, NULL);
+    check(w != NULL, "opened timed floating widget");
+    if (w == NULL) return;
+    w->auto_hide_tab = 1;
+    tiku_workspace_activate(app->desk, w);
+
+    desktop_widget_tab_tick(app, t0);
+    desktop_widget_tab_tick(app, t0 + DESKTOP_WIDGET_TAB_IDLE_US - 100000LL);
+    check(tiku_workspace_focused(app->desk) == w,
+          "floating widget keeps focus before idle timeout");
+
+    /* Dragging pauses and resets the idle timeout. */
+    tiku_workspace_begin_track(app->desk, w, TIKU_HIT_TAB, 60, 88);
+    desktop_widget_tab_tick(app, t0 + DESKTOP_WIDGET_TAB_IDLE_US * 2);
+    check(tiku_workspace_focused(app->desk) == w,
+          "floating widget tab stays visible while dragging");
+    tiku_workspace_end_track(app->desk);
+
+    desktop_widget_tab_tick(app, t0 + DESKTOP_WIDGET_TAB_IDLE_US * 3 - 100000LL);
+    check(tiku_workspace_focused(app->desk) == w,
+          "idle timer resets when drag ends");
+
+    app->dirty = 0;
+    app->damage = (tiku_rect_t){ 0, 0, 0, 0 };
+    app->damage_next = (tiku_rect_t){ 0, 0, 0, 0 };
+    desktop_widget_tab_tick(app, t0 + DESKTOP_WIDGET_TAB_IDLE_US * 3);
+    check(tiku_workspace_focused(app->desk) == NULL,
+          "floating widget deactivates after idle timeout to hide its tab");
+    check(app->dirty == 2 && app->damage.w > 0 && app->damage.w < app->surf->w,
+          "widget tab auto-hide uses bounded partial damage");
+    check(app->damage_next.w > 0,
+          "widget tab auto-hide defers Deskbar repaint");
+
+    /* Normal non-widget windows never auto-hide on idle timeout. */
+    normal = tiku_workspace_open(app->desk, "NormalApp",
+                                 (tiku_rect_t){ 280, 80, 220, 160 },
+                                 NULL, NULL, NULL);
+    check(normal != NULL, "opened normal non-widget window");
+    if (normal != NULL) {
+        tiku_workspace_activate(app->desk, normal);
+        desktop_widget_tab_tick(app, t0 + DESKTOP_WIDGET_TAB_IDLE_US * 4);
+        desktop_widget_tab_tick(app, t0 + DESKTOP_WIDGET_TAB_IDLE_US * 10);
+        check(tiku_workspace_focused(app->desk) == normal,
+              "normal non-widget window stays focused past widget idle timeout");
+        tiku_workspace_close(app->desk, normal);
+    }
+    tiku_workspace_close(app->desk, w);
+}
+
 int
 main(void)
 {
@@ -1083,6 +1168,7 @@ main(void)
     widget_body_drag_bounded(app);
     embed_scroll_damage_bounded(app);
     widget_cache_and_focus_bounded(app);
+    widget_enter_persistent_and_tab_timeout(app);
     for (i = 0; i < app->folder_count; i++) {
         tiku_trk_poseview_free(app->folders[i].view);
     }

@@ -746,6 +746,9 @@ typedef struct desktop {
     int                  widget_snap_pressed; /**< 1 while pointer is held on the snap pill */
     uint32_t             widget_hid_ids[TIKU_WINDOW_MAX]; /**< generations hidden by widget mode */
     int                  widget_hid_count; /**< valid entries in widget_hid_ids */
+    tiku_window_t       *widget_tab_win; /**< focused floating widget awaiting tab hide */
+    uint64_t             widget_tab_gen; /**< generation of widget_tab_win */
+    int64_t              widget_tab_touched; /**< last interaction time, microseconds */
     /** The global menu bar: 1 on, 0 off, -1 until the first sync. It is one
      * strip at the top of the screen: the system menu at its left and the
      * menus the focused window published, rebuilt on every draw. */
@@ -1540,7 +1543,12 @@ void desktop_pointer_move(desktop_t *app, const tiku_event_t *ev,
                           desktop_loop_t *lp);
 void desktop_pointer_up(desktop_t *app, const tiku_event_t *ev,
                         desktop_loop_t *lp);
+/** @brief Idle time before a floating widget's top titlebar auto-hides. */
+#define DESKTOP_WIDGET_TAB_IDLE_US 3000000LL
+
 void desktop_text_input(desktop_t *app, const tiku_event_t *ev);
+/** @brief Hide a focused floating widget's titlebar after idle timeout. */
+void desktop_widget_tab_tick(desktop_t *app, int64_t now);
 void desktop_turn_begin(desktop_t *app, const desktop_options_t *o,
                         desktop_loop_t *lp);
 void desktop_turn_end(desktop_t *app, const desktop_options_t *o,

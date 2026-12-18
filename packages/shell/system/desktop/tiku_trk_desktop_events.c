@@ -78,6 +78,7 @@ void desktop_text_input(desktop_t *app, const tiku_event_t *ev)
 {
     tiku_window_t *w = tiku_workspace_focused(app->desk);
     struct embed_win *ew = embed_win_of_window(app, w);
+    app->widget_tab_touched = tiku_trk_now();
     if (alert_model(app)->open || app->popup) {
         tiku_text_input_reset(&app->legacy_commit);
         return;
@@ -133,6 +134,14 @@ deliver(desktop_t *app, const tiku_event_t *ev)
 {
     tiku_rect_t taken;
 
+    if (ev->type != TIKU_EVENT_POINTER_MOVE ||
+        (app->widget_tab_win != NULL && app->widget_tab_win->open &&
+         ev->x >= app->widget_tab_win->frame.x &&
+         ev->x < app->widget_tab_win->frame.x + app->widget_tab_win->frame.w &&
+         ev->y >= app->widget_tab_win->frame.y &&
+         ev->y < app->widget_tab_win->frame.y + app->widget_tab_win->frame.h)) {
+        app->widget_tab_touched = tiku_trk_now();
+    }
     (void)tiku_trk_responders_deliver(&app->responders, ev, &taken);
     desktop_take_damage(app, taken);
 #if TIKU_SHELL_DAMAGE_CHECK
@@ -871,6 +880,65 @@ void desktop_turn_begin(desktop_t *app, const desktop_options_t *o,
     sync_addons(app, 0);
 }
 
+void
+desktop_widget_tab_tick(desktop_t *app, int64_t now)
+{
+    tiku_window_t *focused;
+
+    if (app == NULL || app->desk == NULL) {
+        return;
+    }
+    focused = tiku_workspace_focused(app->desk);
+    if (focused == NULL || !focused->open || !focused->auto_hide_tab) {
+        app->widget_tab_win = NULL;
+        app->widget_tab_gen = 0u;
+        app->widget_tab_touched = 0;
+        return;
+    }
+    if (focused != app->widget_tab_win ||
+        focused->generation != app->widget_tab_gen) {
+        app->widget_tab_win = focused;
+        app->widget_tab_gen = focused->generation;
+        app->widget_tab_touched = now;
+        return;
+    }
+    if (tiku_workspace_tracking(app->desk) || app->box_press != NULL ||
+        app->prefs_track != NULL || app->embed_press != NULL ||
+        app->remote_press != NULL || alert_model(app)->open ||
+        app->popup != NULL) {
+        app->widget_tab_touched = now;
+        return;
+    }
+    {
+        tiku_remote_window_t *rw = tiku_remote_window_of(&app->remote, focused);
+
+        if (rw != NULL && rw->text_input) {
+            app->widget_tab_touched = now;
+            return;
+        }
+    }
+#if TIKU_SHELL_TOUCH_KEYBOARD
+    if (desktop_editing(app) || surface_keyboard_height() > 0) {
+        app->widget_tab_touched = now;
+        return;
+    }
+#endif
+    if (now - app->widget_tab_touched < DESKTOP_WIDGET_TAB_IDLE_US) {
+        return;
+    }
+    tiku_workspace_deactivate(app->desk, focused);
+    app->widget_tab_win = NULL;
+    app->widget_tab_gen = 0u;
+    app->widget_tab_touched = 0;
+    desktop_damage(app, focused->frame);
+    if (!app->widget_mode) {
+        desktop_damage_later(app, tiku_trk_deskbar_frame(app->deskbar));
+        if (app->gbar_on == 1) {
+            desktop_damage_later(app, global_bar_rect(app));
+        }
+    }
+}
+
 /**
  * @brief What a turn does after the events: timers, hovers, tracking, the
  * hints and thumbnails, the -shot frame, the frame itself, the deadlines,
@@ -879,6 +947,9 @@ void desktop_turn_begin(desktop_t *app, const desktop_options_t *o,
 void
 desktop_turn_end(desktop_t *app, const desktop_options_t *o, desktop_loop_t *lp)
 {
+    if (app->host != NULL) {
+        desktop_widget_tab_tick(app, tiku_trk_now());
+    }
     tiku_window_t *focused = tiku_workspace_focused(app->desk);
     tiku_window_t *input = alert_model(app)->open ? NULL : focused;
     int focus_changed = app->input_focus != input;

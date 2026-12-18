@@ -313,6 +313,7 @@ void tiku_clip_damage(tiku_surface_t *s, const tiku_rect_t *region)
 {
     if (!s) return;
     s->damage_active = 0;
+    s->damage = (tiku_rect_t){ 0, 0, 0, 0 };
     tiku_clip_reset(s);
     if (region) {
         tiku_clip_set(s, *region);
