@@ -22,24 +22,14 @@
 #define DESKTOP_WIDGET_SNAP_GAP         12
 #define DESKTOP_WIDGET_SNAP_MARGIN      12
 #define DESKTOP_WIDGET_SNAP_SLACK       24
-#define DESKTOP_WIDGET_SNAP_BRIDGE      14
 #define DESKTOP_WIDGET_SNAP_PILL_BOTTOM 48
-
-enum {
-    DESKTOP_WSNAP_NONE   = 0,
-    DESKTOP_WSNAP_GAP    = 1,
-    DESKTOP_WSNAP_EDGE   = 2,
-    DESKTOP_WSNAP_CENTER = 3
-};
 
 typedef struct {
     int            found;
     int            pos;
     int            dist;
     int            prio;
-    int            kind;
     int            line;
-    tiku_window_t *target;
 } wsnap_best_t;
 
 /** @brief Visible card top y for @p w (below the title tab when present). */
@@ -49,26 +39,10 @@ wsnap_body_top(const tiku_window_t *w, int tab_h)
     return w->plain ? w->frame.y : (w->frame.y + tab_h - 1);
 }
 
-/** @brief Clamp an unsnapped drag origin to the workspace drag limits. */
-static void
-wsnap_clamp_origin(const desktop_t *app, const tiku_window_t *w,
-                   int *rx, int *ry)
-{
-    int sw = app->surf->w;
-    int sh = app->surf->h;
-    int tab_h = tiku_window_tab_h();
-
-    if (*ry < 0) { *ry = 0; }
-    if (*rx + 40 > sw) { *rx = sw - 40; }
-    if (*rx + w->frame.w < 40) { *rx = 40 - w->frame.w; }
-    if (*ry + tab_h > sh) { *ry = sh - tab_h; }
-}
-
 /** @brief Evaluate one snap candidate along X (@p is_y == 0) or Y (@p is_y != 0). */
 static void
 wsnap_consider(wsnap_best_t *best, int raw, int cand, int size, int limit,
-               int is_y, int tab_h, int prio, int kind, int line,
-               tiku_window_t *target)
+               int is_y, int tab_h, int prio, int line)
 {
     int dist = abs(cand - raw);
 
@@ -94,9 +68,7 @@ wsnap_consider(wsnap_best_t *best, int raw, int cand, int size, int limit,
         best->pos = cand;
         best->dist = dist;
         best->prio = prio;
-        best->kind = kind;
         best->line = line;
-        best->target = target;
     }
 }
 
@@ -169,98 +141,24 @@ desktop_widget_snap_clear(desktop_t *app)
     }
 }
 
-/** @brief Anchor magnetic drag snapping when starting a widget move at (@p px, @p py). */
-static void
-desktop_widget_snap_begin(desktop_t *app, tiku_window_t *w, int px, int py)
-{
-    if (app == NULL || w == NULL || !w->auto_hide_tab) {
-        return;
-    }
-    memset(&app->wsnap, 0, sizeof app->wsnap);
-    app->wsnap.win = w;
-    app->wsnap.raw_x = w->frame.x;
-    app->wsnap.raw_y = w->frame.y;
-    app->wsnap.last_px = px;
-    app->wsnap.last_py = py;
-}
-
-/** @brief End magnetic widget snapping and return any guide bounds to erase. */
-static tiku_rect_t
-desktop_widget_snap_end(desktop_t *app)
-{
-    tiku_rect_t gone = tiku_trk_damage_none();
-
-    if (app == NULL) {
-        return gone;
-    }
-    if (app->wsnap.guide_bounds.w > 0 && app->wsnap.guide_bounds.h > 0) {
-        gone = app->wsnap.guide_bounds;
-    }
-    memset(&app->wsnap, 0, sizeof app->wsnap);
-    return gone;
-}
-
 /**
- * @brief Apply magnetic neighbor and work-area snapping to widget @p w during
- *        a drag to (@p px, @p py), updating active alignment guides and
- *        returning the exact damage rectangle covering frame and guide changes.
+ * @brief Find the nearest drop position and optionally mark its alignment.
+ * @note The workspace owns the frame throughout the drag. The marks sit
+ *       outside that frame, including when a candidate crosses its centre.
  */
 static tiku_rect_t
-desktop_widget_snap_move(desktop_t *app, tiku_window_t *w, int px, int py,
-                         tiku_rect_t before)
+widget_drop_target(desktop_t *app, tiku_window_t *w, tiku_rect_t *marks)
 {
-    wsnap_best_t bx, by;
-    int x0, y0, x1, y1, pill_right;
-    int sw, sh, fw, fh, tab_h, nx, ny, i, n;
-    int prev_vk, prev_hk, prev_vx, prev_vy0, prev_vy1, prev_hy, prev_hx0, prev_hx1;
-    tiku_rect_t prev_bounds, dmg;
-    int moved, guides_changed;
+    wsnap_best_t bx = {0}, by = {0};
+    tiku_rect_t frame = w->frame;
+    int x0, y0, x1, y1, pill_right, nx, i, n;
+    int sw = app->surf->w, sh = app->surf->h;
+    int fw = frame.w, fh = frame.h, tab_h = tiku_window_tab_h();
 
-    if (app == NULL || app->surf == NULL || app->desk == NULL ||
-        w == NULL || !w->auto_hide_tab) {
-        return (w != NULL && memcmp(&before, &w->frame, sizeof before) != 0)
-                   ? tiku_rect_union(before, w->frame)
-                   : tiku_trk_damage_none();
-    }
-    prev_vk = app->wsnap.v_kind;
-    prev_hk = app->wsnap.h_kind;
-    prev_vx = app->wsnap.vx;
-    prev_vy0 = app->wsnap.vy0;
-    prev_vy1 = app->wsnap.vy1;
-    prev_hy = app->wsnap.hy;
-    prev_hx0 = app->wsnap.hx0;
-    prev_hx1 = app->wsnap.hx1;
-    prev_bounds = app->wsnap.guide_bounds;
-
-    if (app->wsnap.win != w) {
-        memset(&app->wsnap, 0, sizeof app->wsnap);
-        app->wsnap.win = w;
-        app->wsnap.raw_x = w->frame.x;
-        app->wsnap.raw_y = w->frame.y;
-        app->wsnap.last_px = px;
-        app->wsnap.last_py = py;
-    } else {
-        app->wsnap.raw_x += px - app->wsnap.last_px;
-        app->wsnap.raw_y += py - app->wsnap.last_py;
-        app->wsnap.last_px = px;
-        app->wsnap.last_py = py;
-        wsnap_clamp_origin(app, w, &app->wsnap.raw_x, &app->wsnap.raw_y);
-    }
-
-    sw = app->surf->w;
-    sh = app->surf->h;
-    fw = w->frame.w;
-    fh = w->frame.h;
-    tab_h = tiku_window_tab_h();
     wsnap_work_area(app, &x0, &y0, &x1, &y1, &pill_right);
 
-    memset(&bx, 0, sizeof bx);
-    memset(&by, 0, sizeof by);
-
-    wsnap_consider(&bx, app->wsnap.raw_x, x0, fw, sw, 0, tab_h, 2,
-                   DESKTOP_WSNAP_EDGE, x0, NULL);
-    wsnap_consider(&bx, app->wsnap.raw_x, x1 - fw, fw, sw, 0, tab_h, 2,
-                   DESKTOP_WSNAP_EDGE, x1 - 1, NULL);
+    wsnap_consider(&bx, frame.x, x0, fw, sw, 0, tab_h, 2, x0);
+    wsnap_consider(&bx, frame.x, x1 - fw, fw, sw, 0, tab_h, 2, x1 - 1);
 
     n = tiku_workspace_count(app->desk);
     for (i = 0; i < n; i++) {
@@ -272,38 +170,35 @@ desktop_widget_snap_move(desktop_t *app, tiku_window_t *w, int px, int py,
             continue;
         }
         of = o->frame;
-        if (app->wsnap.raw_y < of.y + of.h + DESKTOP_WIDGET_SNAP_SLACK &&
-            app->wsnap.raw_y + fh > of.y - DESKTOP_WIDGET_SNAP_SLACK) {
-            wsnap_consider(&bx, app->wsnap.raw_x,
+        if (frame.y < of.y + of.h + DESKTOP_WIDGET_SNAP_SLACK &&
+            frame.y + fh > of.y - DESKTOP_WIDGET_SNAP_SLACK) {
+            wsnap_consider(&bx, frame.x,
                            of.x + of.w + DESKTOP_WIDGET_SNAP_GAP,
-                           fw, sw, 0, tab_h, 0, DESKTOP_WSNAP_GAP,
-                           of.x + of.w + DESKTOP_WIDGET_SNAP_GAP / 2, o);
-            wsnap_consider(&bx, app->wsnap.raw_x,
+                           fw, sw, 0, tab_h, 0,
+                           of.x + of.w + DESKTOP_WIDGET_SNAP_GAP / 2);
+            wsnap_consider(&bx, frame.x,
                            of.x - DESKTOP_WIDGET_SNAP_GAP - fw,
-                           fw, sw, 0, tab_h, 0, DESKTOP_WSNAP_GAP,
-                           of.x - DESKTOP_WIDGET_SNAP_GAP / 2, o);
+                           fw, sw, 0, tab_h, 0,
+                           of.x - DESKTOP_WIDGET_SNAP_GAP / 2);
         }
-        wsnap_consider(&bx, app->wsnap.raw_x, of.x,
-                       fw, sw, 0, tab_h, 1, DESKTOP_WSNAP_EDGE, of.x, o);
-        wsnap_consider(&bx, app->wsnap.raw_x, of.x + of.w - fw,
-                       fw, sw, 0, tab_h, 1, DESKTOP_WSNAP_EDGE,
-                       of.x + of.w - 1, o);
-        wsnap_consider(&bx, app->wsnap.raw_x, of.x + (of.w - fw) / 2,
-                       fw, sw, 0, tab_h, 3, DESKTOP_WSNAP_CENTER,
-                       of.x + of.w / 2, o);
+        wsnap_consider(&bx, frame.x, of.x,
+                       fw, sw, 0, tab_h, 1, of.x);
+        wsnap_consider(&bx, frame.x, of.x + of.w - fw,
+                       fw, sw, 0, tab_h, 1, of.x + of.w - 1);
+        wsnap_consider(&bx, frame.x, of.x + (of.w - fw) / 2,
+                       fw, sw, 0, tab_h, 3, of.x + of.w / 2);
     }
-    nx = bx.found ? bx.pos : app->wsnap.raw_x;
+    nx = bx.found ? bx.pos : frame.x;
 
-    wsnap_consider(&by, app->wsnap.raw_y, y0, fh, sh, 1, tab_h, 2,
-                   DESKTOP_WSNAP_EDGE, w->plain ? y0 : (y0 + tab_h - 1), NULL);
-    wsnap_consider(&by, app->wsnap.raw_y, y1 - fh, fh, sh, 1, tab_h, 2,
-                   DESKTOP_WSNAP_EDGE, y1 - 1, NULL);
+    wsnap_consider(&by, frame.y, y0, fh, sh, 1, tab_h, 2,
+                   w->plain ? y0 : (y0 + tab_h - 1));
+    wsnap_consider(&by, frame.y, y1 - fh, fh, sh, 1, tab_h, 2, y1 - 1);
     if (nx < pill_right + DESKTOP_WIDGET_SNAP_GAP) {
         int pill_y1 = sh - DESKTOP_WIDGET_SNAP_PILL_BOTTOM;
 
         if (pill_y1 < y1 && pill_y1 >= y0 + fh) {
-            wsnap_consider(&by, app->wsnap.raw_y, pill_y1 - fh, fh, sh, 1,
-                           tab_h, 2, DESKTOP_WSNAP_EDGE, pill_y1 - 1, NULL);
+            wsnap_consider(&by, frame.y, pill_y1 - fh, fh, sh, 1,
+                           tab_h, 2, pill_y1 - 1);
         }
     }
     for (i = 0; i < n; i++) {
@@ -320,147 +215,85 @@ desktop_widget_snap_move(desktop_t *app, tiku_window_t *w, int px, int py,
         w_body_off = w->plain ? 0 : (tab_h - 1);
         if (nx < of.x + of.w + DESKTOP_WIDGET_SNAP_SLACK &&
             nx + fw > of.x - DESKTOP_WIDGET_SNAP_SLACK) {
-            wsnap_consider(&by, app->wsnap.raw_y,
+            wsnap_consider(&by, frame.y,
                            of.y + of.h + DESKTOP_WIDGET_SNAP_GAP,
-                           fh, sh, 1, tab_h, 0, DESKTOP_WSNAP_GAP,
-                           of.y + of.h + DESKTOP_WIDGET_SNAP_GAP / 2, o);
-            wsnap_consider(&by, app->wsnap.raw_y,
+                           fh, sh, 1, tab_h, 0,
+                           of.y + of.h + DESKTOP_WIDGET_SNAP_GAP / 2);
+            wsnap_consider(&by, frame.y,
                            of.y - DESKTOP_WIDGET_SNAP_GAP - fh,
-                           fh, sh, 1, tab_h, 0, DESKTOP_WSNAP_GAP,
-                           of.y - DESKTOP_WIDGET_SNAP_GAP / 2, o);
+                           fh, sh, 1, tab_h, 0,
+                           of.y - DESKTOP_WIDGET_SNAP_GAP / 2);
         }
-        wsnap_consider(&by, app->wsnap.raw_y, of.y,
-                       fh, sh, 1, tab_h, 1, DESKTOP_WSNAP_EDGE,
-                       o_body_top, o);
-        wsnap_consider(&by, app->wsnap.raw_y, of.y + of.h - fh,
-                       fh, sh, 1, tab_h, 1, DESKTOP_WSNAP_EDGE,
-                       of.y + of.h - 1, o);
-        wsnap_consider(&by, app->wsnap.raw_y, of.y + (of.h - fh) / 2,
-                       fh, sh, 1, tab_h, 3, DESKTOP_WSNAP_CENTER,
-                       of.y + w_body_off + (of.h - w_body_off) / 2, o);
-    }
-    ny = by.found ? by.pos : app->wsnap.raw_y;
-
-    w->frame.x = nx;
-    w->frame.y = ny;
-
-    app->wsnap.v_kind = bx.found ? bx.kind : DESKTOP_WSNAP_NONE;
-    app->wsnap.h_kind = by.found ? by.kind : DESKTOP_WSNAP_NONE;
-    app->wsnap.guide_bounds = (tiku_rect_t){ 0, 0, 0, 0 };
-
-    {
-        int body_y0 = wsnap_body_top(w, tab_h);
-        int body_y1 = ny + fh - 1;
-
-        if (bx.found) {
-            int gy0 = body_y0;
-            int gy1 = body_y1;
-
-            if (bx.kind == DESKTOP_WSNAP_GAP && bx.target != NULL) {
-                int ob0 = wsnap_body_top(bx.target, tab_h);
-                int ob1 = bx.target->frame.y + bx.target->frame.h - 1;
-                int s0 = (body_y0 > ob0) ? body_y0 : ob0;
-                int s1 = (body_y1 < ob1) ? body_y1 : ob1;
-
-                if (s1 - s0 >= 16) {
-                    gy0 = s0;
-                    gy1 = s1;
-                }
-            } else if (bx.target != NULL) {
-                int ob0 = wsnap_body_top(bx.target, tab_h);
-                int ob1 = bx.target->frame.y + bx.target->frame.h - 1;
-
-                if (ob1 < body_y0) {
-                    int reach = ny - DESKTOP_WIDGET_SNAP_BRIDGE;
-
-                    gy0 = (ob0 > reach) ? ob0 : reach;
-                } else if (ob0 > body_y1) {
-                    int reach = body_y1 + DESKTOP_WIDGET_SNAP_BRIDGE;
-
-                    gy1 = (ob1 < reach) ? ob1 : reach;
-                }
-            } else {
-                gy0 -= 8;
-                gy1 += 8;
-            }
-            if (gy0 < 0) { gy0 = 0; }
-            if (gy1 >= sh) { gy1 = sh - 1; }
-            app->wsnap.vx = bx.line;
-            app->wsnap.vy0 = gy0;
-            app->wsnap.vy1 = gy1;
-            if (gy1 >= gy0) {
-                tiku_rect_t vr = { bx.line - 3, gy0 - 1, 7, gy1 - gy0 + 3 };
-
-                app->wsnap.guide_bounds = vr;
-            }
-        }
-        if (by.found) {
-            int gx0 = nx;
-            int gx1 = nx + fw - 1;
-
-            if (by.kind == DESKTOP_WSNAP_GAP && by.target != NULL) {
-                int s0 = (nx > by.target->frame.x) ? nx : by.target->frame.x;
-                int tr = by.target->frame.x + by.target->frame.w - 1;
-                int s1 = (nx + fw - 1 < tr) ? (nx + fw - 1) : tr;
-
-                if (s1 - s0 >= 16) {
-                    gx0 = s0;
-                    gx1 = s1;
-                }
-            } else if (by.target != NULL) {
-                int ox0 = by.target->frame.x;
-                int ox1 = by.target->frame.x + by.target->frame.w - 1;
-
-                if (ox1 < nx) {
-                    int reach = nx - DESKTOP_WIDGET_SNAP_BRIDGE;
-
-                    gx0 = (ox0 > reach) ? ox0 : reach;
-                } else if (ox0 > nx + fw - 1) {
-                    int reach = nx + fw - 1 + DESKTOP_WIDGET_SNAP_BRIDGE;
-
-                    gx1 = (ox1 < reach) ? ox1 : reach;
-                }
-            } else {
-                gx0 -= 8;
-                gx1 += 8;
-            }
-            if (gx0 < 0) { gx0 = 0; }
-            if (gx1 >= sw) { gx1 = sw - 1; }
-            app->wsnap.hy = by.line;
-            app->wsnap.hx0 = gx0;
-            app->wsnap.hx1 = gx1;
-            if (gx1 >= gx0) {
-                tiku_rect_t hr = { gx0 - 1, by.line - 3, gx1 - gx0 + 3, 7 };
-
-                app->wsnap.guide_bounds =
-                    (app->wsnap.guide_bounds.w > 0 &&
-                     app->wsnap.guide_bounds.h > 0)
-                        ? tiku_rect_union(app->wsnap.guide_bounds, hr)
-                        : hr;
-            }
-        }
+        wsnap_consider(&by, frame.y, of.y,
+                       fh, sh, 1, tab_h, 1, o_body_top);
+        wsnap_consider(&by, frame.y, of.y + of.h - fh,
+                       fh, sh, 1, tab_h, 1, of.y + of.h - 1);
+        wsnap_consider(&by, frame.y, of.y + (of.h - fh) / 2,
+                       fh, sh, 1, tab_h, 3,
+                       of.y + w_body_off + (of.h - w_body_off) / 2);
     }
 
-    moved = (before.x != w->frame.x || before.y != w->frame.y);
-    guides_changed =
-        prev_vk != app->wsnap.v_kind || prev_hk != app->wsnap.h_kind ||
-        (app->wsnap.v_kind != DESKTOP_WSNAP_NONE &&
-         (prev_vx != app->wsnap.vx || prev_vy0 != app->wsnap.vy0 ||
-          prev_vy1 != app->wsnap.vy1)) ||
-        (app->wsnap.h_kind != DESKTOP_WSNAP_NONE &&
-         (prev_hy != app->wsnap.hy || prev_hx0 != app->wsnap.hx0 ||
-          prev_hx1 != app->wsnap.hx1));
-    if (!moved && !guides_changed) {
+    if (marks && bx.found) {
+        marks[0] = (tiku_rect_t){bx.line, frame.y - 10, 2, 8};
+        marks[1] = (tiku_rect_t){bx.line, frame.y + fh + 2, 2, 8};
+    }
+    if (marks && by.found) {
+        marks[2] = (tiku_rect_t){frame.x - 10, by.line, 8, 2};
+        marks[3] = (tiku_rect_t){frame.x + fw + 2, by.line, 8, 2};
+    }
+    frame.x = nx;
+    if (by.found) frame.y = by.pos;
+    return frame;
+}
+
+/** @brief Include the visible alignment marks in the next repaint. */
+static tiku_rect_t
+widget_mark_damage(const desktop_t *app, tiku_rect_t damage)
+{
+    for (int i = 0; i < 4; i++) {
+        if (app->wsnap.marks[i].w)
+            damage = tiku_trk_damage_union(damage, app->wsnap.marks[i]);
+    }
+    return damage;
+}
+
+/** @brief Preview the drop without changing the pointer-to-window offset. */
+static tiku_rect_t
+desktop_widget_snap_move(desktop_t *app, tiku_window_t *w, tiku_rect_t before)
+{
+    tiku_rect_t damage;
+
+    if (before.x == w->frame.x && before.y == w->frame.y)
         return tiku_trk_damage_none();
+    damage = widget_mark_damage(app, tiku_rect_union(before, w->frame));
+    desktop_widget_snap_clear(app);
+    app->wsnap.win = w;
+    app->wsnap.generation = w->generation;
+    (void)widget_drop_target(app, w, app->wsnap.marks);
+    return widget_mark_damage(app, damage);
+}
+
+/** @brief Apply a drop on release and erase the preview even on cancellation. */
+static tiku_rect_t
+desktop_widget_snap_end(desktop_t *app, tiku_window_t *w, const tiku_event_t *ev)
+{
+    tiku_rect_t damage = widget_mark_damage(app, tiku_trk_damage_none());
+
+    if (w && w == app->wsnap.win && w->open && w->auto_hide_tab &&
+        w->generation == app->wsnap.generation &&
+        ev->type == TIKU_EVENT_POINTER_UP && ev->button == 1) {
+        tiku_rect_t before = w->frame;
+
+        /* The release may carry the final pointer sample. */
+        (void)tiku_workspace_track(app->desk, ev->x, ev->y);
+        w->frame = widget_drop_target(app, w, NULL);
+        if (before.x != w->frame.x || before.y != w->frame.y) {
+            damage = tiku_trk_damage_union(damage, before);
+            damage = tiku_trk_damage_union(damage, w->frame);
+        }
     }
-    dmg = moved ? tiku_rect_union(before, w->frame) : tiku_trk_damage_none();
-    if (prev_bounds.w > 0 && prev_bounds.h > 0) {
-        dmg = tiku_trk_damage_union(dmg, prev_bounds);
-    }
-    if (app->wsnap.guide_bounds.w > 0 && app->wsnap.guide_bounds.h > 0) {
-        dmg = tiku_trk_damage_union(dmg, app->wsnap.guide_bounds);
-    }
-    return dmg;
+    desktop_widget_snap_clear(app);
+    return damage;
 }
 
 /** @brief Keep visible windows' close controls clear of the display edges. */
@@ -960,11 +793,7 @@ windows_press(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
         } else if (hit == TIKU_HIT_TAB || hit == TIKU_HIT_RESIZE) {
             app->resize_track = (hit == TIKU_HIT_RESIZE) ? w : NULL;
             tiku_workspace_begin_track(app->desk, w, hit, ev->x, ev->y);
-            if (hit == TIKU_HIT_TAB && w->auto_hide_tab) {
-                desktop_widget_snap_begin(app, w, ev->x, ev->y);
-            } else {
-                desktop_widget_snap_clear(app);
-            }
+            desktop_widget_snap_clear(app);
         }
         /* A press on a frame raises the window and may hold a tab box down:
          * the windows restacked and the two that traded the focus. */
@@ -1105,8 +934,7 @@ windows_move(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
             *damage = tiku_trk_damage_all();
         } else if (tiku_workspace_moving(app->desk) == pw) {
             if (pw->auto_hide_tab) {
-                *damage = desktop_widget_snap_move(app, pw, ev->x, ev->y,
-                                                   before);
+                *damage = desktop_widget_snap_move(app, pw, before);
             } else {
                 *damage = memcmp(&before, &pw->frame, sizeof before) != 0
                               ? tiku_rect_union(before, pw->frame)
@@ -1192,8 +1020,7 @@ windows_move(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
                 resize_deliver(app, app->resize_track);
             }
             if (moving != NULL && moving->auto_hide_tab) {
-                *damage = desktop_widget_snap_move(app, moving, ev->x, ev->y,
-                                                   before);
+                *damage = desktop_widget_snap_move(app, moving, before);
             } else {
                 *damage = moving ? tiku_rect_union(before, moving->frame)
                                  : tiku_trk_damage_all();
@@ -1227,10 +1054,10 @@ windows_release(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
 
         if (alert_model(app)->open) pe.type = TIKU_EVENT_DEACTIVATED;
         if (ev->button == 1) app->prefs_track = NULL;
-        if (pw->open) (void)tiku_window_send(pw, &pe);
         if (was_moving) {
-            snap_gone = desktop_widget_snap_end(app);
+            snap_gone = desktop_widget_snap_end(app, pw, &pe);
         }
+        if (pw->open) (void)tiku_window_send(pw, &pe);
         if (was_moving || (is_widget && !alert_model(app)->open)) {
             *damage = snap_gone;
         } else {
@@ -1308,7 +1135,8 @@ windows_release(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
         return 1;
     }
     {
-        tiku_rect_t snap_gone = desktop_widget_snap_end(app);
+        tiku_window_t *moving = tiku_workspace_moving(app->desk);
+        tiku_rect_t snap_gone = desktop_widget_snap_end(app, moving, ev);
 
         tiku_workspace_end_track(app->desk);
         if (!tiku_trk_damage_is_none(snap_gone)) {

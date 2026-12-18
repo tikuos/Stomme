@@ -676,60 +676,6 @@ desktop_draw_widget_return(desktop_t *app)
     }
 }
 
-/** @brief Paint one vertical magnetic snap guide at @p x from @p y0 to @p y1. */
-static void
-draw_widget_snap_v(tiku_surface_t *s, int x, int y0, int y1, int kind,
-                   tiku_rgb_t col, tiku_rgb_t halo)
-{
-    int y;
-
-    if (y1 < y0) {
-        return;
-    }
-    if (kind == 3) {
-        for (y = y0; y <= y1; y += 8) {
-            int seg = (y + 4 <= y1) ? 5 : (y1 - y + 1);
-
-            tiku_vline(s, x + 1, y, seg, halo);
-            tiku_vline(s, x, y, seg, col);
-        }
-    } else {
-        tiku_vline(s, x + 1, y0, y1 - y0 + 1, halo);
-        tiku_vline(s, x, y0, y1 - y0 + 1, col);
-        if (kind == 1) {
-            tiku_hline(s, x - 3, y0, 7, col);
-            tiku_hline(s, x - 3, y1, 7, col);
-        }
-    }
-}
-
-/** @brief Paint one horizontal magnetic snap guide at @p y from @p x0 to @p x1. */
-static void
-draw_widget_snap_h(tiku_surface_t *s, int y, int x0, int x1, int kind,
-                   tiku_rgb_t col, tiku_rgb_t halo)
-{
-    int x;
-
-    if (x1 < x0) {
-        return;
-    }
-    if (kind == 3) {
-        for (x = x0; x <= x1; x += 8) {
-            int seg = (x + 4 <= x1) ? 5 : (x1 - x + 1);
-
-            tiku_hline(s, x, y + 1, seg, halo);
-            tiku_hline(s, x, y, seg, col);
-        }
-    } else {
-        tiku_hline(s, x0, y + 1, x1 - x0 + 1, halo);
-        tiku_hline(s, x0, y, x1 - x0 + 1, col);
-        if (kind == 1) {
-            tiku_vline(s, x0, y - 3, 7, col);
-            tiku_vline(s, x1, y - 3, 7, col);
-        }
-    }
-}
-
 void
 desktop_draw_widget_snap_guides(desktop_t *app)
 {
@@ -738,10 +684,8 @@ desktop_draw_widget_snap_guides(desktop_t *app)
 
     if (app == NULL || app->surf == NULL || app->desk == NULL ||
         app->wsnap.win == NULL || !app->wsnap.win->open ||
+        app->wsnap.win->generation != app->wsnap.generation ||
         tiku_workspace_moving(app->desk) != app->wsnap.win) {
-        return;
-    }
-    if (app->wsnap.v_kind == 0 && app->wsnap.h_kind == 0) {
         return;
     }
     s = app->surf;
@@ -755,13 +699,17 @@ desktop_draw_widget_snap_guides(desktop_t *app)
         col = TIKU_C_TAB;
         halo = TIKU_RGB(0x16, 0x24, 0x36);
     }
-    if (app->wsnap.v_kind != 0) {
-        draw_widget_snap_v(s, app->wsnap.vx, app->wsnap.vy0, app->wsnap.vy1,
-                           app->wsnap.v_kind, col, halo);
-    }
-    if (app->wsnap.h_kind != 0) {
-        draw_widget_snap_h(s, app->wsnap.hy, app->wsnap.hx0, app->wsnap.hx1,
-                           app->wsnap.h_kind, col, halo);
+    for (int i = 0; i < 4; i++) {
+        tiku_rect_t mark = app->wsnap.marks[i];
+
+        if (!mark.w) continue;
+        if (mark.w < mark.h) {
+            tiku_vline(s, mark.x + 1, mark.y, mark.h, halo);
+            tiku_vline(s, mark.x, mark.y, mark.h, col);
+        } else {
+            tiku_hline(s, mark.x, mark.y + 1, mark.w, halo);
+            tiku_hline(s, mark.x, mark.y, mark.w, col);
+        }
     }
 }
 

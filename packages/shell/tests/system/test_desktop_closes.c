@@ -1077,18 +1077,50 @@ widget_enter_persistent_and_tab_timeout(desktop_t *app)
     tiku_workspace_close(app->desk, w);
 }
 
-/** @brief Magnetic drag snapping aligns widgets to neighbors and work-area edges. */
+/** @brief Check the guide pixels against a uniform window and background. */
+static void
+check_widget_guides(desktop_t *app, tiku_window_t *w, int vertical)
+{
+    tiku_surface_t *s = app->surf;
+    tiku_rect_t frame = w->frame;
+    tiku_rgb_t background = TIKU_RGB(0x46, 0x56, 0x67);
+    int inside = 0, visible = 0;
+
+    tiku_fill(s, (tiku_rect_t){0, 0, s->w, s->h}, background);
+    desktop_draw_widget_snap_guides(app);
+    for (int y = 0; y < s->h; y++) {
+        for (int x = 0; x < s->w; x++) {
+            if (s->px[y * tiku_surface_stride(s) + x] == background) continue;
+            if (tiku_rect_contains(frame, x, y)) inside++;
+            if (vertical ? (y < frame.y || y >= frame.y + frame.h) :
+                           (x < frame.x || x >= frame.x + frame.w)) visible++;
+        }
+    }
+    check(!inside, "alignment guides leave the moving window intact");
+    check(visible > 0, "alignment marks appear outside the moving window");
+}
+
+/** @brief Check that a partial repaint covers a complete window frame. */
+static int
+covers_frame(tiku_rect_t damage, tiku_rect_t frame)
+{
+    return !tiku_trk_damage_is_all(damage) &&
+           damage.x <= frame.x && damage.y <= frame.y &&
+           damage.x + damage.w >= frame.x + frame.w &&
+           damage.y + damage.h >= frame.y + frame.h;
+}
+
+/** @brief Widget tabs and bodies follow the pointer until a nearby drop. */
 static void
 widget_magnetic_drag_snap(desktop_t *app)
 {
     tiku_window_t *anchor, *dragged, *normal;
     test_wdrag_t drag_ctx = { .ws = app->desk };
-    tiku_rect_t dmg, snap_box;
+    tiku_rect_t dmg, before;
     tiku_event_t ev;
-    int px, py, tab_h, step;
-    tiku_rgb_t before_px, guide_px;
+    int px, py, tab_h, follows;
 
-    printf("Widgets magnetically snap to neighbors and work edges during drags\n");
+    printf("Widget drag follows the pointer and snaps on release\n");
     anchor = tiku_workspace_open(app->desk, "Anchor",
                                  (tiku_rect_t){ 40, 60, 200, 140 },
                                  NULL, NULL, NULL);
@@ -1106,7 +1138,6 @@ widget_magnetic_drag_snap(desktop_t *app)
     tiku_window_set_handlers(dragged, test_widget_drag_event, NULL, NULL);
     tiku_workspace_activate(app->desk, dragged);
 
-    /* Title-tab drag close to anchor's right+12 gutter and top edge snaps both axes. */
     tab_h = tiku_window_tab_h();
     px = dragged->frame.x + 50;
     py = dragged->frame.y + tab_h / 2;
@@ -1117,93 +1148,34 @@ widget_magnetic_drag_snap(desktop_t *app)
     check(tiku_workspace_moving(app->desk) == dragged,
           "workspace is moving dragged widget");
 
-    /* Move raw origin from (350,120) to (248,66): within 11 px of (252,60). */
-    ev = (tiku_event_t){
-        .type = TIKU_EVENT_POINTER_MOVE, .x = px - 102, .y = py - 54
-    };
-    (void)windows_move(app, &ev, &dmg);
-    check(dragged->frame.x == 252 && dragged->frame.y == 60,
-          "tab drag snaps to neighbor right+12 gap and top-to-top alignment");
-    check(app->wsnap.v_kind == 1 && app->wsnap.h_kind == 2,
-          "gap vertical guide and edge horizontal guide are both active");
-    check(!tiku_trk_damage_is_all(dmg) && dmg.w > 0 && dmg.h > 0,
-          "magnetic snap move keeps bounded partial damage");
-
-    /* Drawing snap guides paints visible pixels along the active gutter guide. */
-    tiku_fill(app->surf, (tiku_rect_t){ 0, 0, app->surf->w, app->surf->h },
-              TIKU_C_BACKDROP);
-    before_px = app->surf->px[(size_t)(app->wsnap.vy0 + 10) *
-                              (size_t)app->surf->w + (size_t)app->wsnap.vx];
-    desktop_draw_widget_snap_guides(app);
-    guide_px = app->surf->px[(size_t)(app->wsnap.vy0 + 10) *
-                             (size_t)app->surf->w + (size_t)app->wsnap.vx];
-    check(guide_px != before_px,
-          "snap guide draws visible alignment line on surface");
-
-    /* Pulling 1 px at a time holds steady inside detent, then breaks free cleanly. */
-    for (step = 1; step <= 15; step++) {
+    /* Cross both edges of the 11-pixel snap range one pixel at a time. */
+    follows = 1;
+    for (int x = 239; x <= 265; x++) {
+        before = dragged->frame;
         ev = (tiku_event_t){
-            .type = TIKU_EVENT_POINTER_MOVE,
-            .x = px - 102 + step, .y = py - 54
+            .type = TIKU_EVENT_POINTER_MOVE, .x = px + x - 350, .y = py - 54
         };
         (void)windows_move(app, &ev, &dmg);
-        if (248 + step <= 263) {
-            check(dragged->frame.x == 252,
-                  "widget holds steady on magnet inside capture radius");
-            check(tiku_trk_damage_is_none(dmg),
-                  "holding on magnet produces zero redundant damage");
-        }
+        if (dragged->frame.x != x || dragged->frame.y != 66 ||
+            !covers_frame(dmg, before) || !covers_frame(dmg, dragged->frame))
+            follows = 0;
     }
-    /* At step 16: raw_x = 264 (> 252 + 11) -> breaks free to 264, Y still snapped. */
-    ev = (tiku_event_t){
-        .type = TIKU_EVENT_POINTER_MOVE,
-        .x = px - 102 + 16, .y = py - 54
-    };
+    check(follows, "tab drag crosses the gutter without sticking or jumping");
+    ev.x = px - 102;
     (void)windows_move(app, &ev, &dmg);
-    check(dragged->frame.x == 264 && dragged->frame.y == 60,
-          "widget breaks cleanly out of horizontal magnet at 12 px delta");
-    check(app->wsnap.v_kind == 0 && app->wsnap.h_kind == 2,
-          "vertical gap guide clears on break-free while horizontal stays active");
-
-    /* Drag below anchor: snaps left-to-left (x=40) and below+12 (y=212). */
-    ev = (tiku_event_t){
-        .type = TIKU_EVENT_POINTER_MOVE,
-        .x = px - 306, .y = py + 88
-    };
-    (void)windows_move(app, &ev, &dmg);
-    check(dragged->frame.x == 40 && dragged->frame.y == 212,
-          "tab drag snaps left-to-left and bottom+12 beneath neighbor");
-    check(app->wsnap.v_kind == 2 && app->wsnap.h_kind == 1,
-          "left-edge and horizontal-gap guides activate below neighbor");
-
-    /* Drag horizontally toward anchor's center below it: snaps center-to-center (x=50). */
-    ev = (tiku_event_t){
-        .type = TIKU_EVENT_POINTER_MOVE,
-        .x = px - 298, .y = py + 140
-    };
-    (void)windows_move(app, &ev, &dmg);
-    check(dragged->frame.x == 50 && app->wsnap.v_kind == 3,
-          "widget snaps center-to-center beneath wider neighbor");
-
-    /* Releasing clears snap state and damages prior guide bounds so guides erase. */
-    snap_box = app->wsnap.guide_bounds;
-    ev = (tiku_event_t){
-        .type = TIKU_EVENT_POINTER_UP, .button = 1,
-        .x = px - 298, .y = py + 140
-    };
+    before = dragged->frame;
+    check(before.x == 248 && before.y == 66, "tab keeps the pointer offset");
+    check_widget_guides(app, dragged, 0);
+    ev.type = TIKU_EVENT_POINTER_UP;
+    ev.button = 1;
     (void)windows_release(app, &ev, &dmg);
-    check(app->wsnap.win == NULL && app->wsnap.v_kind == 0 &&
-          app->wsnap.h_kind == 0,
-          "release clears active magnetic snap state");
-    check(!tiku_trk_damage_is_all(dmg) &&
-          dmg.x == snap_box.x && dmg.y == snap_box.y &&
-          dmg.w == snap_box.w && dmg.h == snap_box.h,
-          "release damages exact prior snap guide bounds to erase guides");
+    check(dragged->frame.x == 252 && dragged->frame.y == 60,
+          "tab release applies the gutter and top edge");
+    check(covers_frame(dmg, before) && covers_frame(dmg, dragged->frame),
+          "release repaints both positions with bounded damage");
+    check(app->wsnap.win == NULL, "tab release clears the preview");
 
-    /* Body-drag snaps identically to title-tab drag and respects work-area margins. */
-    dragged->frame.x = 350;
-    dragged->frame.y = 120;
-    tiku_workspace_activate(app->desk, dragged);
+    /* The selected centre line crosses the card at x=140. */
     px = dragged->frame.x + 80;
     py = dragged->frame.y + 80;
     ev = (tiku_event_t){
@@ -1211,25 +1183,51 @@ widget_magnetic_drag_snap(desktop_t *app)
     };
     check(windows_press(app, &ev, &dmg) == 1, "widget body press handled");
     ev = (tiku_event_t){
-        .type = TIKU_EVENT_POINTER_MOVE, .x = px - 102, .y = py - 54
+        .type = TIKU_EVENT_POINTER_MOVE, .x = 52 + 80, .y = 260 + 80
     };
-    check(windows_move(app, &ev, &dmg) == 1, "widget body drag handled");
-    check(dragged->frame.x == 252 && dragged->frame.y == 60,
-          "body drag snaps to neighbor right+12 gutter and top alignment");
-    /* Move near top-left work-area margin (12, 12) from raw (248, 66) -> (16, 17). */
+    check(windows_move(app, &ev, &dmg) == 1, "body drag handled");
+    check(dragged->frame.x == 52 && dragged->frame.y == 260,
+          "body follows the pointer near a centre alignment");
+    check_widget_guides(app, dragged, 1);
+    before = dragged->frame;
+    ev.type = TIKU_EVENT_POINTER_UP;
+    ev.button = 1;
+    check(windows_release(app, &ev, &dmg) == 1, "body release handled");
+    check(dragged->frame.x == 50 && dragged->frame.y == 260,
+          "release aligns the horizontal centre and preserves the free axis");
+    check(app->wsnap.win == NULL && covers_frame(dmg, before) &&
+          covers_frame(dmg, dragged->frame),
+          "body release repaints both frames");
+
     ev = (tiku_event_t){
-        .type = TIKU_EVENT_POINTER_MOVE, .x = px - 334, .y = py - 103
+        .type = TIKU_EVENT_POINTER_DOWN, .button = 1, .x = 130, .y = 340
     };
-    check(windows_move(app, &ev, &dmg) == 1, "body drag to screen edge handled");
+    (void)windows_press(app, &ev, &dmg);
+    ev = (tiku_event_t){.type = TIKU_EVENT_POINTER_MOVE, .x = 96, .y = 97};
+    (void)windows_move(app, &ev, &dmg);
+    check(dragged->frame.x == 16 && dragged->frame.y == 17,
+          "movement near a screen edge keeps the finger offset");
+    ev.type = TIKU_EVENT_POINTER_UP;
+    ev.button = 1;
+    (void)windows_release(app, &ev, &dmg);
     check(dragged->frame.x == 12 && dragged->frame.y == 12,
-          "widget snaps cleanly to 12 px top-left work-area margin");
+          "release snaps to the work area margins");
+
+    /* The last sample leaves the preview range before another move. */
     ev = (tiku_event_t){
-        .type = TIKU_EVENT_POINTER_UP, .button = 1,
-        .x = px - 334, .y = py - 103
+        .type = TIKU_EVENT_POINTER_DOWN, .button = 1, .x = 92, .y = 92
     };
-    check(windows_release(app, &ev, &dmg) == 1, "body drag release handled");
-    check(app->wsnap.win == NULL && !tiku_trk_damage_is_all(dmg) && dmg.w > 0,
-          "body drag release clears snap state with bounded guide erase damage");
+    (void)windows_press(app, &ev, &dmg);
+    ev = (tiku_event_t){.type = TIKU_EVENT_POINTER_MOVE, .x = 102, .y = 150};
+    (void)windows_move(app, &ev, &dmg);
+    check(dragged->frame.x == 22 && dragged->frame.y == 70,
+          "a second drag starts from the previous drop");
+    ev = (tiku_event_t){
+        .type = TIKU_EVENT_POINTER_UP, .button = 1, .x = 104, .y = 152
+    };
+    (void)windows_release(app, &ev, &dmg);
+    check(dragged->frame.x == 24 && dragged->frame.y == 72,
+          "release twelve pixels from alignment leaves both axes free");
 
     /* Programmatic moves bypass magnetic snapping so session restore/Snap stay exact. */
     check(desktop_window_resource_perform(app, dragged, TIKU_TRK_WINDOW_MOVE,
@@ -1256,8 +1254,7 @@ widget_magnetic_drag_snap(desktop_t *app)
         (void)windows_move(app, &ev, &dmg);
         check(normal->frame.x == 248 && normal->frame.y == 66,
               "non-widget window moves freely without magnetic widget snap");
-        check(app->wsnap.win == NULL && app->wsnap.v_kind == 0 &&
-              app->wsnap.h_kind == 0,
+        check(app->wsnap.win == NULL,
               "non-widget drag does not activate widget snap guides");
         ev = (tiku_event_t){
             .type = TIKU_EVENT_POINTER_UP, .button = 1,

@@ -748,17 +748,11 @@ typedef struct desktop {
     tiku_window_t       *widget_tab_win; /**< focused floating widget awaiting tab hide */
     uint64_t             widget_tab_gen; /**< generation of widget_tab_win */
     int64_t              widget_tab_touched; /**< last interaction time, microseconds */
-    /** Active magnetic snap state and alignment guides during a widget drag. */
+    /** The drag preview belongs to one open instance of a widget. */
     struct {
-        tiku_window_t *win;             /**< widget being dragged, or NULL */
-        int            raw_x, raw_y;    /**< unsnapped frame origin */
-        int            last_px;         /**< last pointer x during drag */
-        int            last_py;         /**< last pointer y during drag */
-        int            v_kind;          /**< 0 none, 1 gap, 2 edge, 3 center */
-        int            h_kind;          /**< 0 none, 1 gap, 2 edge, 3 center */
-        int            vx, vy0, vy1;    /**< vertical guide x and y span */
-        int            hy, hx0, hx1;    /**< horizontal guide y and x span */
-        tiku_rect_t    guide_bounds;    /**< bounding rect of active guides */
+        tiku_window_t *win;
+        uint64_t       generation;   /**< distinguishes reused window slots */
+        tiku_rect_t    marks[4];     /**< top, bottom, left and right ticks */
     } wsnap;
     /** The global menu bar: 1 on, 0 off, -1 until the first sync. It is one
      * strip at the top of the screen: the system menu at its left and the
@@ -1512,7 +1506,7 @@ tiku_rect_t desktop_widget_return_rect(const desktop_t *app);
 tiku_rect_t desktop_widget_snap_rect(const desktop_t *app);
 /** @brief Paint the floating Desktop return and Snap pills in widgets-only mode. */
 void desktop_draw_widget_return(desktop_t *app);
-/** @brief Paint magnetic snap alignment guides while dragging a floating widget. */
+/** @brief Paint alignment marks outside the moving widget. */
 void desktop_draw_widget_snap_guides(desktop_t *app);
 void set_backdrop_color(void *context, const tiku_trk_color_t *color);
 
@@ -1759,7 +1753,7 @@ void desktop_vfs_request(desktop_t *app, int session,
 /* tiku_trk_desktop_windows.c */
 void desktop_windows_attach(desktop_t *app);
 void desktop_keep_window_tabs_visible(desktop_t *app);
-/** @brief Clear any active magnetic widget drag-snap state and guides. */
+/** @brief Discard the widget drop preview without moving the window. */
 void desktop_widget_snap_clear(desktop_t *app);
 
 /** @brief Capture the inherited supervisor channel before application
