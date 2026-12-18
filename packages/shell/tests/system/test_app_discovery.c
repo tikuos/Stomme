@@ -81,14 +81,24 @@ int main(void)
     assert(path[0] == '/');
     char tiny[2]; assert(!canonical_directory(root, tiny, sizeof tiny));
 
-    /* audio is a category; a name outside the list is refused. */
+    /* audio and widgets are categories; a name outside the list is refused. */
     {
         tiku_manifest_t m;
         char error[96];
+        uint32_t heap = 0u;
+        static const char widget_pkg[] =
+            "version=1\nid=org.tikuos.widget.dengue\nname=Dengue (Singapore)\n"
+            "module=dengue.so\nheap_bytes=262144\ncategory=widgets\n"
+            "icon=app_sensors\n";
         snprintf(path, sizeof path, "%s/audio.manifest", root);
         file(root, "audio.manifest", "version=1\nid=recorder\nname=Recorder\n"
              "module=recorder.so\ncategory=audio\n");
         assert(tiku_manifest_read(path, &m, error, sizeof error) == 0 && !strcmp(m.category, "audio"));
+        file(root, "audio.manifest", "version=1\nid=dengue\nname=Dengue\n"
+             "module=dengue.so\ncategory=widgets\n");
+        assert(tiku_manifest_read(path, &m, error, sizeof error) == 0 && !strcmp(m.category, "widgets"));
+        assert(tiku_manifest_parse_package(widget_pkg, sizeof widget_pkg - 1u, &m, &heap) == 0 &&
+               !strcmp(m.category, "widgets") && heap == 262144u);
         file(root, "audio.manifest", "version=1\nid=recorder\nname=Recorder\n"
              "module=recorder.so\ncategory=sound\n");
         assert(tiku_manifest_read(path, &m, error, sizeof error) == -1);

@@ -87,7 +87,7 @@
         !identifier(m.module) || n < 4 || strcmp(m.module + n - 3, ".so") ||
         (strcmp(m.category, "applications") && strcmp(m.category, "programming") &&
          strcmp(m.category, "documents") && strcmp(m.category, "graphics") &&
-         strcmp(m.category, "audio") &&
+         strcmp(m.category, "audio") && strcmp(m.category, "widgets") &&
          strcmp(m.category, "utilities") && strcmp(m.category, "development") &&
          strcmp(m.category, "device-tools") && strcmp(m.category, "demos")) ||
         (m.icon[0] && !identifier(m.icon))) ok = 0;
