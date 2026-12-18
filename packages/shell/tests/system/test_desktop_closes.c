@@ -491,9 +491,12 @@ widget_mode_cycle(desktop_t *app)
             }
         }
     }
-    check(painted && pill.w >= 104 && pill.x + pill.w < app->surf->w &&
-          snap_pill.w >= 78 && snap_pill.x + snap_pill.w < pill.x,
-          "floating Snap and Desktop pills render inside the top-right corner");
+    check(painted && pill.w >= 104 &&
+          pill.x == enter_pill.x && pill.y == enter_pill.y &&
+          pill.w == enter_pill.w && pill.h == enter_pill.h &&
+          snap_pill.w >= 78 && snap_pill.x == pill.x + pill.w + 8 &&
+          snap_pill.y == pill.y,
+          "Desktop toggle keeps same bottom-left spot and Snap sits beside it");
 
     /* Tap the floating Snap pill to separate overlapping widgets. */
     app->lens.used = 1;

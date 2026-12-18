@@ -487,20 +487,64 @@ draw_frame(desktop_t *app, const tiku_rect_t *damage, int64_t started)
     tiku_clip_damage(app->surf, NULL);
 }
 
+/** @brief Shared width of the Desktop/Widgets mode toggle pill. */
+static int
+widget_mode_pill_width(void)
+{
+    const tiku_font_t *bold = tiku_font_bold();
+    int tw_w = tiku_text_width(bold, "Widgets");
+    int tw_d = tiku_text_width(bold, "Desktop");
+    int tw = (tw_w > tw_d) ? tw_w : tw_d;
+    int w = tw + 48;
+
+    return (w < 104) ? 104 : w;
+}
+
+/**
+ * @brief Draw the shared Desktop/Widgets toggle pill: shadow, rounded body,
+ *        miniature toggle switch (knob left when @p on is 0, right when 1),
+ *        and bold @p label.
+ */
+static void
+draw_widget_mode_pill(tiku_surface_t *s, tiku_rect_t pill, int pressed,
+                      int on, const char *label)
+{
+    const tiku_font_t *bold = tiku_font_bold();
+    tiku_rect_t shadow = { pill.x + 1, pill.y + 2, pill.w, pill.h };
+    tiku_rect_t track = { pill.x + 9, pill.y + (pill.h - 12) / 2, 22, 12 };
+    tiku_rect_t knob = { on ? (track.x + track.w - 11) : (track.x + 1),
+                         track.y + 1, 10, 10 };
+    tiku_rect_t label_box = { track.x + track.w + 4, pill.y,
+                              pill.x + pill.w - (track.x + track.w + 8),
+                              pill.h };
+    tiku_rgb_t shadow_col = tiku_theme_is_dark()
+                                ? TIKU_RGB(0x0a, 0x0d, 0x12)
+                                : tiku_tint(TIKU_C_PANEL, 1.55f);
+    tiku_rgb_t bg = pressed ? tiku_tint(TIKU_C_PANEL, 0.84f) : TIKU_C_PANEL;
+    tiku_rgb_t border = tiku_tint(TIKU_C_PANEL, 1.48f);
+    tiku_rgb_t accent = tiku_theme_achromatic() ? tiku_grey(TIKU_C_SELECT)
+                                                : TIKU_C_SELECT;
+    tiku_rgb_t track_bg = on ? accent : tiku_tint(TIKU_C_PANEL, 1.28f);
+
+    tiku_fill_round(s, shadow, 6, TIKU_CORNER_ALL, shadow_col);
+    tiku_fill_round(s, pill, 6, TIKU_CORNER_ALL, bg);
+    tiku_frame_round(s, pill, 6, TIKU_CORNER_ALL, border);
+    tiku_fill_round(s, track, 6, TIKU_CORNER_ALL, track_bg);
+    tiku_frame_round(s, track, 6, TIKU_CORNER_ALL, border);
+    tiku_fill_round(s, knob, 5, TIKU_CORNER_ALL, TIKU_C_SELTEXT);
+    tiku_text_centered(s, bold, label_box, label, TIKU_C_TEXT);
+}
+
 tiku_rect_t
 desktop_widget_enter_rect(const desktop_t *app)
 {
-    int tw = tiku_text_width(tiku_font_plain(), "Widgets");
-    int w = tw + 30;
-    int h = 24;
+    int w = widget_mode_pill_width();
+    int h = 28;
     int sw = (app != NULL && app->surf != NULL) ? app->surf->w : DESK_W;
     int sh = (app != NULL && app->surf != NULL) ? app->surf->h : DESK_H;
     int x = 12;
     int y = sh - h - 12;
 
-    if (w < 80) {
-        w = 80;
-    }
     if (app != NULL && app->deskbar != NULL &&
         tiku_trk_deskbar_shown(app->deskbar)) {
         tiku_rect_t bar = tiku_trk_deskbar_frame(app->deskbar);
@@ -522,10 +566,7 @@ void
 desktop_draw_widget_enter(desktop_t *app)
 {
     tiku_surface_t *s;
-    tiku_rect_t pill, label_box;
-    const tiku_font_t *plain;
-    tiku_rgb_t bg, border, ink, glyph;
-    int gx, gy;
+    tiku_rect_t pill;
 
     if (app == NULL || app->widget_mode || app->surf == NULL) {
         return;
@@ -534,51 +575,26 @@ desktop_draw_widget_enter(desktop_t *app)
     pill = desktop_widget_enter_rect(app);
     if (s->damage_active &&
         (pill.x + pill.w + 2 <= s->damage.x ||
-         pill.y + pill.h + 2 <= s->damage.y ||
+         pill.y + pill.h + 3 <= s->damage.y ||
          pill.x - 1 >= s->damage.x + s->damage.w ||
          pill.y - 1 >= s->damage.y + s->damage.h)) {
         return;
     }
-    plain = tiku_font_plain();
-    bg = app->widget_enter_pressed
-             ? tiku_tint(TIKU_C_PANEL, 0.86f)
-             : TIKU_C_PANEL;
-    border = tiku_tint(TIKU_C_PANEL, 1.34f);
-    ink = app->widget_enter_pressed
-              ? TIKU_C_TEXT
-              : tiku_dim(TIKU_C_TEXT, TIKU_C_PANEL);
-    glyph = app->widget_enter_pressed
-                ? (tiku_theme_achromatic() ? tiku_grey(TIKU_C_SELECT) : TIKU_C_SELECT)
-                : ink;
-
-    tiku_fill_round(s, pill, 5, TIKU_CORNER_ALL, bg);
-    tiku_frame_round(s, pill, 5, TIKU_CORNER_ALL, border);
-
-    /* Discrete 2x2 tile icon beside the label. */
-    gx = pill.x + 8;
-    gy = pill.y + (pill.h - 9) / 2;
-    tiku_fill(s, (tiku_rect_t){ gx,     gy,     4, 4 }, glyph);
-    tiku_fill(s, (tiku_rect_t){ gx + 5, gy,     4, 4 }, glyph);
-    tiku_fill(s, (tiku_rect_t){ gx,     gy + 5, 4, 4 }, glyph);
-    tiku_fill(s, (tiku_rect_t){ gx + 5, gy + 5, 4, 4 }, glyph);
-
-    label_box = (tiku_rect_t){ gx + 12, pill.y,
-                               pill.x + pill.w - (gx + 16), pill.h };
-    tiku_text_centered(s, plain, label_box, "Widgets", ink);
+    draw_widget_mode_pill(s, pill, app->widget_enter_pressed, 0, "Widgets");
 }
 
 tiku_rect_t
 desktop_widget_return_rect(const desktop_t *app)
 {
-    int tw = tiku_text_width(tiku_font_bold(), "Desktop");
-    int w = tw + 48;
+    int w = widget_mode_pill_width();
     int h = 28;
-    int sw = (app != NULL && app->surf != NULL) ? app->surf->w : DESK_W;
+    int sh = (app != NULL && app->surf != NULL) ? app->surf->h : DESK_H;
+    int y = sh - h - 12;
 
-    if (w < 104) {
-        w = 104;
+    if (y < 12) {
+        y = 12;
     }
-    return (tiku_rect_t){ sw - w - 12, 12, w, h };
+    return (tiku_rect_t){ 12, y, w, h };
 }
 
 tiku_rect_t
@@ -591,16 +607,16 @@ desktop_widget_snap_rect(const desktop_t *app)
     if (w < 78) {
         w = 78;
     }
-    return (tiku_rect_t){ ret.x - w - 8, ret.y, w, ret.h };
+    return (tiku_rect_t){ ret.x + ret.w + 8, ret.y, w, ret.h };
 }
 
 void
 desktop_draw_widget_return(desktop_t *app)
 {
     tiku_surface_t *s;
-    tiku_rect_t pill, shadow, track, knob, label_box;
+    tiku_rect_t pill, sp;
     const tiku_font_t *bold;
-    tiku_rgb_t bg, border, accent;
+    tiku_rgb_t border, accent;
     int i, n, visible_widgets = 0;
 
     if (app == NULL || !app->widget_mode || app->surf == NULL) {
@@ -624,32 +640,20 @@ desktop_draw_widget_return(desktop_t *app)
                            tiku_dim(TIKU_C_TEXT, TIKU_C_PANEL));
     }
     pill = desktop_widget_return_rect(app);
-    shadow = (tiku_rect_t){ pill.x + 1, pill.y + 2, pill.w, pill.h };
-    bg = app->widget_return_pressed
-             ? tiku_tint(TIKU_C_PANEL, 0.84f)
-             : TIKU_C_PANEL;
-    border = tiku_tint(TIKU_C_PANEL, 1.48f);
-    accent = tiku_theme_achromatic() ? tiku_grey(TIKU_C_SELECT) : TIKU_C_SELECT;
-
-    tiku_fill_round(s, shadow, 6, TIKU_CORNER_ALL, TIKU_RGB(0x0a, 0x0d, 0x12));
-    tiku_fill_round(s, pill, 6, TIKU_CORNER_ALL, bg);
-    tiku_frame_round(s, pill, 6, TIKU_CORNER_ALL, border);
-
-    /* Miniature toggle track mirroring the Deskbar switch, knob on right. */
-    track = (tiku_rect_t){ pill.x + 9, pill.y + (pill.h - 12) / 2, 22, 12 };
-    knob = (tiku_rect_t){ track.x + track.w - 11, track.y + 1, 10, 10 };
-    tiku_fill_round(s, track, 6, TIKU_CORNER_ALL, accent);
-    tiku_frame_round(s, track, 6, TIKU_CORNER_ALL, border);
-    tiku_fill_round(s, knob, 5, TIKU_CORNER_ALL, TIKU_C_SELTEXT);
-
-    label_box = (tiku_rect_t){ track.x + track.w + 4, pill.y,
-                               pill.x + pill.w - (track.x + track.w + 8),
-                               pill.h };
-    tiku_text_centered(s, bold, label_box, "Desktop", TIKU_C_TEXT);
+    sp = desktop_widget_snap_rect(app);
+    if (s->damage_active &&
+        (sp.x + sp.w + 2 <= s->damage.x ||
+         pill.y + pill.h + 3 <= s->damage.y ||
+         pill.x - 1 >= s->damage.x + s->damage.w ||
+         pill.y - 1 >= s->damage.y + s->damage.h)) {
+        return;
+    }
+    draw_widget_mode_pill(s, pill, app->widget_return_pressed, 1, "Desktop");
 
     /* Matching floating Snap pill beside Desktop for one-tap best placement. */
+    border = tiku_tint(TIKU_C_PANEL, 1.48f);
+    accent = tiku_theme_achromatic() ? tiku_grey(TIKU_C_SELECT) : TIKU_C_SELECT;
     {
-        tiku_rect_t sp = desktop_widget_snap_rect(app);
         tiku_rect_t sshadow = { sp.x + 1, sp.y + 2, sp.w, sp.h };
         tiku_rgb_t sbg = app->widget_snap_pressed
                              ? tiku_tint(TIKU_C_PANEL, 0.84f)
