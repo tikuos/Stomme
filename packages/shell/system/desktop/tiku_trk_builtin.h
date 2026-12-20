@@ -70,6 +70,8 @@ typedef struct {
     uint8_t     minimized;
     uint8_t     resizable;
     uint8_t     zoomed;
+    uint8_t     hidden;    /**< takes no part in drawing or hit testing */
+    uint8_t     widget;    /**< sits in the widget layer behind programs */
     char        title[48];
 } tiku_trk_builtin_win_t;
 

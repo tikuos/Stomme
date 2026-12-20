@@ -398,6 +398,23 @@ check_widget_switch(desktop_t *app, int widgets, int theme)
                   : "returning to Desktop keeps the selected theme");
 }
 
+/** @brief Whether the shell snapshot lists @p w with these hidden and widget flags. */
+static int
+snapshot_flags(const tiku_window_t *w, int hidden, int widget)
+{
+    tiku_trk_builtin_shell_snapshot_t snap;
+
+    if (tiku_trk_builtin_shell_snapshot(&snap) != 1) {
+        return 0;
+    }
+    for (int i = 0; i < snap.win_count; i++) {
+        if (snap.wins[i].id == (uint32_t)w->generation) {
+            return snap.wins[i].hidden == hidden && snap.wins[i].widget == widget;
+        }
+    }
+    return 0;
+}
+
 /** @brief Exercise the theme switch and the Widgets, Snap and Desktop buttons. */
 static void
 widget_mode_cycle(desktop_t *app)
@@ -577,6 +594,14 @@ widget_mode_cycle(desktop_t *app)
 
     /* Verify builtin shell bridge API for /surface/widget_mode. */
     desktop_offer_builtins(app);
+    check(snapshot_flags(w_app, 0, 0) && snapshot_flags(w_prehid, 1, 0) &&
+          snapshot_flags(w_widget, 0, 1) && snapshot_flags(w_widget2, 0, 1),
+          "the shell snapshot reports hidden programs and widgets");
+    check(tiku_trk_builtin_shell_set_widget_mode(1) == 1 &&
+          snapshot_flags(w_app, 1, 0) && snapshot_flags(w_prehid, 1, 0) &&
+          snapshot_flags(w_widget, 0, 1),
+          "the shell snapshot reports the programs Widgets-only mode hides");
+    (void)tiku_trk_builtin_shell_set_widget_mode(0);
     for (int theme = 0; theme <= 2; theme++) {
         desktop_apply_theme_now(app, theme);
         check_widget_switch(app, 1, theme);

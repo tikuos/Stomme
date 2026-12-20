@@ -301,6 +301,8 @@ tiku_trk_builtin_shell_snapshot(tiku_trk_builtin_shell_snapshot_t *out)
         dst->minimized = (uint8_t)(w->minimized != 0);
         dst->resizable = (uint8_t)(w->resizable != 0);
         dst->zoomed = (uint8_t)(w->zoom_valid != 0);
+        dst->hidden = (uint8_t)(w->hidden != 0);
+        dst->widget = (uint8_t)(w->auto_hide_tab != 0);
         snprintf(dst->title, sizeof dst->title, "%s", w->title);
     }
     return 1;
