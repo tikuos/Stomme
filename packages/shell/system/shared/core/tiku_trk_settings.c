@@ -46,6 +46,12 @@ typedef struct settings_job {
     tiku_resource_error_t error;
     tiku_resource_effect_t effect;
 } settings_job_t;
+/** @brief One preference's value proposed while a save was in flight. */
+typedef struct {
+    int set;
+    int32_t value;
+    char text[TIKU_TRK_PREF_TEXT_MAX];
+} settings_held_t;
 
 struct tiku_trk_settings {
     tiku_trk_prefs_t *model, accepted;
@@ -56,6 +62,7 @@ struct tiku_trk_settings {
     tiku_resource_stamp_t stamp;
     settings_file_t file;
     settings_job_t *reader, *writer;
+    settings_held_t *held;
     char path[SETTINGS_PATH_MAX];
     char (*paths)[TIKU_RESOURCE_PATH_MAX];
     void (*changed)(void *);
@@ -610,6 +617,45 @@ static void publish(tiku_trk_settings_t *owner)
     }
 }
 
+static int submit(void *opaque, const char *path);
+
+/** @brief Keep the values the model changes from the accepted ones, for the
+ * save that follows the one in flight.  Returns -1 without memory for them.
+ */
+static int hold(tiku_trk_settings_t *owner)
+{
+    int i;
+    if (!owner->held)
+        owner->held = calloc((size_t)owner->model->n, sizeof *owner->held);
+    if (!owner->held) return -1;
+    for (i = 0; i < owner->model->n; i++) {
+        const tiku_trk_pref_t *now = &owner->model->pref[i],
+                              *was = &owner->accepted.pref[i];
+        if (now->value == was->value && !strcmp(now->text, was->text))
+            continue;
+        owner->held[i].set = 1;
+        owner->held[i].value = now->value;
+        memcpy(owner->held[i].text, now->text, sizeof now->text);
+    }
+    return 0;
+}
+
+/** @brief Propose the held values over the accepted ones and release them.
+ */
+static void propose_held(tiku_trk_settings_t *owner)
+{
+    int i;
+    if (!owner->held) return;
+    for (i = 0; i < owner->model->n; i++) {
+        if (!owner->held[i].set) continue;
+        owner->model->pref[i].value = owner->held[i].value;
+        memcpy(owner->model->pref[i].text, owner->held[i].text,
+               sizeof owner->held[i].text);
+    }
+    free(owner->held); owner->held = NULL;
+    (void)submit(owner, owner->path);
+}
+
 /** @brief Install completed models and publish job outcomes on the owner
  * thread.
  */
@@ -653,6 +699,7 @@ static void done(void *opaque)
         tiku_resource_snapshot_clear(&value);
     }
     if (changed || owner->resync) publish(owner);
+    if (job->write) propose_held(owner);
 }
 
 /** @brief Release worker snapshots after completion or detached owner
@@ -698,7 +745,9 @@ static int prefs_same(const tiku_trk_prefs_t *a, const tiku_trk_prefs_t *b)
 }
 
 /** @brief Save changed GUI proposals while leaving page-only navigation
- * without I/O.
+ * without I/O.  A valid proposal made while a save is in flight is held:
+ * the values it changes from the accepted ones are proposed again when
+ * that save is over, whatever its outcome.
  */
 static int submit(void *opaque, const char *path)
 {
@@ -706,6 +755,11 @@ static int submit(void *opaque, const char *path)
     if (owner->ready && !owner->error && !strcmp(path, owner->path) &&
         prefs_same(owner->model, &owner->accepted))
         return 0;
+    if (owner->ready && owner->writer && !strcmp(path, owner->path) &&
+        prefs_valid(owner->model) && !hold(owner)) {
+        restore(owner->model, &owner->accepted);
+        return 0;
+    }
     settings_job_t *job = calloc(1, sizeof *job);
     int bad = !job || !owner->ready || owner->writer ||
               strcmp(path, owner->path) || !prefs_valid(owner->model);
@@ -1005,6 +1059,7 @@ void tiku_trk_settings_close(tiku_trk_settings_t *owner)
         tiku_resource_unregister(owner->registry, &owner->stamp);
     file_clear(&owner->file);
     tiku_trk_prefs_free(&owner->accepted);
+    free(owner->held);
     free(owner->paths);
     free(owner);
 }

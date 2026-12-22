@@ -221,6 +221,26 @@ int main(void)
     drain();
     CHECK(!tiku_trk_settings_save_busy(owner) && tiku_trk_prefs_get(&prefs, "DarkMode") == 2);
     value = read_value(registry, "/settings/ui/theme"); CHECK(!strcmp(tiku_msg_find_string(value.desired, "value", 0), "monochrome")); tiku_resource_snapshot_clear(&value);
+    {
+        int motion = !tiku_trk_prefs_get(&prefs, "ReduceMotion"), menu = !tiku_trk_prefs_get(&prefs, "GlobalMenuBar");
+        tiku_trk_prefs_set(&prefs, "ReduceMotion", motion); CHECK(!tiku_trk_prefs_submit(&prefs, path));
+        tiku_trk_prefs_set(&prefs, "DarkMode", 1); CHECK(!tiku_trk_prefs_submit(&prefs, path));
+        tiku_trk_prefs_set(&prefs, "GlobalMenuBar", menu); tiku_trk_prefs_set_text(&prefs, "sound.beep.clip", "held.wav");
+        CHECK(!tiku_trk_prefs_submit(&prefs, path));
+        CHECK(tiku_trk_settings_save_busy(owner) && tiku_trk_prefs_get(&prefs, "DarkMode") == 2 &&
+              tiku_trk_prefs_get(&prefs, "ReduceMotion") == !motion && tiku_trk_prefs_get(&prefs, "GlobalMenuBar") == !menu &&
+              strcmp(tiku_trk_prefs_find(&prefs, "sound.beep.clip")->text, "held.wav"));
+        drain();
+        CHECK(!tiku_trk_settings_save_busy(owner) && !tiku_trk_settings_error(owner));
+        CHECK(tiku_trk_prefs_get(&prefs, "DarkMode") == 1 && tiku_trk_prefs_get(&prefs, "ReduceMotion") == motion &&
+              tiku_trk_prefs_get(&prefs, "GlobalMenuBar") == menu && !strcmp(tiku_trk_prefs_find(&prefs, "sound.beep.clip")->text, "held.wav"));
+        tiku_trk_prefs_init(&restarted); CHECK(!tiku_trk_prefs_load(&restarted, path));
+        CHECK(tiku_trk_prefs_get(&restarted, "DarkMode") == 1 && tiku_trk_prefs_get(&restarted, "ReduceMotion") == motion &&
+              tiku_trk_prefs_get(&restarted, "GlobalMenuBar") == menu && !strcmp(tiku_trk_prefs_find(&restarted, "sound.beep.clip")->text, "held.wav"));
+        tiku_trk_prefs_free(&restarted);
+        tiku_trk_prefs_set(&prefs, "DarkMode", 2); CHECK(!tiku_trk_prefs_submit(&prefs, path)); drain();
+        CHECK(tiku_trk_prefs_get(&prefs, "DarkMode") == 2);
+    }
     CHECK(!rename(path, original) && !mkdir(path, 0700));
     tiku_trk_prefs_set(&prefs, "DarkMode", 0); CHECK(!tiku_trk_prefs_submit(&prefs, path)); drain();
     CHECK(tiku_trk_settings_error(owner) && tiku_trk_prefs_get(&prefs, "DarkMode") == 2);
@@ -274,6 +294,11 @@ int main(void)
     owner = tiku_trk_settings_open(&prefs, link, NULL, changed, &calls); CHECK(owner); drain();
     tiku_trk_prefs_set(&prefs, "DarkMode", 0); CHECK(!tiku_trk_prefs_submit(&prefs, link)); drain(); CHECK(!lstat(link, &before) && S_ISLNK(before.st_mode));
     tiku_trk_settings_poll(owner, 2000); tiku_trk_settings_close(owner); tiku_trk_prefs_free(&prefs); drain();
+    tiku_trk_prefs_init(&prefs); CHECK(!tiku_trk_prefs_load(&prefs, path));
+    owner = tiku_trk_settings_open(&prefs, path, NULL, changed, &calls); CHECK(owner); drain();
+    tiku_trk_prefs_set(&prefs, "DarkMode", 1); CHECK(!tiku_trk_prefs_submit(&prefs, path));
+    tiku_trk_prefs_set(&prefs, "ReduceMotion", !tiku_trk_prefs_get(&prefs, "ReduceMotion")); CHECK(!tiku_trk_prefs_submit(&prefs, path));
+    tiku_trk_settings_close(owner); tiku_trk_prefs_free(&prefs); drain();
     CHECK(!unlink(link) && !unlink(path) && !rmdir(directory));
     puts("PASS shared settings: typed changes, GUI save, worker persistence, restart, conflicts, same-stat reload, interlocks and owner teardown"); return 0;
 }
