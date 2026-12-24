@@ -564,6 +564,9 @@ menu_pick(tiku_trk_script_adapter_t *adapter, const char *label,
     if (menu == NULL) {
         int x = 0, y = 0;
 
+        /* A Deskbar submenu row out of sight is scrolled into view; the
+         * press on it repaints the menu. */
+        (void)tiku_trk_deskbar_menu_show(adapter->deskbar, label);
         if (tiku_trk_deskbar_menu_point(adapter->deskbar, label, &x, &y)) {
             event->type = TIKU_EVENT_POINTER_DOWN;
             event->x = x;

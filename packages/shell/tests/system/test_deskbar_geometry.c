@@ -242,6 +242,337 @@ horizontal_dock_submenu(void)
     tiku_surface_free(s);
 }
 
+/** @brief Open the Widgets submenu of @p db from its first row.
+ *  @return the leaf row it hangs from. */
+static int
+open_widgets(tiku_trk_deskbar_t *db)
+{
+    int i, row = -1;
+
+    tiku_trk_deskbar_open_menu(db);
+    for (i = 0; i < db->leaf_count; i++) {
+        if (db->leaf[i].kind == TIKU_TRK_DB_ITEM_EXPAND &&
+            db->leaf[i].expand == TIKU_TRK_DB_EXPAND_APPS &&
+            db->leaf[i].which == TIKU_TRK_DB_GROUP_WIDGETS) {
+            row = i;
+        }
+    }
+    db_open_sub(db, row);
+    return row;
+}
+
+/** @brief A submenu with more rows than the screen holds stays between the
+ *         top inset and the bottom limit and scrolls: a strip at an end
+ *         with rows out of sight pages them, and each row can be brought
+ *         into view and chosen (Stomme#43). */
+static void
+long_submenu(void)
+{
+    enum { ROWS = 40 };
+    static const tiku_trk_db_dock_t docks[3] = {
+        TIKU_TRK_DB_BOTTOM, TIKU_TRK_DB_TOP, TIKU_TRK_DB_LEFT_EXPANDED
+    };
+    tiku_surface_t *s = tiku_surface_new(1024, 400, TIKU_C_BACKDROP);
+    int d;
+
+    printf("\na submenu with more rows than the screen holds (Stomme#43)\n");
+    for (d = 0; d < 3; d++) {
+        tiku_trk_deskbar_t *db = fixture(s, docks[d], 2);
+        tiku_rect_t f, m, sm;
+        tiku_trk_db_pick_t pick;
+        db_sub_view_t v, w;
+        char label[32], command[32], hot[TIKU_TRK_DB_LABEL_MAX];
+        int seen[ROWS], row, i, x, y, limit, rowh, room, ok, gap, end;
+        int strip_y;
+
+        tiku_trk_deskbar_set_top_inset(db, 22);
+        for (i = 0; i < ROWS; i++) {
+            /* Row 20 has the one label that reaches the panel's right
+             * half. */
+            snprintf(label, sizeof label, i == 20 ? "Widget %02d of the long name"
+                                                  : "Widget %02d", i);
+            snprintf(command, sizeof command, "widget:%02d", i);
+            (void)tiku_trk_deskbar_add_app_in(db, TIKU_TRK_DB_GROUP_WIDGETS,
+                                              label, command, "");
+        }
+        tiku_trk_deskbar_draw(db, s);
+        f = tiku_trk_deskbar_frame(db);
+        row = open_widgets(db);
+        rowh = db_menu_rowh(db);
+        m = db_leaf_menu_rect(db, rowh, db->leaf_count);
+        sm = db_sub_menu_rect(db, m, rowh);
+        limit = (docks[d] == TIKU_TRK_DB_BOTTOM) ? f.y : s->h;
+        room = (limit - 22 - 4) / rowh;
+        check(row >= 0 && db->sub_count == ROWS, "#43",
+              "the submenu has its 40 rows");
+        check(sm.y >= db->top_inset && sm.y + sm.h <= limit, "#43",
+              "the submenu stays between the top inset and bottom limit");
+        db_sub_view(db, rowh, &v);
+        check(v.slots == room && sm.h == room * rowh + 4, "#43",
+              "its panel holds the rows that fit");
+        check(!v.up && v.down && v.first == 0 && v.shown == room - 1, "#43",
+              "from the first row it shows a down strip and no up strip");
+        check(tiku_trk_deskbar_menu_point(db, "Widget 00", &x, &y) &&
+              y == sm.y + 2 + rowh / 2, "#43",
+              "the first row is in the first slot");
+        snprintf(label, sizeof label, "Widget %02d", v.shown);
+        check(!tiku_trk_deskbar_menu_point(db, label, &x, &y), "#43",
+              "a row out of sight has no point");
+
+        /* The strips are drawn, and nothing of the panel past its end. */
+        tiku_trk_deskbar_draw(db, s);
+        strip_y = sm.y + 2 + (v.slots - 1) * rowh;
+        check(tiku_peek(s, sm.x + sm.w / 2, strip_y + (rowh - 5) / 2 + 4) ==
+                  TIKU_C_TEXT &&
+              tiku_peek(s, sm.x + sm.w / 2, sm.y + 2 + (rowh - 5) / 2) !=
+                  TIKU_C_TEXT, "#43",
+              "the down strip has its arrowhead; the first slot has none");
+
+        /* The pointer on a strip makes no row hot. */
+        (void)tiku_trk_deskbar_motion(db, sm.x + 20, strip_y + rowh / 2);
+        check(!tiku_trk_deskbar_hot_label(db, hot, sizeof hot), "#43",
+              "the down strip is not a hot row");
+        (void)tiku_trk_deskbar_motion(db, sm.x + 20, sm.y + 2 + rowh / 2);
+        check(tiku_trk_deskbar_hot_label(db, hot, sizeof hot) &&
+              strcmp(hot, "Widget 00") == 0, "#43",
+              "the first slot's row is hot under the pointer");
+
+        /* A click on the down strip pages: the menu stays open, nothing
+         * is picked, and the rows go on from the first one out of sight. */
+        pick = click(db, sm.x + 20, strip_y + rowh / 2, 0u, 1);
+        db_sub_view(db, rowh, &w);
+        check(pick.what == TIKU_TRK_DB_NONE &&
+              tiku_trk_deskbar_menu_open(db) && db->sub_of == row, "#43",
+              "a click on the down strip picks nothing and keeps the menu");
+        check(w.up && w.first == v.shown, "#43",
+              "and shows the rows after the last one shown, under an up strip");
+        check(tiku_trk_deskbar_menu_point(db, label, &x, &y) &&
+              y == sm.y + 2 + rowh + rowh / 2 &&
+              !tiku_trk_deskbar_menu_point(db, "Widget 00", &x, &y), "#43",
+              "the first row shown is in the second slot; row 0 has no point");
+        check(!tiku_trk_deskbar_hot_label(db, hot, sizeof hot), "#43",
+              "the strip stays under the pointer: no row is hot");
+        tiku_trk_deskbar_draw(db, s);
+        check(tiku_peek(s, sm.x + sm.w / 2, sm.y + 2 + (rowh - 5) / 2) ==
+                  TIKU_C_TEXT, "#43", "the up strip has its arrowhead");
+        (void)tiku_trk_deskbar_motion(db, sm.x + 20, sm.y + 2 + rowh +
+                                                    rowh / 2);
+        check(tiku_trk_deskbar_hot_label(db, hot, sizeof hot) &&
+              strcmp(hot, label) == 0, "#43",
+              "the second slot's row is hot under the pointer");
+        tiku_trk_deskbar_draw(db, s);
+        check(tiku_peek(s, sm.x + 3, sm.y + 2 + rowh + 2) == TIKU_C_SELECT &&
+              tiku_peek(s, sm.x + 3, sm.y + 2 + 2) != TIKU_C_SELECT &&
+              tiku_peek(s, sm.x + 3, sm.y + 2 + 2 * rowh + 2) !=
+                  TIKU_C_SELECT, "#43",
+              "and is the one row painted selected");
+
+        /* Paging down from the top passes over no row and ends with the
+         * last row in the last slot; paging up returns to the top. */
+        (void)open_widgets(db);
+        memset(seen, 0, sizeof seen);
+        for (gap = 0, end = 0, x = 0; x < ROWS; x++) {
+            db_sub_view(db, rowh, &w);
+            gap = gap || w.first > end;
+            end = w.first + w.shown;
+            for (i = w.first; i < w.first + w.shown && i < ROWS; i++) {
+                seen[i]++;
+            }
+            if (!w.down) break;
+            (void)click(db, sm.x + 20, strip_y + rowh / 2, 0u, 1);
+        }
+        for (ok = 1, i = 0; i < ROWS; i++) ok = ok && seen[i] >= 1;
+        check(ok && !gap && x >= 2, "#43",
+              "paging down shows each row, in three pages or more");
+        check(w.up && !w.down && w.first + w.shown == ROWS &&
+              w.shown == room - 1, "#43",
+              "the last page ends on the last row, with no down strip");
+        check(tiku_trk_deskbar_menu_point(db, "Widget 39", &x, &y) &&
+              y == strip_y + rowh / 2, "#43",
+              "the last row is in the last slot");
+        check(tiku_trk_deskbar_hot_label(db, hot, sizeof hot) &&
+              strcmp(hot, "Widget 39") == 0, "#43",
+              "where the strip was, and hot under the pointer that paged");
+        memset(seen, 0, sizeof seen);
+        for (gap = 0, end = ROWS, i = 0; i < ROWS; i++) {
+            db_sub_view(db, rowh, &w);
+            gap = gap || w.first + w.shown < end;
+            end = w.first;
+            for (x = w.first; x < w.first + w.shown && x < ROWS; x++) {
+                seen[x]++;
+            }
+            if (!w.up) break;
+            (void)click(db, sm.x + 20, sm.y + 2 + rowh / 2, 0u, 1);
+        }
+        for (ok = 1, x = 0; x < ROWS; x++) ok = ok && seen[x] >= 1;
+        check(ok && !gap && i >= 2 && w.first == 0 && !w.up &&
+              tiku_trk_deskbar_menu_open(db), "#43",
+              "paging up shows each row and returns to the first");
+
+        /* A step of one row, and the stop at each end.  The row that was
+         * hot has moved from under the pointer and is hot no longer. */
+        (void)tiku_trk_deskbar_motion(db, sm.x + 20, sm.y + 2 + rowh / 2);
+        check(tiku_trk_deskbar_menu_scroll(db, 1) == 1 &&
+              !tiku_trk_deskbar_hot_label(db, hot, sizeof hot), "#43",
+              "a step down scrolls and leaves no row hot");
+        db_sub_view(db, rowh, &w);
+        check(w.up && w.first == 1 && w.shown == room - 2, "#43",
+              "by one row");
+        check(tiku_trk_deskbar_menu_scroll(db, -5) == 1 &&
+              tiku_trk_deskbar_menu_scroll(db, -1) == 0, "#43",
+              "steps up stop at the first row");
+        check(tiku_trk_deskbar_menu_scroll(db, 100) == 1 &&
+              tiku_trk_deskbar_menu_scroll(db, 1) == 0, "#43",
+              "steps down stop at the last");
+        db_sub_view(db, rowh, &w);
+        check(!w.down && w.first + w.shown == ROWS, "#43",
+              "with the last row in view");
+
+        /* One step before the last position the down strip still
+         * stands: the last row is out of sight under it. */
+        (void)tiku_trk_deskbar_menu_scroll(db, -1);
+        db_sub_view(db, rowh, &w);
+        check(w.up && w.down && w.first == ROWS - room &&
+              w.shown == room - 2 &&
+              !tiku_trk_deskbar_menu_point(db, "Widget 39", &x, &y), "#43",
+              "a step before the end the down strip still stands");
+
+        /* The rows painted are the rows shown: the one long label is
+         * drawn in its row's slot and not in the slot after it. */
+        (void)open_widgets(db);
+        (void)tiku_trk_deskbar_motion(db, 0, 0);
+        (void)tiku_trk_deskbar_menu_show(db, "Widget 20");
+        db_sub_view(db, rowh, &w);
+        ok = w.up && tiku_trk_deskbar_menu_point(db, "Widget 20", &x, &y);
+        tiku_trk_deskbar_draw(db, s);
+        for (gap = 0, end = 0, i = sm.x + sm.w / 2; i < sm.x + sm.w - 4; i++) {
+            for (x = y - rowh / 2 + 2; x < y + rowh / 2 - 2; x++) {
+                gap += tiku_peek(s, i, x) == TIKU_C_TEXT;
+                end += tiku_peek(s, i, x - rowh) == TIKU_C_TEXT;
+            }
+        }
+        check(ok && gap > 0 && end == 0, "#43",
+              "a scrolled panel paints each shown row in its slot");
+
+        /* Each row can be brought into view and chosen. */
+        for (ok = 1, i = 0; i < ROWS; i++) {
+            int j = (i * 17) % ROWS;    /* not in order */
+
+            (void)open_widgets(db);
+            (void)tiku_trk_deskbar_menu_scroll(db, (i * 7) % ROWS);
+            snprintf(label, sizeof label, "Widget %02d", j);
+            snprintf(command, sizeof command, "widget:%02d", j);
+            (void)tiku_trk_deskbar_menu_show(db, label);
+            if (!tiku_trk_deskbar_menu_point(db, label, &x, &y) ||
+                y < sm.y || y >= sm.y + sm.h) {
+                ok = 0;
+                continue;
+            }
+            pick = click(db, x, y, 0u, 1);
+            ok = ok && pick.what == TIKU_TRK_DB_LAUNCH_APP &&
+                 strcmp(pick.path, command) == 0 &&
+                 !tiku_trk_deskbar_menu_open(db);
+        }
+        check(ok, "#43", "each row can be shown and chosen");
+        (void)open_widgets(db);
+        check(tiku_trk_deskbar_menu_show(db, "Widget 03") == 0 &&
+              tiku_trk_deskbar_menu_show(db, "No such row") == 0, "#43",
+              "showing a row in view, or none, scrolls nothing");
+
+        /* A submenu opens from its first row each time, and one that
+         * fits has no strip. */
+        (void)tiku_trk_deskbar_menu_scroll(db, 9);
+        (void)open_widgets(db);
+        db_sub_view(db, rowh, &w);
+        check(w.first == 0 && !w.up, "#43",
+              "a scrolled submenu opened again starts at its first row");
+        (void)tiku_trk_deskbar_menu_scroll(db, 9);
+        for (i = 0; i < db->leaf_count; i++) {
+            if (db->leaf[i].kind == TIKU_TRK_DB_ITEM_EXPAND &&
+                db->leaf[i].expand == TIKU_TRK_DB_EXPAND_SETTINGS) {
+                db_open_sub(db, i);
+            }
+        }
+        db_sub_view(db, rowh, &w);
+        check(db->sub_count > 0 && db->sub_count < room && !w.up &&
+              !w.down && w.first == 0 && w.slots == db->sub_count &&
+              w.shown == db->sub_count, "#43",
+              "a submenu that fits shows each row and no strip");
+        check(tiku_trk_deskbar_menu_scroll(db, 3) == 0, "#43",
+              "and does not scroll");
+        tiku_trk_deskbar_free(db);
+    }
+    tiku_surface_free(s);
+}
+
+/** @brief The replicants toggle of a Settings submenu that scrolls: the
+ *         click relabels its row and leaves the rows where they were
+ *         (Stomme#43). */
+static void
+scrolled_toggle(void)
+{
+    tiku_surface_t *s = tiku_surface_new(1024, 150, TIKU_C_BACKDROP);
+    tiku_trk_deskbar_t *db = fixture(s, TIKU_TRK_DB_TOP, 1);
+    tiku_trk_db_pick_t pick;
+    db_sub_view_t v, w;
+    int i, x, y, rowh, shown_before;
+
+    printf("\nthe replicants toggle in a scrolled submenu (Stomme#43)\n");
+    tiku_trk_deskbar_set_top_inset(db, 22);
+    tiku_trk_deskbar_draw(db, s);
+    tiku_trk_deskbar_open_menu(db);
+    for (i = 0; i < db->leaf_count; i++) {
+        if (db->leaf[i].kind == TIKU_TRK_DB_ITEM_EXPAND &&
+            db->leaf[i].expand == TIKU_TRK_DB_EXPAND_SETTINGS) {
+            db_open_sub(db, i);
+        }
+    }
+    rowh = db_menu_rowh(db);
+    shown_before = db->settings.show_replicants;
+    db_sub_view(db, rowh, &v);
+    check(v.down && v.slots < db->sub_count, "#43",
+          "the Settings submenu scrolls on a 150 pixel screen");
+    check(tiku_trk_deskbar_menu_show(db, "replicants") == 1 &&
+          tiku_trk_deskbar_menu_point(db, "replicants", &x, &y), "#43",
+          "its last row, the toggle, is brought into view");
+    db_sub_view(db, rowh, &v);
+    pick = click(db, x, y, 0u, 1);
+    db_sub_view(db, rowh, &w);
+    check(pick.what == TIKU_TRK_DB_TOGGLE_REPLICANTS &&
+          db->settings.show_replicants != shown_before &&
+          tiku_trk_deskbar_menu_open(db), "#43",
+          "the click toggles and keeps the menu open");
+    check(v.first > 0 && w.first == v.first, "#43",
+          "with the rows where they were");
+    tiku_trk_deskbar_free(db);
+    tiku_surface_free(s);
+
+    /* A screen with room for two rows: the panel keeps three slots, so a
+     * row shows between the two strips, and paging reaches the last row. */
+    s = tiku_surface_new(1024, 70, TIKU_C_BACKDROP);
+    db = fixture(s, TIKU_TRK_DB_TOP, 1);
+    tiku_trk_deskbar_set_top_inset(db, 22);
+    tiku_trk_deskbar_draw(db, s);
+    tiku_trk_deskbar_open_menu(db);
+    for (i = 0; i < db->leaf_count; i++) {
+        if (db->leaf[i].kind == TIKU_TRK_DB_ITEM_EXPAND &&
+            db->leaf[i].expand == TIKU_TRK_DB_EXPAND_SETTINGS) {
+            db_open_sub(db, i);
+        }
+    }
+    rowh = db_menu_rowh(db);
+    for (x = 1, i = 0; i < db->sub_count; i++) {
+        db_sub_view(db, rowh, &v);
+        x = x && v.slots == 3 && v.shown >= 1;
+        if (!v.down) break;
+        (void)db_sub_page(db, 1);
+    }
+    check((70 - 22 - 4) / rowh < 3 && x && v.first + v.shown == db->sub_count,
+          "#43", "a panel never has fewer than three slots");
+    tiku_trk_deskbar_free(db);
+    tiku_surface_free(s);
+}
+
 /** @brief A menu row's icon: nothing drawn, but the menu lays out an icon
  *  column for it. */
 static int
@@ -537,6 +868,8 @@ main(void)
     left_dock_popups();
     bottom_dock_menu();
     horizontal_dock_submenu();
+    long_submenu();
+    scrolled_toggle();
     menus_fit_labels();
     hidden_top_dock();
     tray_rows();

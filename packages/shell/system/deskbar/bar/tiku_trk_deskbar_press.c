@@ -367,21 +367,30 @@ db_click_leaf_menu(tiku_trk_deskbar_t *db, int x, int y, unsigned mods,
 
         if (db->sub_of >= 0 && db->sub_count > 0) {
             tiku_rect_t sm = db_sub_menu_rect(db, m, rowh);
-            int si = (y - sm.y - 2) / rowh;
+            int si = db_sub_at(db, sm, rowh, x, y);
 
-            if (x >= sm.x && x < sm.x + sm.w && y >= sm.y &&
-                y < sm.y + sm.h && si >= 0 && si < db->sub_count) {
+            if (si == DB_SUB_UP || si == DB_SUB_DOWN) {
+                /* A scroll strip pages the rows and leaves the menu
+                 * open; the row that comes under the pointer is hot. */
+                (void)db_sub_page(db, (si == DB_SUB_DOWN) ? 1 : -1);
+                (void)tiku_trk_deskbar_motion(db, x, y);
+                return 1;
+            }
+            if (si >= 0 && si < db->sub_count) {
                 const tiku_trk_db_item_t *it = &db->sub[si];
 
                 if (it->command == TIKU_TRK_DB_TOGGLE_REPLICANTS) {
                     /* The toggle leaves the menu open, the row
-                     * relabelled; the pick tells the shell to save it. */
+                     * relabelled and the rows where they were; the pick
+                     * tells the shell to save it. */
                     int of = db->sub_of;
+                    int top = db->sub_top;
 
                     db->settings.show_replicants =
                         !db->settings.show_replicants;
                     pick->what = TIKU_TRK_DB_TOGGLE_REPLICANTS;
                     db_open_sub(db, of);
+                    db->sub_top = top;
                     return 1;
                 }
                 if (it->kind == TIKU_TRK_DB_ITEM_ROW) {

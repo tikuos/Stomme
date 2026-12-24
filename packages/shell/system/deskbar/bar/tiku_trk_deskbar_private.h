@@ -167,6 +167,8 @@ struct tiku_trk_deskbar {
                                             *   open, or -1              */
     tiku_trk_db_item_t   sub[TIKU_TRK_DB_SUB_MAX];     /**< that submenu */
     int                  sub_count;        /**< sub[] in use             */
+    int                  sub_top;          /**< first sub[] row shown while
+                                            *   the submenu scrolls      */
     char                 menu_dir[TIKU_PATH_MAX];  /**< the user's folder */
     /** The system's Deskbar folder, read when menu_dir is not a folder. */
     char                 menu_dir_fallback[TIKU_PATH_MAX];
@@ -177,6 +179,26 @@ struct tiku_trk_deskbar {
     tiku_rect_t     frame;      /**< the bar on the screen, the sliver
                                  *   while hidden                        */
 };
+
+/**
+ * @brief The part of the submenu its panel shows.
+ *
+ * A submenu with more rows than its panel holds shows a run of them.  The
+ * panel's first slot is then a strip that scrolls up while rows are out of
+ * sight above, and its last slot one that scrolls down while rows are out
+ * of sight below.
+ */
+typedef struct {
+    int slots;                  /**< rows of the panel, strips included */
+    int up;                     /**< the first slot is the up strip     */
+    int down;                   /**< the last slot is the down strip    */
+    int first;                  /**< sub[] index of the first row shown */
+    int shown;                  /**< how many rows are shown from it    */
+} db_sub_view_t;
+
+/** db_sub_at() for a point on the up strip and on the down strip. */
+#define DB_SUB_UP   (-2)
+#define DB_SUB_DOWN (-3)
 
 /** @brief One directory walk into a menu: where its rows go and how many
  *         it may add. */
@@ -206,6 +228,10 @@ tiku_rect_t db_leaf_menu_rect(const tiku_trk_deskbar_t *db, int rowh, int rows);
 tiku_rect_t db_sub_menu_rect(const tiku_trk_deskbar_t *db, tiku_rect_t m,
                              int rowh);
 void db_open_sub(tiku_trk_deskbar_t *db, int at);
+void db_sub_view(const tiku_trk_deskbar_t *db, int rowh, db_sub_view_t *v);
+int db_sub_at(const tiku_trk_deskbar_t *db, tiku_rect_t sm, int rowh,
+              int x, int y);
+int db_sub_page(tiku_trk_deskbar_t *db, int dir);
 
 /* tiku_trk_deskbar_layout.c */
 int db_status_row(void);

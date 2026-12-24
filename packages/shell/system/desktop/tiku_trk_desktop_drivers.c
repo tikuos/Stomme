@@ -293,6 +293,10 @@ conduct_text(void *context, const char *name, char *out, size_t max)
     }
     if (!strncmp(name, "menu-point:", 11)) {
         int x, y;
+        /* A submenu row out of sight is scrolled into view, so the point
+         * given is the row's when the next frame is drawn. */
+        if (tiku_trk_deskbar_menu_show(app->deskbar, name + 11))
+            desktop_damage(app, tiku_trk_deskbar_leaf_bounds(app->deskbar));
         if (tiku_trk_deskbar_menu_point(app->deskbar, name + 11, &x, &y))
             snprintf(out, max, "%d %d", x, y);
         else if (max)

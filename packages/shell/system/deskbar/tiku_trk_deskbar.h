@@ -284,14 +284,38 @@ int tiku_trk_deskbar_pointer_with_margin(tiku_trk_deskbar_t *db,
  *        @p label.
  *
  * The submenu is searched first, so a label in both menus resolves to the
- * submenu's row.  Zero when no menu is open or no row matches.
+ * submenu's row.  Zero when no menu is open or no row in view matches: a
+ * submenu row scrolled out of sight has no point until
+ * tiku_trk_deskbar_menu_show() brings it into view.
  */
 int tiku_trk_deskbar_menu_point(const tiku_trk_deskbar_t *db,
                                 const char *label, int *x, int *y);
 
 /**
+ * @brief Scroll the open submenu so its first row whose label contains
+ *        @p label is in view.
+ *
+ * @return 1 when the rows shown changed; 0 when the row was in view, no
+ *         row matches or no submenu is open.
+ */
+int tiku_trk_deskbar_menu_show(tiku_trk_deskbar_t *db, const char *label);
+
+/**
+ * @brief Scroll the open submenu by @p step rows, positive downwards.
+ *
+ * A submenu scrolls only while it has more rows than fit between the top
+ * inset and the bottom of the screen, or the bar on a bottom dock; then
+ * its panel has a strip at an end that has rows out of sight, and a click
+ * on a strip scrolls by one panel.
+ *
+ * @return 1 when the rows shown changed.
+ */
+int tiku_trk_deskbar_menu_scroll(tiku_trk_deskbar_t *db, int step);
+
+/**
  * @brief The open leaf menu's row labels, or with @p sub its open
- *        submenu's, as "a|b|".  @return how many rows; 0 when it is closed.
+ *        submenu's, rows out of sight included, as "a|b|".  @return how
+ *        many rows; 0 when it is closed.
  */
 int tiku_trk_deskbar_menu_labels(const tiku_trk_deskbar_t *db, int sub,
                                  char *out, size_t cap);
