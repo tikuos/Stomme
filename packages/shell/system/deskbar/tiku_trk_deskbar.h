@@ -305,8 +305,8 @@ int tiku_trk_deskbar_menu_show(tiku_trk_deskbar_t *db, const char *label);
  *
  * A submenu scrolls only while it has more rows than fit between the top
  * inset and the bottom of the screen, or the bar on a bottom dock; then
- * its panel has a strip at an end that has rows out of sight, and a click
- * on a strip scrolls by one panel.
+ * its panel has a scroll bar along its top and one along its bottom, and
+ * a click on one scrolls by the rows the panel shows.
  *
  * @return 1 when the rows shown changed.
  */

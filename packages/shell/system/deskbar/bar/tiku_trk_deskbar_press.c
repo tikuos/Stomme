@@ -370,10 +370,9 @@ db_click_leaf_menu(tiku_trk_deskbar_t *db, int x, int y, unsigned mods,
             int si = db_sub_at(db, sm, rowh, x, y);
 
             if (si == DB_SUB_UP || si == DB_SUB_DOWN) {
-                /* A scroll strip pages the rows and leaves the menu
-                 * open; the row that comes under the pointer is hot. */
+                /* A scroll bar pages the rows and leaves the menu
+                 * open. */
                 (void)db_sub_page(db, (si == DB_SUB_DOWN) ? 1 : -1);
-                (void)tiku_trk_deskbar_motion(db, x, y);
                 return 1;
             }
             if (si >= 0 && si < db->sub_count) {

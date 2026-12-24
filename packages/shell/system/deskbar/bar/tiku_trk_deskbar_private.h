@@ -180,23 +180,28 @@ struct tiku_trk_deskbar {
                                  *   while hidden                        */
 };
 
+/** Height of a scroll bar at an end of a submenu that scrolls, in px. */
+#define DB_SUB_BAR_H     12
+/** How far past the panel's edge a click still lands on its scroll bar. */
+#define DB_SUB_BAR_REACH 10
+
 /**
  * @brief The part of the submenu its panel shows.
  *
- * A submenu with more rows than its panel holds shows a run of them.  The
- * panel's first slot is then a strip that scrolls up while rows are out of
- * sight above, and its last slot one that scrolls down while rows are out
- * of sight below.
+ * A submenu with more rows than its panel holds shows a run of them
+ * between two scroll bars, one along the panel's top and one along its
+ * bottom.  A bar's arrowhead is dimmed while no row is out of sight on its
+ * side.
  */
 typedef struct {
-    int slots;                  /**< rows of the panel, strips included */
-    int up;                     /**< the first slot is the up strip     */
-    int down;                   /**< the last slot is the down strip    */
+    int bar;                    /**< height of each scroll bar, or 0    */
+    int up;                     /**< rows are out of sight above        */
+    int down;                   /**< rows are out of sight below        */
     int first;                  /**< sub[] index of the first row shown */
     int shown;                  /**< how many rows are shown from it    */
 } db_sub_view_t;
 
-/** db_sub_at() for a point on the up strip and on the down strip. */
+/** db_sub_at() for a point on the upper and on the lower scroll bar. */
 #define DB_SUB_UP   (-2)
 #define DB_SUB_DOWN (-3)
 

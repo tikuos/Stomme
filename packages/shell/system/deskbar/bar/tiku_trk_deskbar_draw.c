@@ -364,7 +364,7 @@ tiku_trk_deskbar_motion(tiku_trk_deskbar_t *db, int x, int y)
 
             if (x >= sm.x && x < sm.x + sm.w && y >= sm.y + 2 &&
                 y < sm.y + sm.h - 2) {
-                /* A scroll strip is no row: nothing is hot on it. */
+                /* A scroll bar is no row: nothing is hot on it. */
                 sub = db_sub_at(db, sm, mrowh, x, y);
                 if (sub < 0) sub = -1;
                 leaf = -1; /* a point in both menus is the submenu's */
@@ -790,7 +790,7 @@ tiku_trk_deskbar_menu_point(const tiku_trk_deskbar_t *db, const char *label,
         for (i = v.first; i < v.first + v.shown; i++) {
             if (strstr(db->sub[i].label, label) != NULL) {
                 *x = sm.x + 8;
-                *y = sm.y + 2 + (i - v.first + v.up) * rowh + rowh / 2;
+                *y = sm.y + 2 + v.bar + (i - v.first) * rowh + rowh / 2;
                 return 1;
             }
         }
@@ -824,8 +824,8 @@ sub_bottom(const tiku_trk_deskbar_t *db)
 }
 
 /** @brief Which rows of the submenu its panel shows, for rows @p rowh
- *         high.  The panel holds the rows that fit between the top inset
- *         and the bottom limit, and three at least. */
+ *         high.  A panel that scrolls holds the rows that fit between its
+ *         two bars, the top inset and the bottom limit, and one at least. */
 void
 db_sub_view(const tiku_trk_deskbar_t *db, int rowh, db_sub_view_t *v)
 {
@@ -834,44 +834,49 @@ db_sub_view(const tiku_trk_deskbar_t *db, int rowh, db_sub_view_t *v)
                             : db->sub_count;
     int top = db->sub_top;
 
-    if (room < 3) room = 3;
     if (db->sub_count <= room) {
-        *v = (db_sub_view_t){ db->sub_count, 0, 0, 0, db->sub_count };
+        *v = (db_sub_view_t){ 0, 0, 0, 0, db->sub_count };
         return;
     }
-    /* From the last position the rows run to the end with no down strip. */
-    if (top > db->sub_count - room + 1) top = db->sub_count - room + 1;
+    room = (bottom - db->top_inset - 4 - 2 * DB_SUB_BAR_H) / rowh;
+    if (room < 1) room = 1;
+    if (top > db->sub_count - room) top = db->sub_count - room;
     if (top < 0) top = 0;
-    v->slots = room;
+    v->bar = DB_SUB_BAR_H;
     v->up = top > 0;
-    v->down = db->sub_count - top > room - v->up;
+    v->down = top + room < db->sub_count;
     v->first = top;
-    v->shown = room - v->up - v->down;
+    v->shown = room;
 }
 
 /**
  * @brief What of the submenu in @p sm lies at (@p x, @p y).
+ *
+ * A scroll bar is also hit up to DB_SUB_BAR_REACH pixels past the panel's
+ * edge, above the upper bar and below the lower one.
+ *
  * @return the sub[] index of a row, DB_SUB_UP or DB_SUB_DOWN on a scroll
- *         strip, or -1 outside the panel.
+ *         bar, or -1 elsewhere.
  */
 int
 db_sub_at(const tiku_trk_deskbar_t *db, tiku_rect_t sm, int rowh, int x,
           int y)
 {
     db_sub_view_t v;
-    int slot;
+    int reach, row;
 
-    if (x < sm.x || x >= sm.x + sm.w || y < sm.y || y >= sm.y + sm.h) {
+    db_sub_view(db, rowh, &v);
+    reach = v.bar > 0 ? DB_SUB_BAR_REACH : 0;
+    if (x < sm.x || x >= sm.x + sm.w || y < sm.y - reach ||
+        y >= sm.y + sm.h + reach || v.shown <= 0) {
         return -1;
     }
-    db_sub_view(db, rowh, &v);
-    slot = (y - sm.y - 2) / rowh;
-    if (slot < 0) slot = 0;
-    if (slot >= v.slots) slot = v.slots - 1;
-    if (slot < 0) return -1;
-    if (v.up && slot == 0) return DB_SUB_UP;
-    if (v.down && slot == v.slots - 1) return DB_SUB_DOWN;
-    return v.first + slot - v.up;
+    if (v.bar > 0 && y < sm.y + 2 + v.bar) return DB_SUB_UP;
+    if (v.bar > 0 && y >= sm.y + sm.h - 2 - v.bar) return DB_SUB_DOWN;
+    row = (y - sm.y - 2 - v.bar) / rowh;
+    if (row < 0) row = 0;
+    if (row >= v.shown) row = v.shown - 1;
+    return v.first + row;
 }
 
 /** @brief Move the submenu's first shown row to @p top, held inside the
@@ -894,8 +899,8 @@ sub_scroll_to(tiku_trk_deskbar_t *db, int top)
 }
 
 /**
- * @brief Scroll the submenu by one panel: @p dir above zero shows the rows
- *        after the last one shown, below zero the rows before the first.
+ * @brief Scroll the submenu by the rows its panel shows: @p dir above zero
+ *        to the rows after them, below zero to the rows before.
  * @return 1 when the rows shown changed.
  */
 int
@@ -904,11 +909,7 @@ db_sub_page(tiku_trk_deskbar_t *db, int dir)
     db_sub_view_t v;
 
     db_sub_view(db, db_menu_rowh(db), &v);
-    if (dir > 0) return sub_scroll_to(db, v.first + v.shown);
-    /* Above the first row both strips show, or from row 0 only the down
-     * strip: the page ends on the row before the one that was first. */
-    return sub_scroll_to(db, v.first - (v.slots - 2) > 0
-                                 ? v.first - (v.slots - 2) : 0);
+    return sub_scroll_to(db, v.first + (dir > 0 ? v.shown : -v.shown));
 }
 
 int
@@ -933,13 +934,11 @@ tiku_trk_deskbar_menu_show(tiku_trk_deskbar_t *db, const char *label)
     db_sub_view(db, db_menu_rowh(db), &v);
     for (i = 0; i < db->sub_count; i++) {
         if (strstr(db->sub[i].label, label) != NULL) {
-            /* A row above the ones shown becomes the first of them.  One
-             * below becomes the last: under the up strip the panel holds
-             * slots - 2 rows above a down strip, and sub_scroll_to() stops
-             * at the last position for a row near the end. */
+            /* A row above the ones shown becomes the first of them, one
+             * below the last. */
             if (i < v.first) return sub_scroll_to(db, i);
             if (i >= v.first + v.shown) {
-                return sub_scroll_to(db, i - v.slots + 3);
+                return sub_scroll_to(db, i - v.shown + 1);
             }
             return 0;
         }
@@ -950,7 +949,8 @@ tiku_trk_deskbar_menu_show(tiku_trk_deskbar_t *db, const char *label)
 /** @brief Where the submenu goes: level with its leaf row and clamped to
  *         the screen's vertical bounds, right of the leaf menu on left and
  *         horizontal docks and left of it on right docks, as wide as its
- *         labels need and as high as the rows its panel shows. */
+ *         labels need and as high as the rows its panel shows and its
+ *         scroll bars. */
 tiku_rect_t
 db_sub_menu_rect(const tiku_trk_deskbar_t *db, tiku_rect_t m, int rowh)
 {
@@ -960,7 +960,7 @@ db_sub_menu_rect(const tiku_trk_deskbar_t *db, tiku_rect_t m, int rowh)
 
     db_sub_view(db, rowh, &v);
     r.w = menu_width(db, db->sub, db->sub_count, rowh, SUB_MENU_W);
-    r.h = v.slots * rowh + 4;
+    r.h = v.shown * rowh + 4 + 2 * v.bar;
     r.y = m.y + 2 + db->sub_of * rowh;
     bottom = sub_bottom(db);
     if (bottom > 0 && r.y + r.h > bottom) {
@@ -1423,7 +1423,7 @@ db_draw_win_menu(tiku_trk_deskbar_t *db, tiku_surface_t *s,
 /**
  * @brief Paint one Deskbar menu panel with the configured menu font and icon
  *        size, clipping long labels inside each row.  The @p n rows start
- *        @p lead slots down the panel.
+ *        @p lead pixels down the panel.
  */
 static void
 db_draw_menu_panel(tiku_trk_deskbar_t *db, tiku_surface_t *s, tiku_rect_t r,
@@ -1441,7 +1441,7 @@ db_draw_menu_panel(tiku_trk_deskbar_t *db, tiku_surface_t *s, tiku_rect_t r,
     tiku_fill(s, r, TIKU_C_PANEL);
     tiku_ui_popup_border(s, r);
     for (i = 0; i < n; i++) {
-        tiku_rect_t row = { r.x + 2, r.y + 2 + (lead + i) * rowh, r.w - 4,
+        tiku_rect_t row = { r.x + 2, r.y + 2 + lead + i * rowh, r.w - 4,
                             rowh };
         tiku_rect_t clip = row;
         int on = (i == hot);
@@ -1487,24 +1487,26 @@ db_draw_menu_panel(tiku_trk_deskbar_t *db, tiku_surface_t *s, tiku_rect_t r,
 }
 
 /**
- * @brief Paint a submenu's scroll strip in slot @p slot of panel @p r: an
- *        arrowhead pointing up for @p dir below zero, else down, and a
- *        rule on the side of the rows.
+ * @brief Paint a scroll bar of submenu panel @p r, @p bar pixels high:
+ *        along the top for @p dir below zero, else along the bottom.  Its
+ *        arrowhead points away from the rows, dimmed unless @p live, and a
+ *        rule parts it from them.
  */
 static void
-draw_sub_strip(tiku_surface_t *s, tiku_rect_t r, int rowh, int slot, int dir)
+draw_sub_bar(tiku_surface_t *s, tiku_rect_t r, int bar, int dir, int live)
 {
-    int top = r.y + 2 + slot * rowh;
+    int top = (dir < 0) ? r.y + 2 : r.y + r.h - 2 - bar;
     int cx = r.x + r.w / 2;
-    int ay = top + (rowh - 5) / 2;
+    int ay = top + (bar - 4) / 2;
+    tiku_rgb_t ink = live ? TIKU_C_TEXT : tiku_tint(TIKU_C_PANEL, 1.25f);
     int k;
 
-    for (k = 0; k < 5; k++) {
-        int half = (dir < 0) ? k : 4 - k;
+    for (k = 0; k < 4; k++) {
+        int half = (dir < 0) ? k : 3 - k;
 
-        tiku_hline(s, cx - half, ay + k, 2 * half + 1, TIKU_C_TEXT);
+        tiku_hline(s, cx - half, ay + k, 2 * half + 1, ink);
     }
-    tiku_hline(s, r.x + 3, (dir < 0) ? top + rowh - 1 : top, r.w - 6,
+    tiku_hline(s, r.x + 3, (dir < 0) ? top + bar - 1 : top, r.w - 6,
                tiku_tint(TIKU_C_PANEL, 1.40f));
 }
 
@@ -1584,9 +1586,11 @@ db_draw_leaf_menu(tiku_trk_deskbar_t *db, tiku_surface_t *s,
 
             db_sub_view(db, rowh, &v);
             db_draw_menu_panel(db, s, sm, db->sub + v.first, v.shown,
-                               db->sub_hot - v.first, v.up);
-            if (v.up) draw_sub_strip(s, sm, rowh, 0, -1);
-            if (v.down) draw_sub_strip(s, sm, rowh, v.slots - 1, 1);
+                               db->sub_hot - v.first, v.bar);
+            if (v.bar > 0) {
+                draw_sub_bar(s, sm, v.bar, -1, v.up);
+                draw_sub_bar(s, sm, v.bar, 1, v.down);
+            }
             tiku_motion_fade_end(s, under, captured, progress);
             if (db->sub_motion.active) {
                 db->motion_damage = db->motion_damage.w > 0
