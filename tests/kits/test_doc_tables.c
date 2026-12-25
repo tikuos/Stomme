@@ -157,8 +157,27 @@ static void paint(void)
     tiku_surface_free(s);
 }
 
+/** @brief Test runs of cells whose row numbers begin again. */
+static void restarted(void)
+{
+    read_table("<tr><td>a<tr><td>b</table><td>c",400);
+    int a = cell("a"), b = cell("b"), c = cell("c");
+    check(tiku_doc_check(&doc) && a >= 0 && b >= 0 && c >= 0 &&
+          doc.block[b].y > doc.block[a].y && doc.block[c].y > doc.block[b].y,
+          "cells whose row numbers go back are laid as a table of their own");
+    read_table("<div><tr><td>a<tr><td>b<tr><td>c</table><td>d<tr><td>e</div><p>Tail</p>",300);
+    int d = cell("d"), e = cell("e"), tail = TIKU_DOC_NONE;
+    for (int i = 0; i < doc.nblock; i++)
+        if (doc.block[i].kind == TIKU_DOC_BLOCK_P) tail = i;
+    c = cell("c");
+    check(tiku_doc_check(&doc) && c >= 0 && d >= 0 && e >= 0 && tail >= 0 &&
+          doc.block[d].y > doc.block[c].y && doc.block[e].y > doc.block[d].y &&
+          doc.block[tail].y > doc.block[e].y,
+          "two runs of rows in one box are laid one after the other");
+}
+
 int main(void)
 {
     tiku_font_set_size(12); tiku_font_set_family(0); tiku_doc_init(&doc);
-    spans(); styles(); paint(); malformed();printf("Tables: %d failure(s)\n",failures);return failures != 0;
+    spans(); styles(); paint(); malformed(); restarted();printf("Tables: %d failure(s)\n",failures);return failures != 0;
 }

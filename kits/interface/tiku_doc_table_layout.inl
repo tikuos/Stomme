@@ -48,7 +48,10 @@ static int lay_table(lay_t *L, int first, int limit)
     tiku_doc_t *d = L->d;
     int line = face_h(TIKU_MEASURE_PLAIN), gap = line/2, pad = line/4;
     int page = L->width, last = first;
-    while (last < limit && d->block[last].kind == TIKU_DOC_BLOCK_CELL) last++;
+    /* Rows are numbered from zero in each table: a cell in a row above
+     * the one before it begins another table, laid after this one. */
+    while (last < limit && d->block[last].kind == TIKU_DOC_BLOCK_CELL &&
+           (last == first || d->block[last].index >= d->block[last-1].index)) last++;
     int measure_first = first, measure_last = last, row_count = d->block[last-1].index+1;
     int parent = d->block[first].parent;
     if (parent >= 0 && (d->block[parent].flags & TIKU_DOC_BLOCK_TABLE)) {
