@@ -18,18 +18,28 @@ link handling. The view performs no resource networking or script execution.
 
 The supported profile includes headings, containers, paragraphs, lists, links,
 anchors, figures and captions, embedded/local image callbacks, table cells with
-row/column spans, inline styles and bounded embedded stylesheets. Styles include
-font selection, text color/decorations, alignment, line height, whitespace,
-backgrounds, margins, padding, borders and width constraints.
+row/column spans, tables inside cells to nine tables deep, inline styles and
+bounded embedded stylesheets. A table with `border="0"`, or with `cellpadding` or
+`cellspacing` and no border, arranges the page: it draws no rules and is as
+wide as its cells need. The presentation attributes `align`, `bgcolor`,
+`width`, `height`, `<center>` and `<font color size>` are read as the lowest
+level of the cascade. Selectors join tag, class, ID, attribute and `:link`
+compounds with descendant and child combinators. Styles include font
+selection, text color/decorations, alignment, line height, whitespace,
+backgrounds, margins, padding, borders, width constraints and block heights,
+in `px`, `pt`, `em`, `rem` and percent.
 
 Conversion notices report capacity limits and unsupported or approximated
 features. The parser remains bounded; this profile does not implement JavaScript,
-external stylesheets, Flexbox, Grid, floats, positioned layout or nested tables.
+Flexbox, Grid, floats, positioned layout, sibling combinators or `@media`
+rules. The view fetches nothing: a host that fetches a page's linked
+stylesheets passes their text to `tiku_html_view_load()`.
 Host applications decide which resource references and link targets to accept.
 
 ## Ownership and rendering
 
-The fixed-capacity parser allocates no memory. The owned model and view use
+The fixed-capacity parser allocates no memory and keeps its working state in
+the document, `TIKU_DOC_WORK_BYTES` of it. The owned model and view use
 explicit budgets and optional matched allocation callbacks. Failed replacement
 or reflow retains the preceding usable model. Borrowed model lifetime remains
 the caller's responsibility.
@@ -45,8 +55,8 @@ with inline styles and conversion notices.
 
 ## Verification
 
-`make test` runs the HTML parser, CSS, font, flow, box, image, table, ownership,
-selection and paint suites. `tests/integration/run_html_sdk.py` builds the
+`make test` runs the HTML parser, CSS, font, flow, box, image, table, page
+table, stack, ownership, selection and paint suites. `tests/integration/run_html_sdk.py` builds the
 exported example as a standalone process and loadable module, checks its ABI
 descriptor and runs the headless paint/find/resource smoke. Its `--sdk` option
 selects an exported SDK outside the source tree.

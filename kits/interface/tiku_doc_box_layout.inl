@@ -31,6 +31,12 @@ static void lay_box(lay_t *L, int index, int end)
         if (content > maximum) content = maximum;
     }
     if (content > room) { content = room; L->d->notices |= TIKU_DOC_FLOW_FALLBACK; }
+    if ((b->flags & TIKU_DOC_BLOCK_LAYOUT) && b->box.width.unit == TIKU_DOC_AUTO) {
+        /* A layout table told no width is as wide as its cells need. */
+        int lo, hi;
+        range_extent(L,index+1,end,room,&lo,&hi);
+        if (hi < content) content = hi;
+    }
     if (content < 1) content = 1;
     int spare = room-content;
     if (b->box.margin[3].unit == TIKU_DOC_AUTO)
@@ -42,6 +48,10 @@ static void lay_box(lay_t *L, int index, int end)
     b->content_x = L->left; b->content_w = content;
     L->y = b->y+border+padding[0];
     lay_range(L,index+1,end);
+    if (b->box.height.unit != TIKU_DOC_AUTO && !(b->flags & TIKU_DOC_BLOCK_TABLE)) {
+        int wanted = box_length(L,&b->box.height,&b->font,available,4096);
+        if (L->y-(b->y+border+padding[0]) < wanted) L->y = b->y+border+padding[0]+wanted;
+    }
     L->y += padding[2]+border;
     if (L->y > TIKU_DOC_HEIGHT_MAX-8192) {
         L->y = TIKU_DOC_HEIGHT_MAX-8192; L->d->full |= TIKU_DOC_FULL_HEIGHT;

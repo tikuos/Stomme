@@ -29,6 +29,21 @@ static int css_font_size(doc_css_decl_t *d, const char *p, const char *end)
     if (html_name(p,(size_t)(end-p),"initial") || html_name(p,(size_t)(end-p),"medium")) {
         d->size_unit = DOC_SIZE_INITIAL; return 1;
     }
+    {
+        /* The size keywords, as sixteenths of the root size or of the
+         * size in force. */
+        static const struct { const char *name; unsigned char unit, sixteenths; } words[] = {
+            {"xx-small",DOC_SIZE_REM,9}, {"x-small",DOC_SIZE_REM,10},
+            {"small",DOC_SIZE_REM,13}, {"large",DOC_SIZE_REM,18},
+            {"x-large",DOC_SIZE_REM,24}, {"xx-large",DOC_SIZE_REM,32},
+            {"smaller",DOC_SIZE_EM,13}, {"larger",DOC_SIZE_EM,19}
+        };
+        for (size_t i = 0; i < sizeof words/sizeof words[0]; i++)
+            if (html_name(p,(size_t)(end-p),words[i].name)) {
+                d->size_unit = words[i].unit;
+                d->size = words[i].sixteenths*(DOC_FONT_ONE/16); return 1;
+            }
+    }
     if (p < end && *p == '+') p++;
     int digits = 0, whole = 0, fraction = 0, denominator = 1;
     while (p < end && *p >= '0' && *p <= '9') {
@@ -46,7 +61,9 @@ static int css_font_size(doc_css_decl_t *d, const char *p, const char *end)
     int64_t value = (int64_t)whole*DOC_FONT_ONE +
                     (int64_t)fraction*DOC_FONT_ONE/denominator;
     size_t unit = (size_t)(end-p);
-    if (html_name(p,unit,"px")) {
+    int points = html_name(p,unit,"pt");
+    if (points) value = value*4/3;      /* 72 points and 96 pixels an inch */
+    if (points || html_name(p,unit,"px")) {
         if (value < DOC_FONT_ONE || value > 512LL*DOC_FONT_ONE) return 0;
         d->size_unit = DOC_SIZE_PX;
     } else if (html_name(p,unit,"em") || html_name(p,unit,"rem") ||

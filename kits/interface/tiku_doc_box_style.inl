@@ -10,6 +10,7 @@
 #define DOC_ELEMENT_INLINE 4
 #define DOC_ELEMENT_BLOCK 8
 #define DOC_ELEMENT_IGNORED 16
+#define DOC_ELEMENT_GAP 32
 
 /** @brief Whether an element has no closing scope in the document profile. */
 static int css_transient(int tag, const char *name, size_t length)

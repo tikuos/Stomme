@@ -36,7 +36,9 @@ static int css_box_length(const char *p, const char *end, tiku_doc_length_t *out
     if (!digits || whole > 10000) return 0;
     int64_t value = (int64_t)whole*DOC_FONT_ONE+(int64_t)part*DOC_FONT_ONE/divisor;
     n = (size_t)(end-p);
-    if (html_name(p,n,"px") || (!n && !value)) {
+    int points = html_name(p,n,"pt");
+    if (points) value = value*4/3;      /* 72 points and 96 pixels an inch */
+    if (points || html_name(p,n,"px") || (!n && !value)) {
         if (value > 4096LL*DOC_FONT_ONE) return 0;
         out->unit = TIKU_DOC_PX;
     } else if (html_name(p,n,"em") || html_name(p,n,"rem")) {
@@ -101,8 +103,25 @@ static unsigned css_box_property(doc_css_decl_t *d, const char *key, size_t n,
     if (html_name(key,n,"background") || html_name(key,n,"background-color")) {
         d->box.has_background = 1;
         if (html_name(p,length,"inherit")) d->box.has_background = DOC_LENGTH_INHERIT;
-        else if (html_name(p,length,"transparent") || html_name(p,length,"initial") || html_name(p,length,"unset")) d->box.has_background = 0;
-        else if (!css_color(p,length,&d->box.background)) return UINT32_MAX;
+        else if (html_name(p,length,"transparent") || html_name(p,length,"initial") ||
+                 html_name(p,length,"unset") || html_name(p,length,"none")) d->box.has_background = 0;
+        else if (!css_color(p,length,&d->box.background)) {
+            /* The shorthand's colour among its other layers: a picture
+             * or a gradient this profile does not draw. */
+            int found = 0;
+            if (!html_name(key,n,"background")) return UINT32_MAX;
+            for (const char *at = p; at < end && !found;) {
+                while (at < end && html_space(*at)) at++;
+                const char *word = at; int open = 0;
+                while (at < end && (open || !html_space(*at))) {
+                    if (*at == '(') open++;
+                    else if (*at == ')' && open) open--;
+                    at++;
+                }
+                found = at > word && css_color(word,(size_t)(at-word),&d->box.background);
+            }
+            if (!found) return UINT32_MAX;
+        }
         return DOC_CSS_BACKGROUND;
     }
     if (html_name(key,n,"display")) {

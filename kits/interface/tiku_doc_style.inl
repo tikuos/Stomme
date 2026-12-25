@@ -27,10 +27,11 @@ static void css_restore(read_t *r, int index)
     r->box_mask = r->css_stack[index].box_mask;
 }
 
-/** @brief Close an element's CSS scope within its list or definition container. */
-static void css_implied(read_t *r, const char *name, int list)
+/** @brief The open element below @p top that a new @p name ends, within
+ *         its list, definition or table container, or -1. */
+static int css_implied_at(const read_t *r, int top, const char *name, int list)
 {
-    for (int i = r->css_depth-1; i >= 0; i--) {
+    for (int i = top-1; i >= 0; i--) {
         const char *open = r->css_stack[i].name;
         size_t n = r->css_stack[i].length;
         if (list == 1 && (html_name(open,n,"ul") || html_name(open,n,"ol"))) break;
@@ -39,22 +40,39 @@ static void css_implied(read_t *r, const char *name, int list)
         if (list == 4 && html_name(open,n,"table")) break;
         if (html_name(open,n,name) || (list == 2 &&
             (html_name(open,n,"dt") || html_name(open,n,"dd"))) ||
-            (list == 3 && (html_name(open,n,"td") || html_name(open,n,"th")))) {
-            css_restore(r,i); break;
-        }
+            (list == 3 && (html_name(open,n,"td") || html_name(open,n,"th")))) return i;
     }
+    return -1;
 }
 
-/** @brief Close a heading's text style before a following heading opens. */
-static void css_heading_end(read_t *r)
+/** @brief The open heading below @p top, which a following heading ends,
+ *         or -1. */
+static int css_heading_at(const read_t *r, int top)
 {
-    for (int i = r->css_depth-1; i >= 0; i--) {
+    for (int i = top-1; i >= 0; i--) {
         const char *name = r->css_stack[i].name;
         if (r->css_stack[i].length == 2 && (name[0] == 'h' || name[0] == 'H') &&
-            name[1] >= '1' && name[1] <= '6') {
-            css_restore(r,i); break;
-        }
+            name[1] >= '1' && name[1] <= '6') return i;
     }
+    return -1;
+}
+
+/** @brief How many of the open elements stay open under a new @p tag:
+ *         those it does not end by beginning. */
+static int css_scope(const read_t *r, int tag)
+{
+    int scope = r->css_depth, at;
+    int heading = (tag >= T_H1 && tag <= T_H3) || (tag >= T_H4 && tag <= T_H6);
+    if (tag == T_P || tag == T_CONTAINER || tag == T_UL || tag == T_OL ||
+        tag == T_DL || tag == T_TABLE || tag == T_PRE || tag == T_QUOTE ||
+        tag == T_FIGURE || tag == T_CAPTION || heading)
+        if ((at = css_implied_at(r,scope,"p",0)) >= 0) scope = at;
+    if (tag == T_LI && (at = css_implied_at(r,scope,"li",1)) >= 0) scope = at;
+    if ((tag == T_DT || tag == T_DD) && (at = css_implied_at(r,scope,"dt",2)) >= 0) scope = at;
+    if ((tag == T_TD || tag == T_TH) && (at = css_implied_at(r,scope,"td",3)) >= 0) scope = at;
+    if (tag == T_TR && (at = css_implied_at(r,scope,"tr",4)) >= 0) scope = at;
+    if (heading && (at = css_heading_at(r,scope)) >= 0) scope = at;
+    return scope;
 }
 
 /** @brief Apply an element's cascade and keep its inherited parent state. */
@@ -76,26 +94,18 @@ static int css_element(read_t *r, int tag, int close, const char *name,
             }
         return 0;
     }
-    doc_css_decl_t d = css_resolve(&r->css,name,length,attrs);
+    /* The elements this one ends by beginning are not its ancestors. */
+    int scope = r->hidden ? r->css_depth : css_scope(r,tag);
+    doc_css_node_t node = {name,length,attrs};
+    doc_css_decl_t d = css_resolve(&r->css,&node,r->css_path,scope);
     int hidden = r->hidden || ((d.mask & DOC_CSS_DISPLAY) && d.display == DOC_DISPLAY_NONE);
-    if (!hidden) {
-    if (tag == T_P || tag == T_CONTAINER || tag == T_UL || tag == T_OL ||
-        tag == T_DL || tag == T_TABLE || tag == T_PRE || tag == T_QUOTE ||
-        tag == T_FIGURE || tag == T_CAPTION ||
-        (tag >= T_H1 && tag <= T_H3) || (tag >= T_H4 && tag <= T_H6))
-        css_implied(r,"p",0);
-    if (tag == T_LI) css_implied(r,"li",1);
-    if (tag == T_DT || tag == T_DD) css_implied(r,"dt",2);
-    if (tag == T_TD || tag == T_TH) css_implied(r,"td",3);
-    if (tag == T_TR) css_implied(r,"tr",4);
-    if ((tag >= T_H1 && tag <= T_H3) || (tag >= T_H4 && tag <= T_H6))
-        css_heading_end(r);
-    }
+    if (!hidden && scope < r->css_depth) css_restore(r,scope);
     if (r->css_depth == TIKU_DOC_DEPTH_MAX) {
         r->d->full |= TIKU_DOC_FULL_DEPTH; return 0;
     }
     int at = r->css_depth++;
     r->css_stack[at].name = name; r->css_stack[at].length = length;
+    r->css_path[at] = (doc_css_node_t){name,length,attrs};
     r->css_stack[at].color = r->color;
     r->css_stack[at].flags = r->flags & DOC_CSS_FLAGS;
     r->css_stack[at].font = r->font;
@@ -144,8 +154,14 @@ static int css_element(read_t *r, int tag, int close, const char *name,
         (r->flags & TIKU_DOC_RUN_BACKGROUND)) {
         r->box.has_background = 1; r->box.background = r->background;
     }
-    if ((d.mask & DOC_CSS_IMAGE_HEIGHT) && tag != T_IMG)
+    if ((d.mask & DOC_CSS_IMAGE_HEIGHT) && tag != T_IMG && tag != T_TD &&
+        tag != T_TH && tag != T_TR && tag != T_CONTAINER)
         r->css.notices |= TIKU_DOC_CSS_UNSUPPORTED;
+    /* The ground the page's body asks for is the whole page's. */
+    if (html_name(name,length,"body") && (d.mask & DOC_CSS_BACKGROUND) &&
+        d.box.has_background == 1) {
+        r->d->ground = d.box.background; r->d->has_ground = 1;
+    }
     if (tag == T_IMG && (d.mask & (DOC_CSS_MARGIN*15u | DOC_CSS_PADDING*15u |
         DOC_CSS_BORDER_WIDTH | DOC_CSS_BORDER_COLOR | DOC_CSS_BORDER_STYLE)))
         r->css.notices |= TIKU_DOC_CSS_UNSUPPORTED;
@@ -167,6 +183,20 @@ static int css_element(read_t *r, int tag, int close, const char *name,
     if (!css_native_block(tag) && !(result & DOC_ELEMENT_BLOCK) &&
         (r->box_mask & ~DOC_CSS_BACKGROUND)) r->css.notices |= TIKU_DOC_CSS_UNSUPPORTED;
     if (css_transient(tag,name,length)) result |= DOC_ELEMENT_TRANSIENT;
+    if (!css_native_block(tag) && !(result & DOC_ELEMENT_BLOCK)) {
+        /* A link drawn as a framed button, which an inline element is
+         * not given here, keeps the underline that tells it from text. */
+        if (tag == T_A && r->box.border_style)
+            r->flags &= ~TIKU_DOC_RUN_LINK_PLAIN;
+        /* An inline element's side margin or padding is a space between
+         * its words and those beside it. */
+        if (r->box.margin[3].value > 0 || r->box.padding[3].value > 0) {
+            if (r->block != TIKU_DOC_NONE && (r->run != TIKU_DOC_NONE ||
+                r->d->nrun > r->d->block[r->block].run0)) r->pending = 1;
+        }
+        if (r->box.margin[1].value > 0 || r->box.padding[1].value > 0)
+            result |= DOC_ELEMENT_GAP;
+    }
     r->css_stack[at].element_flags = result;
     return result;
 }

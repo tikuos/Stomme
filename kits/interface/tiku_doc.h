@@ -57,15 +57,27 @@
 #ifndef TIKU_DOC_COLS_MAX
 #define TIKU_DOC_COLS_MAX    8
 #endif
-/* How deep the elements may nest while reading.  Parse-time only. */
-#define TIKU_DOC_DEPTH_MAX   16
+/* How deep the elements may nest while reading.  Blocks nest no deeper,
+ * and the layout descends one level for each. */
+#define TIKU_DOC_DEPTH_MAX   48
 
+/* Selectors a page's style sheets may keep, and the declaration blocks
+ * they share.  Parse-time only. */
 #ifndef TIKU_DOC_CSS_RULES_MAX
-#define TIKU_DOC_CSS_RULES_MAX 64
+#define TIKU_DOC_CSS_RULES_MAX 256
+#endif
+#ifndef TIKU_DOC_CSS_DECLS_MAX
+#define TIKU_DOC_CSS_DECLS_MAX 128
 #endif
 #ifndef TIKU_DOC_CSS_BYTES_MAX
 #define TIKU_DOC_CSS_BYTES_MAX 32768
 #endif
+/* Bytes of a page that tiku_doc_read() works in: its style rules, their
+ * declarations and the elements open, at the capacities above.  The page
+ * holds them so that reading takes the same stack for every capacity. */
+#define TIKU_DOC_WORK_BYTES \
+    (TIKU_DOC_CSS_RULES_MAX * 24 + TIKU_DOC_CSS_DECLS_MAX * 152 + \
+     TIKU_DOC_DEPTH_MAX * 216 + 2048)
 
 /** @brief Nothing: no link, no line, no block, no piece. */
 #define TIKU_DOC_NONE (-1)
@@ -83,8 +95,9 @@ typedef enum {
     TIKU_DOC_BLOCK_IMAGE,
     /*
      * One cell of a table.  Its row is its index, its column and span
-     * are its own; a table is the cells that lie next to each other,
-     * since the element that held them is not a block of its own.
+     * are its own; a table is the cells that lie next to each other.
+     * A cell's runs are the words it begins with; the blocks after it
+     * up to its end, a table among them, are inside it.
      */
     TIKU_DOC_BLOCK_CELL,
     /*
@@ -155,6 +168,10 @@ enum {
 #define TIKU_DOC_BLOCK_FIGURE 0x08u
 /** @brief A box contains one table and its caption. */
 #define TIKU_DOC_BLOCK_TABLE 0x10u
+/** @brief A table that arranges the page: border="0", or cellpadding or
+ *         cellspacing without a border.  It has no rules, no room but
+ *         what it asks for, and no more width than its cells need. */
+#define TIKU_DOC_BLOCK_LAYOUT 0x20u
 /** @brief Maximum row span retained by the bounded table layout. */
 #define TIKU_DOC_ROWSPAN_MAX 64
 
@@ -265,16 +282,19 @@ typedef struct {
     int32_t image;              /* into the image table, or TIKU_DOC_NONE */
     uint8_t kind, depth, flags;
     uint8_t col, span;          /* a cell's column, and how many it takes */
-    uint8_t spare;
+    uint8_t gap;                /**< a layout table's pixels between columns */
     tiku_doc_font_t font;
     tiku_doc_flow_t flow;
     tiku_doc_box_t box;
-    int32_t end;                /**< first block after a box's descendants */
+    int32_t end;                /**< first block after a box's or a cell's descendants */
     int32_t x, w;               /**< laid-out border box */
     int32_t border_px;          /**< resolved uniform border width */
     int32_t parent;             /**< enclosing box, or TIKU_DOC_NONE */
     uint8_t rowspan;
     int32_t content_x, content_w; /**< resolved horizontal content interval */
+    /** Narrowest and widest a cell or a box can be drawn, kept through
+     *  one layout; -1 before it is measured. */
+    int32_t min_w, max_w;
 } tiku_doc_block_t;
 
 /**
@@ -398,11 +418,16 @@ typedef struct {
     int laid_width, laid_height;
     unsigned laid_font_stamp;   /**< font family/source used by layout */
     int height;
+    uint32_t ground;            /**< RGB the page's <body> asks to stand on */
+    int has_ground;
     tiku_doc_image_fn image_fn;
     void *image_ctx;
     tiku_doc_limits_t limits;    /* capacities of the bound buffers */
     void *storage;              /* optional caller-owned, aligned memory */
     size_t storage_bytes;
+    /* What tiku_doc_read() works with while it reads: the style rules
+     * and the elements open.  Nothing in it outlasts the call. */
+    uint64_t work[(TIKU_DOC_WORK_BYTES + 7) / 8];
     /* The default tables, inside the page: no heap. */
     char small_text[TIKU_DOC_TEXT_MAX];
     tiku_doc_block_t  small_block[TIKU_DOC_BLOCKS_MAX];

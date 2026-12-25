@@ -22,13 +22,25 @@ static int lay_cell(lay_t *L, int index, int x, int width, int y)
     b->line0 = L->d->nline; b->nline = 0;
     L->block = index; L->y = y+border+top;
     L->width = x+width-border-right; L->xc = b->content_x;
-    if (line_open(L,L->xc)) {
+    /* An empty cell of a ruled table is one line tall; a layout table's
+     * is as tall as it is told. */
+    int inside = b->end > index+1;
+    if ((b->nrun || (!inside && !cell_plain(L->d,index))) && line_open(L,L->xc)) {
         for (int k = 0; k < b->nrun; k++) {
             place_run(L,b->run0+k);
             if (L->line == TIKU_DOC_NONE && k+1 < b->nrun && !line_open(L,L->xc)) break;
         }
         line_close(L);
     }
+    if (inside) {
+        int left = L->left, right = L->width;
+        L->left = b->content_x;
+        lay_range(L,index+1,b->end);
+        L->left = left; L->width = right; L->block = index;
+    }
+    int wanted = b->box.height.unit == TIKU_DOC_AUTO ? 0 :
+        box_length(L,&b->box.height,&b->font,width,4096);
+    if (L->y-(y+border+top) < wanted) L->y = y+border+top+wanted;
     L->y += bottom+border;
     return L->y-y;
 }
@@ -46,13 +58,17 @@ static void table_span_end(tiku_doc_t *d, int *active, int *ends, int row, int b
 static int lay_table(lay_t *L, int first, int limit)
 {
     tiku_doc_t *d = L->d;
-    int line = face_h(TIKU_MEASURE_PLAIN), gap = line/2, pad = line/4;
-    int page = L->width, last = first;
+    int line = face_h(TIKU_MEASURE_PLAIN), gap, pad, around;
+    int page = L->width, last = first, tail = first;
     /* Rows are numbered from zero in each table: a cell in a row above
      * the one before it begins another table, laid after this one. */
     while (last < limit && d->block[last].kind == TIKU_DOC_BLOCK_CELL &&
-           (last == first || d->block[last].index >= d->block[last-1].index)) last++;
-    int measure_first = first, measure_last = last, row_count = d->block[last-1].index+1;
+           d->block[last].index >= d->block[tail].index) {
+        tail = last; last = block_after(d,last);
+    }
+    if (last > limit) last = limit;
+    table_room(d,first,&gap,&pad,&around);
+    int measure_first = first, measure_last = last, row_count = d->block[tail].index+1;
     int parent = d->block[first].parent;
     if (parent >= 0 && (d->block[parent].flags & TIKU_DOC_BLOCK_TABLE)) {
         measure_first = parent+1; measure_last = d->block[parent].end;
@@ -60,18 +76,18 @@ static int lay_table(lay_t *L, int first, int limit)
     }
     cols_t C; cols_measure(L,measure_first,measure_last,page-L->left,gap,&C);
     for (int c = 0; c < C.n; c++) C.x[c] += L->left;
-    if (first > 0) L->y += line/2;
+    if (first > 0) L->y += around;
     if (page-L->left < C.n*(line/2+1)+gap*(C.n-1)) {
         d->notices |= TIKU_DOC_TABLE_FALLBACK;
-        for (int i = first; i < last; i++) {
+        for (int i = first; i < last; i = block_after(d,i)) {
             int height = lay_cell(L,i,L->left,page-L->left,L->y);
             d->block[i].h = height+pad; L->y += pad;
             if (d->full & TIKU_DOC_FULL_HEIGHT) {
-                for (int j = i+1; j < last; j++) block_unlaid(L,j);
+                for (int j = block_after(d,i); j < last; j++) block_unlaid(L,j);
                 break;
             }
         }
-        L->width = page; L->y += line/2; return last;
+        L->width = page; L->y += around; return last;
     }
     int pending[TIKU_DOC_ROWSPAN_MAX] = {0};
     int active[TIKU_DOC_COLS_MAX], ends[TIKU_DOC_COLS_MAX] = {0};
@@ -104,14 +120,14 @@ static int lay_table(lay_t *L, int first, int limit)
                 active[c] = j; ends[c] = row+rows-1;
                 b->h = height+pad;
             }
-            j++;
+            j = block_after(d,j);
         }
         int slot = row%TIKU_DOC_ROWSPAN_MAX;
         int row_height = pending[slot]; pending[slot] = 0;
         if (bottom+pad-top > row_height) row_height = bottom+pad-top;
-        if (row_height < 1) row_height = line+pad;
+        if (row_height < 1 && around) row_height = line+pad;
         L->y = top+row_height;
-        for (int k = i; k < j; k++) if (d->block[k].rowspan <= 1)
+        for (int k = i; k < j; k = block_after(d,k)) if (d->block[k].rowspan <= 1)
             d->block[k].h = L->y-d->block[k].y;
         table_span_end(d,active,ends,row,L->y);
         i = j; row++;
@@ -136,5 +152,5 @@ static int lay_table(lay_t *L, int first, int limit)
         table_span_end(d,active,ends,row,L->y);
     }
     table_span_end(d,active,ends,INT32_MAX,L->y);
-    L->width = page; L->y += line/2; return last;
+    L->width = page; L->y += around; return last;
 }

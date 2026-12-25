@@ -275,6 +275,7 @@ static int tag_of(const char *name, int n)
         {"article", 7, T_CONTAINER}, {"header", 6, T_CONTAINER},
         {"footer", 6, T_CONTAINER}, {"main", 4, T_CONTAINER},
         {"nav", 3, T_CONTAINER}, {"aside", 5, T_CONTAINER},
+        {"body", 4, T_CONTAINER}, {"center", 6, T_CONTAINER},
         {"figure", 6, T_FIGURE}, {"figcaption", 10, T_CAPTION}, {"caption", 7, T_CAPTION},
         {"dl", 2, T_DL}, {"dt", 2, T_DT}, {"dd", 2, T_DD},
         {"u", 1, T_U}, {"s", 1, T_S}, {"strike", 6, T_S}, {"del", 3, T_S},
@@ -287,6 +288,22 @@ static int tag_of(const char *name, int n)
     return T_UNKNOWN;
 }
 
+/* How deep tables may nest while reading.  The rows of a table past it
+ * are read as rows of the table that holds it. */
+#define DOC_TABLES_MAX 8
+
+/** @brief Where the reader is in one table. */
+typedef struct {
+    int open;                   /* inside a <table>                     */
+    int row, col;               /* the cell the next <td> would be      */
+    int cells;                  /* how many cells the row has so far    */
+    int layout;                 /* the table arranges the page          */
+    int pad;                    /* a layout table's cellpadding, pixels */
+    tiku_doc_length_t height;   /* the row's own height                 */
+    int occupied[TIKU_DOC_COLS_MAX]; /**< rows reserved in each table column */
+    int occupied_row[TIKU_DOC_COLS_MAX]; /**< source row that reserved each column */
+} read_table_t;
+
 /** @brief Everything the reader carries while it walks the page. */
 typedef struct {
     tiku_doc_t *d;
@@ -298,10 +315,10 @@ typedef struct {
     int quote;                  /* inside a <blockquote>                */
     int definition;             /* nested definition-list containers    */
     int definition_item[TIKU_DOC_DEPTH_MAX];
-    int table;                  /* inside a <table>                     */
-    int row, col;               /* the cell the next <td> would be      */
-    int occupied[TIKU_DOC_COLS_MAX]; /**< rows reserved in each table column */
-    int occupied_row[TIKU_DOC_COLS_MAX]; /**< source row that reserved each column */
+    read_table_t t;             /* the table being read                 */
+    read_table_t outer[DOC_TABLES_MAX]; /* the tables that hold it      */
+    int ntable;                 /* how many of them                     */
+    int tables_over;            /* tables open past DOC_TABLES_MAX      */
     int depth;                  /* how many lists are open              */
     int ordered[TIKU_DOC_DEPTH_MAX];
     int number[TIKU_DOC_DEPTH_MAX];
@@ -327,6 +344,7 @@ typedef struct {
         unsigned box_mask;
         int hidden, display, element_flags, box_id;
     } css_stack[TIKU_DOC_DEPTH_MAX];
+    doc_css_node_t css_path[TIKU_DOC_DEPTH_MAX]; /* the open elements    */
     int css_depth;
     int css_overflow;
 } read_t;
@@ -472,7 +490,83 @@ static void box_end(read_t *r, int block)
     block_end(r);
     r->d->block[block].end = r->d->nblock;
     if (r->d->block[block].flags & TIKU_DOC_BLOCK_TABLE)
-        r->d->block[block].index = r->row+1;
+        r->d->block[block].index = r->t.row+1;
+}
+
+static int attr_num(const char *p, const char *name, int fallback);
+
+/** @brief End the row being read.  A row with a height of its own and no
+ *         cell leaves one empty cell of that height. */
+static void row_end(read_t *r)
+{
+    if (!r->t.open || r->t.row < 0 || r->t.cells ||
+        r->t.height.unit == TIKU_DOC_AUTO) return;
+    if (!block_begin(r, TIKU_DOC_BLOCK_CELL, 0, r->t.row)) return;
+    tiku_doc_block_t *b = &r->d->block[r->block];
+    b->box = css_box_default();
+    b->box.height = r->t.height;
+    b->span = 1;
+    b->rowspan = 1;
+    b->end = r->block+1;
+    r->t.cells = 1;
+    block_end(r);
+}
+
+/** @brief Begin a table: keep the place in the table that holds it, and
+ *         read whether this one arranges the page. */
+static void table_begin(read_t *r, const char *body)
+{
+    const char *value;
+    size_t length;
+    int spacing = attr_num(body, "cellspacing", -1);
+    int padding = attr_num(body, "cellpadding", -1);
+    int centered = r->flow.align == TIKU_DOC_ALIGN_CENTER;
+    int id = r->css_depth ? r->css_stack[r->css_depth-1].box_id : TIKU_DOC_NONE;
+
+    if (r->t.open) {
+        if (r->ntable < DOC_TABLES_MAX) {
+            r->outer[r->ntable++] = r->t;
+        } else {
+            r->tables_over++;
+            r->css.notices |= TIKU_DOC_TABLE_FALLBACK;
+            return;
+        }
+    }
+    memset(&r->t, 0, sizeof r->t);
+    r->t.open = 1;
+    r->t.row = -1;
+    r->t.height.unit = TIKU_DOC_AUTO;
+    r->t.layout = html_attribute(body, "border", &value, &length)
+        ? attr_num(body, "border", 1) == 0 : spacing >= 0 || padding >= 0;
+    r->t.pad = padding < 0 ? 1 : padding > 64 ? 64 : padding;
+    if (html_attribute(body, "align", &value, &length) &&
+        html_name(value, length, "center")) centered = 1;
+    /* The words of a table begin at the left of their cells, whatever
+     * the table itself stands in. */
+    r->flow.align = TIKU_DOC_ALIGN_LEFT;
+    if (id < 0 || !(r->d->block[id].flags & TIKU_DOC_BLOCK_TABLE)) return;
+    tiku_doc_block_t *b = &r->d->block[id];
+    if (r->t.layout) {
+        b->flags |= TIKU_DOC_BLOCK_LAYOUT;
+        b->gap = (uint8_t)(spacing < 0 ? 2 : spacing > 64 ? 64 : spacing);
+    }
+    if (centered && !(r->box_mask & (DOC_CSS_MARGIN<<1 | DOC_CSS_MARGIN<<3))) {
+        b->box.margin[1].unit = TIKU_DOC_AUTO;
+        b->box.margin[3].unit = TIKU_DOC_AUTO;
+    }
+}
+
+/** @brief End a table: go back to the place in the one that holds it. */
+static void table_end(read_t *r)
+{
+    if (r->tables_over) { r->tables_over--; return; }
+    if (r->ntable) {
+        r->t = r->outer[--r->ntable];
+    } else {
+        memset(&r->t, 0, sizeof r->t);
+        r->t.row = -1;
+        r->t.height.unit = TIKU_DOC_AUTO;
+    }
 }
 
 /** @brief Put one word's worth of bytes in, opening a run if need be. */
@@ -774,6 +868,8 @@ static const char *tag_do(read_t *r, const char *p, const char **skip_to)
     tag = n ? tag_of(name, n) : T_UNKNOWN;
     const char *end = html_tag_end(body);
     if (end == body || end[-1] != '>') return end;
+    /* A last row with no cell is ended while its table is still open. */
+    if (close && tag == T_TABLE && !r->hidden) { block_end(r); row_end(r); }
     int element = css_element(r,tag,close,name,(size_t)n,body);
     if (element & DOC_ELEMENT_IGNORED) return end;
     if (r->hidden || (element & DOC_ELEMENT_HIDDEN)) {
@@ -835,20 +931,20 @@ static const char *tag_do(read_t *r, const char *p, const char **skip_to)
         break;
     case T_TABLE:
         block_end(r);
-        if (!close && r->table) r->css.notices |= TIKU_DOC_TABLE_FALLBACK;
-        r->table = !close;
-        r->row = -1;
-        r->col = 0;
-        memset(r->occupied,0,sizeof r->occupied);
+        if (close) table_end(r);
+        else table_begin(r, body);
         break;
     case T_TR:
         block_end(r);
+        row_end(r);
         if (!close) {
-            if (!r->table) { r->table = 1; r->row = -1; }
-            if (r->row < INT32_MAX-1) r->row++;
+            if (!r->t.open) { r->t.open = 1; r->t.row = -1; }
+            if (r->t.row < INT32_MAX-1) r->t.row++;
             for (int c = 0; c < TIKU_DOC_COLS_MAX; c++)
-                if (r->occupied[c]) r->occupied[c]--;
-            r->col = 0;
+                if (r->t.occupied[c]) r->t.occupied[c]--;
+            r->t.col = 0;
+            r->t.cells = 0;
+            r->t.height = r->box.height;
         }
         break;
     case T_TH: case T_TD: {
@@ -861,31 +957,35 @@ static const char *tag_do(read_t *r, const char *p, const char **skip_to)
         }
         /* A cell met outside a table opens one, so that its words are
          * kept. */
-        if (!r->table) { r->table = 1; r->row = 0; r->col = 0; }
-        if (r->row < 0) r->row = 0;
-        while (r->col < TIKU_DOC_COLS_MAX && r->occupied[r->col]) r->col++;
+        if (!r->t.open) {
+            r->t.open = 1; r->t.row = 0; r->t.col = 0;
+            r->t.height.unit = TIKU_DOC_AUTO;
+        }
+        if (r->t.row < 0) r->t.row = 0;
+        while (r->t.col < TIKU_DOC_COLS_MAX && r->t.occupied[r->t.col]) r->t.col++;
         span = attr_num(body, "colspan", 1);
         if (span < 1) span = 1;
-        if (r->col >= TIKU_DOC_COLS_MAX) {
+        if (r->t.col >= TIKU_DOC_COLS_MAX) {
             /* A cell past the last column is put in the last one. */
             r->d->full |= TIKU_DOC_COLS_FOLDED;
             span = 1;
             for (;;) {
-                r->col = TIKU_DOC_COLS_MAX-1;
-                while (r->col >= 0 && r->occupied[r->col] &&
-                       !(r->occupied[r->col] == 1 && r->occupied_row[r->col] == r->row)) r->col--;
-                if (r->col >= 0) break;
-                if (r->row < INT32_MAX-1) r->row++;
+                r->t.col = TIKU_DOC_COLS_MAX-1;
+                while (r->t.col >= 0 && r->t.occupied[r->t.col] &&
+                       !(r->t.occupied[r->t.col] == 1 &&
+                         r->t.occupied_row[r->t.col] == r->t.row)) r->t.col--;
+                if (r->t.col >= 0) break;
+                if (r->t.row < INT32_MAX-1) r->t.row++;
                 for (int c = 0; c < TIKU_DOC_COLS_MAX; c++)
-                    if (r->occupied[c]) r->occupied[c]--;
+                    if (r->t.occupied[c]) r->t.occupied[c]--;
                 r->css.notices |= TIKU_DOC_TABLE_FALLBACK;
             }
         }
-        if (span > TIKU_DOC_COLS_MAX - r->col) {
+        if (span > TIKU_DOC_COLS_MAX - r->t.col) {
             r->d->full |= TIKU_DOC_COLS_FOLDED;
-            span = TIKU_DOC_COLS_MAX - r->col;
+            span = TIKU_DOC_COLS_MAX - r->t.col;
         }
-        for (int c = 1; c < span; c++) if (r->occupied[r->col+c]) {
+        for (int c = 1; c < span; c++) if (r->t.occupied[r->t.col+c]) {
             span = c; r->css.notices |= TIKU_DOC_TABLE_FALLBACK; break;
         }
         rows = attr_num(body,"rowspan",1);
@@ -893,14 +993,27 @@ static const char *tag_do(read_t *r, const char *p, const char **skip_to)
             rows = rows < 1 ? 1 : TIKU_DOC_ROWSPAN_MAX;
             r->css.notices |= TIKU_DOC_TABLE_FALLBACK;
         }
-        if (!block_begin(r, TIKU_DOC_BLOCK_CELL, 0, r->row)) break;
-        r->d->block[r->block].col = (uint8_t)r->col;
-        r->d->block[r->block].span = (uint8_t)span;
-        r->d->block[r->block].rowspan = (uint8_t)rows;
-        for (int c = 0; c < span; c++) {
-            r->occupied[r->col+c] = rows; r->occupied_row[r->col+c] = r->row;
+        if (!block_begin(r, TIKU_DOC_BLOCK_CELL, 0, r->t.row)) break;
+        tiku_doc_block_t *cell = &r->d->block[r->block];
+        cell->col = (uint8_t)r->t.col;
+        cell->span = (uint8_t)span;
+        cell->rowspan = (uint8_t)rows;
+        /* The blocks that begin before the cell's element ends are inside
+         * the cell. */
+        cell->end = r->block+1;
+        if (r->css_depth && r->css_stack[r->css_depth-1].name == name)
+            r->css_stack[r->css_depth-1].box_id = r->block;
+        if (r->t.layout && !(r->box_mask & (DOC_CSS_PADDING*15u))) {
+            for (int side = 0; side < 4; side++)
+                cell->box.padding[side] = (tiku_doc_length_t){
+                    r->t.pad*DOC_FONT_ONE, TIKU_DOC_PX};
         }
-        r->col += span;
+        if (cell->box.height.unit == TIKU_DOC_AUTO) cell->box.height = r->t.height;
+        r->t.cells++;
+        for (int c = 0; c < span; c++) {
+            r->t.occupied[r->t.col+c] = rows; r->t.occupied_row[r->t.col+c] = r->t.row;
+        }
+        r->t.col += span;
         if (tag == T_TH) {
             r->d->block[r->block].flags |= TIKU_DOC_BLOCK_HEADER;
             r->face = TIKU_MEASURE_BOLD;
@@ -973,6 +1086,9 @@ static const char *tag_do(read_t *r, const char *p, const char **skip_to)
     if (!close && tag != T_SKIP && tag != T_IMG && tag != T_HR) {
         anchor_add(r, body, r->block != TIKU_DOC_NONE ? r->block : r->d->nblock);
     }
+    if (close && (element & DOC_ELEMENT_GAP) && r->block != TIKU_DOC_NONE &&
+        (r->run != TIKU_DOC_NONE || r->d->nrun > r->d->block[r->block].run0))
+        r->pending = 1;
     if (element & DOC_ELEMENT_TRANSIENT) css_restore(r,r->css_depth-1);
     return end;
 }
@@ -1010,11 +1126,14 @@ void tiku_doc_images(tiku_doc_t *d, tiku_doc_image_fn fn, void *ctx)
     d->image_ctx = ctx;
 }
 
+_Static_assert(sizeof(read_t) <= sizeof ((tiku_doc_t *)0)->work,
+               "TIKU_DOC_WORK_BYTES holds the reader's working state");
+
 int tiku_doc_read(tiku_doc_t *d, const char *html)
 {
     tiku_doc_image_fn fn = d->image_fn;
     void *ctx = d->image_ctx;
-    read_t r;
+    read_t *r;
     const char *p = html ? html : "";
     const char *skip_to = NULL;
 
@@ -1024,16 +1143,19 @@ int tiku_doc_read(tiku_doc_t *d, const char *html)
     } else tiku_doc_init(d);
     d->image_fn = fn;
     d->image_ctx = ctx;
-    memset(&r, 0, sizeof r);
-    r.d = d;
-    r.face = TIKU_MEASURE_PLAIN;
-    r.ink = TIKU_DOC_INK_PLAIN;
-    r.link = TIKU_DOC_NONE;
-    r.block = TIKU_DOC_NONE;
-    r.run = TIKU_DOC_NONE;
-    r.font.scale = DOC_FONT_ONE;
-    r.box = css_box_default();
-    css_collect(&r.css,p);
+    r = (read_t *)d->work;
+    memset(r, 0, sizeof *r);
+    r->d = d;
+    r->face = TIKU_MEASURE_PLAIN;
+    r->ink = TIKU_DOC_INK_PLAIN;
+    r->link = TIKU_DOC_NONE;
+    r->block = TIKU_DOC_NONE;
+    r->run = TIKU_DOC_NONE;
+    r->font.scale = DOC_FONT_ONE;
+    r->box = css_box_default();
+    r->t.row = -1;
+    r->t.height.unit = TIKU_DOC_AUTO;
+    css_collect(&r->css,p);
 
     while (*p) {
         if (skip_to) {
@@ -1068,18 +1190,18 @@ int tiku_doc_read(tiku_doc_t *d, const char *html)
         }
         if (p[0] == '<' && (html_letter(p[1]) ||
                             (p[1] == '/' && html_letter(p[2])))) {
-            p = tag_do(&r, p, &skip_to);
+            p = tag_do(r, p, &skip_to);
             continue;
         }
-        if (r.hidden) { p++; continue; }
-        if ((r.flags & TIKU_DOC_RUN_PRE) == 0 &&
+        if (r->hidden) { p++; continue; }
+        if ((r->flags & TIKU_DOC_RUN_PRE) == 0 &&
             html_space(*p)) {
             /* A closing tag ends its run, and the blank after it is
              * still the space between two words. */
-            if (r.block != TIKU_DOC_NONE &&
-                (r.run != TIKU_DOC_NONE ||
-                 d->nrun > d->block[r.block].run0)) {
-                r.pending = 1;
+            if (r->block != TIKU_DOC_NONE &&
+                (r->run != TIKU_DOC_NONE ||
+                 d->nrun > d->block[r->block].run0)) {
+                r->pending = 1;
             }
             p++;
             continue;
@@ -1089,17 +1211,17 @@ int tiku_doc_read(tiku_doc_t *d, const char *html)
             const char *after;
             int n = entity(p + 1, out, &after);
 
-            text_add(&r, out, n);
+            text_add(r, out, n);
             p = after == p + 1 ? p + 1 : after;
             continue;
         }
-        if ((r.flags & TIKU_DOC_RUN_PRE) && *p == '\t') {
-            text_add(&r, "    ", 4);
+        if ((r->flags & TIKU_DOC_RUN_PRE) && *p == '\t') {
+            text_add(r, "    ", 4);
             p++;
             continue;
         }
-        if ((r.flags & TIKU_DOC_RUN_PRE) && *p == '\r') {
-            text_add(&r,"\n",1);
+        if ((r->flags & TIKU_DOC_RUN_PRE) && *p == '\r') {
+            text_add(r,"\n",1);
             p += p[1] == '\n' ? 2 : 1;
             continue;
         }
@@ -1107,18 +1229,18 @@ int tiku_doc_read(tiku_doc_t *d, const char *html)
             int n = utf8_len(p);
 
             if ((unsigned char)*p < 32 && *p != '\n') { p += n; continue; }
-            text_add(&r, p, n);
+            text_add(r, p, n);
             p += n;
         }
     }
-    block_end(&r);
-    if (r.css_depth) css_restore(&r,0);
+    block_end(r);
+    if (r->css_depth) css_restore(r,0);
     int anchors = 0;
     for (int i = 0; i < d->nanchor; i++) {
         if (d->anchor[i].block < d->nblock) d->anchor[anchors++] = d->anchor[i];
     }
     d->nanchor = anchors;
-    d->notices = r.css.notices;
+    d->notices = r->css.notices;
     links_close(d);
     for (int i = 0; i < d->nblock && d->title == TIKU_DOC_NONE; i++) {
         if (tiku_doc_heading_level(&d->block[i]) && d->block[i].nrun) {
@@ -1357,6 +1479,75 @@ static void place_long(lay_t *L, int run, int off, int n, int face)
     }
 }
 
+/** Pieces of one word that move to the next line with it. */
+#define DOC_CARRY_MAX 8
+
+/**
+ * @brief End the line before a word of @p run that does not fit, and
+ *        begin the next.
+ *
+ * When the word is the run's first and the piece before it ends without
+ * a space, they are one word: what follows the line's last space, up to
+ * DOC_CARRY_MAX pieces, goes to the next line with it.  A line that is
+ * one such word is not ended: the word goes on and is cut where it fills.
+ *
+ * @return 1 when there is a line to go on with.
+ */
+static int line_wrap(lay_t *L, int run, int first)
+{
+    tiku_doc_t *d = L->d;
+    tiku_doc_line_t *ln = &d->line[L->line];
+    struct { int run, off, len; } carry[DOC_CARRY_MAX];
+    int ncarry = 0;
+
+    if (first && ln->npiece && d->text[d->run[run].off] != ' ') {
+        /* The piece the word begins in, and where in it. */
+        int from = -1, cut = 0;
+
+        for (int k = ln->npiece - 1; k >= 0 && from < 0; k--) {
+            const tiku_doc_piece_t *pc = &d->piece[ln->piece0 + k];
+            const char *t = d->text + pc->off;
+            int at = pc->len;
+
+            while (at > 0 && t[at - 1] != ' ') at--;
+            if ((d->run[pc->run].flags & (TIKU_DOC_RUN_PRE | TIKU_DOC_RUN_BREAK |
+                                          TIKU_DOC_RUN_MARKER)) || at == pc->len) {
+                from = k + 1;
+            } else if (at > 0) {
+                from = k;
+                cut = at;
+            }
+        }
+        if (from < 0) return 1;
+        if (ln->npiece - from <= DOC_CARRY_MAX) {
+            for (int k = from; k < ln->npiece; k++) {
+                tiku_doc_piece_t *pc = &d->piece[ln->piece0 + k];
+                int keep = k == from ? cut : 0;
+                int w = keep ? word_w(d->run[pc->run].face, d->text + pc->off, keep) : 0;
+
+                carry[ncarry].run = pc->run;
+                carry[ncarry].off = pc->off + keep;
+                carry[ncarry++].len = pc->len - keep;
+                L->x -= pc->w - w;
+                pc->len = (int32_t)keep;
+                pc->w = (int32_t)w;
+            }
+            ln->npiece = (int32_t)(from + (cut > 0));
+            d->npiece = ln->piece0 + ln->npiece;
+            L->piece = TIKU_DOC_NONE;
+        }
+    }
+    line_close(L);
+    if (!line_open(L, L->xc)) return 0;
+    for (int k = 0; k < ncarry; k++) {
+        if (!piece_add(L, carry[k].run, carry[k].off, carry[k].len,
+                       word_w(d->run[carry[k].run].face, d->text + carry[k].off,
+                              carry[k].len))) return 0;
+    }
+    if (ncarry) L->piece = TIKU_DOC_NONE;
+    return 1;
+}
+
 /** @brief Lay one run's words out, breaking lines as they fill. */
 static void place_run(lay_t *L, int run)
 {
@@ -1388,11 +1579,11 @@ static void place_run(lay_t *L, int run)
         w = word_w(face, d->text + off + start, at - start);
         room = line_room(L);
         if (wrap && L->line != TIKU_DOC_NONE && L->x && L->x + w > room) {
-            line_close(L);
+            if (!line_wrap(L, run, start == 0 && at > 0)) return;
         }
         if (L->line == TIKU_DOC_NONE && !line_open(L, L->xc)) return;
         room = line_room(L);
-        if (wrap && w > room) {
+        if (wrap && L->x + w > room) {
             place_long(L, run, off + start, at - start, face);
         } else if (!piece_add(L, run, off + start, at - start, w)) {
             return;
@@ -1468,14 +1659,49 @@ typedef struct {
     int n;
 } cols_t;
 
+/** @brief The block after @p i and after everything inside it. */
+static int block_after(const tiku_doc_t *d, int i)
+{
+    const tiku_doc_block_t *b = &d->block[i];
+
+    if ((b->kind == TIKU_DOC_BLOCK_BOX || b->kind == TIKU_DOC_BLOCK_CELL) &&
+        b->end > i && b->end <= d->nblock) return b->end;
+    return i + 1;
+}
+
+/** @brief Whether the table cell @p i is of arranges the page. */
+static int cell_plain(const tiku_doc_t *d, int i)
+{
+    int parent = d->block[i].parent;
+
+    return parent >= 0 && (d->block[parent].flags & TIKU_DOC_BLOCK_LAYOUT);
+}
+
+/** @brief The room the table of cell @p i keeps: between its columns,
+ *         under each row, and above and below itself. */
+static void table_room(const tiku_doc_t *d, int i, int *gap, int *pad,
+                       int *around)
+{
+    int line = face_h(TIKU_MEASURE_PLAIN);
+
+    *gap = line / 2;
+    *pad = line / 4;
+    *around = line / 2;
+    if (cell_plain(d, i)) {
+        *gap = d->block[d->block[i].parent].gap;
+        *pad = 0;
+        *around = 0;
+    }
+}
+
 /**
- * @brief The narrowest and the widest one cell can be drawn.
+ * @brief The narrowest and the widest one block's own words can be drawn.
  *
  * The narrowest is its longest word and the widest everything it holds
  * on one line, both measured in the runs' own faces (a header cell's
  * bold among them).
  */
-static void cell_extent(const tiku_doc_t *d, int i, int *min, int *max)
+static void runs_extent(const tiku_doc_t *d, int i, int *min, int *max)
 {
     const tiku_doc_block_t *b = &d->block[i];
 
@@ -1500,6 +1726,189 @@ static void cell_extent(const tiku_doc_t *d, int i, int *min, int *max)
     }
 }
 
+static void range_extent(lay_t *L, int first, int last, int width,
+                         int *min, int *max);
+
+/**
+ * @brief The narrowest and the widest one cell can be drawn, its padding
+ *        and border included: its own words and the blocks inside it.
+ *
+ * Measured once in a layout and kept in the cell.
+ */
+static void cell_extent(lay_t *L, int i, int width, int *min, int *max)
+{
+    tiku_doc_block_t *b = &L->d->block[i];
+
+    if (b->min_w < 0) {
+        int lo, hi, edges;
+
+        runs_extent(L->d, i, min, max);
+        if (b->end > i + 1) {
+            range_extent(L, i + 1, b->end, width, &lo, &hi);
+            if (lo > *min) *min = lo;
+            if (hi > *max) *max = hi;
+        }
+        edges = box_length(L,&b->box.padding[1],&b->font,width,4096)+
+                box_length(L,&b->box.padding[3],&b->font,width,4096);
+        if (b->box.border_style) edges += 2*box_length(L,&b->box.border,&b->font,width,4096);
+        if (b->box.width.unit != TIKU_DOC_AUTO) {
+            /* A cell told its width takes it, down to its longest word. */
+            int preferred = box_length(L,&b->box.width,&b->font,width,TIKU_DOC_HEIGHT_MAX);
+            *max = preferred > *min ? preferred : *min;
+        }
+        b->min_w = *min + edges;
+        b->max_w = *max + edges;
+    }
+    *min = b->min_w;
+    *max = b->max_w;
+}
+
+/**
+ * @brief The narrowest and the widest each column of one table can be.
+ *
+ * @p first to @p last are the table's own blocks; what is inside a cell
+ * is measured with the cell.
+ * @return how many columns the table has.
+ */
+static int cols_extent(lay_t *L, int first, int last, int width, int gap,
+                       int *min, int *max)
+{
+    const tiku_doc_t *d = L->d;
+    int n = 1;
+
+    for (int c = 0; c < TIKU_DOC_COLS_MAX; c++) min[c] = max[c] = 0;
+    for (int i = first; i < last; i = block_after(d, i)) {
+        if (d->block[i].kind != TIKU_DOC_BLOCK_CELL) continue;
+        int end = d->block[i].col + (d->block[i].span ? d->block[i].span : 1);
+
+        if (end > n) n = end;
+    }
+    if (n > TIKU_DOC_COLS_MAX) n = TIKU_DOC_COLS_MAX;
+    for (int i = first; i < last; i = block_after(d, i)) {
+        const tiku_doc_block_t *b = &d->block[i];
+        int lo, hi;
+
+        if (b->kind != TIKU_DOC_BLOCK_CELL) continue;
+        if (b->span > 1) continue;      /* a spanning cell: shared below */
+        cell_extent(L, i, width, &lo, &hi);
+        if (lo > min[b->col]) min[b->col] = lo;
+        if (hi > max[b->col]) max[b->col] = hi;
+    }
+    /* A column nothing but a spanning cell reaches still needs a width,
+     * so the span hands its own out over the columns it covers. */
+    for (int i = first; i < last; i = block_after(d, i)) {
+        const tiku_doc_block_t *b = &d->block[i];
+        int span = b->span ? b->span : 1;
+        int lo, hi, have = 0, want;
+
+        if (b->kind != TIKU_DOC_BLOCK_CELL || span < 2) continue;
+        cell_extent(L, i, width, &lo, &hi);
+        for (int c = b->col; c < b->col + span && c < n; c++) have += max[c];
+        want = hi - have - gap * (span - 1);
+        if (want <= 0) continue;
+        for (int c = b->col; c < b->col + span && c < n; c++) {
+            max[c] += want / span;
+            if (min[c] < lo / span) min[c] = lo / span;
+        }
+    }
+    for (int c = 0; c < n; c++) if (max[c] < min[c]) max[c] = min[c];
+    return n;
+}
+
+/** @brief The narrowest and the widest a picture can be drawn: the width
+ *         it is told, else the width it has; one with no pixels and no
+ *         width is its alt text. */
+static void image_extent(lay_t *L, int i, int width, int *min, int *max)
+{
+    const tiku_doc_t *d = L->d;
+    const tiku_doc_block_t *b = &d->block[i];
+    const tiku_doc_image_t *im = &d->image[b->image];
+    int w = 0, h = 0;
+
+    if (im->width.unit != TIKU_DOC_AUTO && im->width.unit != TIKU_DOC_PERCENT) {
+        *min = *max = box_length(L,&im->width,&b->font,width,4096);
+    } else if (d->image_fn && im->src != TIKU_DOC_NONE &&
+               d->image_fn(d->image_ctx, d->text + im->src, &w, &h) &&
+               w > 0 && w <= 32768) {
+        *max = w;
+        *min = w < 32 ? w : 32;
+    } else {
+        runs_extent(d, i, min, max);
+    }
+}
+
+/**
+ * @brief The narrowest and the widest the blocks @p first to @p last,
+ *        which lie one under another, can be drawn.
+ *
+ * A box is its content and its edges, or the width it is told; a run of
+ * cells is one table, its columns side by side.
+ */
+static void range_extent(lay_t *L, int first, int last, int width,
+                         int *min, int *max)
+{
+    tiku_doc_t *d = L->d;
+
+    *min = 0;
+    *max = 0;
+    for (int i = first; i < last; ) {
+        tiku_doc_block_t *b = &d->block[i];
+        int lo = 0, hi = 0, next = block_after(d, i);
+
+        if (b->kind == TIKU_DOC_BLOCK_CELL) {
+            int lows[TIKU_DOC_COLS_MAX], highs[TIKU_DOC_COLS_MAX];
+            int gap, pad, around, n, from = i, to;
+
+            while (next < last && d->block[next].kind == TIKU_DOC_BLOCK_CELL)
+                next = block_after(d, next);
+            to = next;
+            if (b->parent >= 0 &&
+                (d->block[b->parent].flags & TIKU_DOC_BLOCK_TABLE)) {
+                from = b->parent + 1;
+                to = d->block[b->parent].end;
+            }
+            table_room(d, i, &gap, &pad, &around);
+            n = cols_extent(L, from, to, width, gap, lows, highs);
+            for (int c = 0; c < n; c++) { lo += lows[c]; hi += highs[c]; }
+            lo += gap * (n - 1);
+            hi += gap * (n - 1);
+        } else if (b->kind == TIKU_DOC_BLOCK_BOX) {
+            if (b->min_w < 0) {
+                int edges = 2*(b->box.border_style
+                    ? box_length(L,&b->box.border,&b->font,width,4096) : 0);
+
+                for (int side = 1; side < 4; side += 2) {
+                    edges += box_length(L,&b->box.margin[side],&b->font,width,4096);
+                    edges += box_length(L,&b->box.padding[side],&b->font,width,4096);
+                }
+                if (b->box.width.unit != TIKU_DOC_AUTO &&
+                    b->box.width.unit != TIKU_DOC_PERCENT) {
+                    lo = hi = box_length(L,&b->box.width,&b->font,width,TIKU_DOC_HEIGHT_MAX);
+                } else {
+                    range_extent(L, i + 1, next, width, &lo, &hi);
+                }
+                b->min_w = lo + edges;
+                b->max_w = hi + edges;
+            }
+            lo = b->min_w;
+            hi = b->max_w;
+        } else if (b->kind == TIKU_DOC_BLOCK_IMAGE && b->image != TIKU_DOC_NONE) {
+            image_extent(L, i, width, &lo, &hi);
+        } else if (b->kind != TIKU_DOC_BLOCK_RULE &&
+                   b->kind != TIKU_DOC_BLOCK_NOTICE) {
+            int above, below, indent;
+
+            runs_extent(d, i, &lo, &hi);
+            block_metrics(d, i, &above, &below, &indent);
+            lo += indent;
+            hi += indent;
+        }
+        if (lo > *min) *min = lo;
+        if (hi > *max) *max = hi;
+        i = next;
+    }
+}
+
 /**
  * @brief Share @p width out between the columns of one table.
  *
@@ -1511,56 +1920,12 @@ static void cell_extent(const tiku_doc_t *d, int i, int *min, int *max)
 static void cols_measure(lay_t *L, int first, int last, int width,
                          int gap, cols_t *C)
 {
-    const tiku_doc_t *d = L->d;
-    int min[TIKU_DOC_COLS_MAX] = {0};
-    int max[TIKU_DOC_COLS_MAX] = {0};
+    int min[TIKU_DOC_COLS_MAX];
+    int max[TIKU_DOC_COLS_MAX];
     int summin = 0, summax = 0, room, used = 0;
 
-    C->n = 1;
-    for (int i = first; i < last; i++) {
-        if (d->block[i].kind != TIKU_DOC_BLOCK_CELL) continue;
-        int end = d->block[i].col + (d->block[i].span ? d->block[i].span : 1);
-
-        if (end > C->n) C->n = end;
-    }
-    if (C->n > TIKU_DOC_COLS_MAX) C->n = TIKU_DOC_COLS_MAX;
-    for (int i = first; i < last; i++) {
-        const tiku_doc_block_t *b = &d->block[i];
-        int lo, hi;
-
-        if (b->kind != TIKU_DOC_BLOCK_CELL) continue;
-        if (b->span > 1) continue;      /* a spanning cell: shared below */
-        cell_extent(d, i, &lo, &hi);
-        int edges = box_length(L,&b->box.padding[1],&b->font,width,4096)+
-                    box_length(L,&b->box.padding[3],&b->font,width,4096);
-        if (b->box.border_style) edges += 2*box_length(L,&b->box.border,&b->font,width,4096);
-        lo += edges; hi += edges;
-        if (b->box.width.unit != TIKU_DOC_AUTO) {
-            int preferred = box_length(L,&b->box.width,&b->font,width,TIKU_DOC_HEIGHT_MAX)+edges;
-            if (preferred > hi) hi = preferred;
-        }
-        if (lo > min[b->col]) min[b->col] = lo;
-        if (hi > max[b->col]) max[b->col] = hi;
-    }
-    /* A column nothing but a spanning cell reaches still needs a width,
-     * so the span hands its own out over the columns it covers. */
-    for (int i = first; i < last; i++) {
-        const tiku_doc_block_t *b = &d->block[i];
-        int span = b->span ? b->span : 1;
-        int lo, hi, have = 0, want;
-
-        if (b->kind != TIKU_DOC_BLOCK_CELL || span < 2) continue;
-        cell_extent(d, i, &lo, &hi);
-        for (int c = b->col; c < b->col + span && c < C->n; c++) have += max[c];
-        want = hi - have - gap * (span - 1);
-        if (want <= 0) continue;
-        for (int c = b->col; c < b->col + span && c < C->n; c++) {
-            max[c] += want / span;
-            if (min[c] < lo / span) min[c] = lo / span;
-        }
-    }
+    C->n = cols_extent(L, first, last, width, gap, min, max);
     for (int c = 0; c < C->n; c++) {
-        if (max[c] < min[c]) max[c] = min[c];
         summin += min[c];
         summax += max[c];
     }
@@ -1590,6 +1955,8 @@ static void cols_measure(lay_t *L, int first, int last, int width,
     C->x[0] = 0;
     for (int c = 1; c < C->n; c++) C->x[c] = C->x[c - 1] + C->w[c - 1] + gap;
 }
+
+static void lay_range(lay_t *L, int first, int last);
 
 #include "tiku_doc_table_layout.inl"
 
@@ -1651,6 +2018,26 @@ static void lay_block(lay_t *L, int i)
         }
         d->image[b->image].w = 0;
         d->image[b->image].h = 0;
+        if (!b->nrun) {
+            /* No pixels and no alt text: the room the picture is told to
+             * take, or none. */
+            const tiku_doc_image_t *im = &d->image[b->image];
+            int available = L->width - L->left > 1 ? L->width - L->left : 1;
+
+            w = im->width.unit == TIKU_DOC_AUTO ? 0
+                : box_length(L,&im->width,&b->font,available,4096);
+            h = im->height.unit == TIKU_DOC_AUTO ? 0
+                : box_length(L,&im->height,&b->font,available,4096);
+            if (w > available) w = available;
+            if (w > 0 && h > 0 && line_open(L, indent)) {
+                L->x = w;
+                d->line[L->line].h = (int32_t)h;
+                d->line[L->line].ascent = (int32_t)h;
+                line_close(L);
+            }
+            b->h = (int32_t)(L->y - b->y);
+            return;
+        }
         /* No pixels: the alt runs are laid out as words, in a frame. */
     }
 
@@ -1725,6 +2112,7 @@ int tiku_doc_layout(tiku_doc_t *d, int width)
         d->link[i].piece0 = TIKU_DOC_NONE;
         d->link[i].npiece = 0;
     }
+    for (int i = 0; i < d->nblock; i++) d->block[i].min_w = d->block[i].max_w = -1;
     memset(&L, 0, sizeof L);
     L.d = d;
     L.width = width;
@@ -1896,7 +2284,11 @@ tiku_doc_hit_t tiku_doc_hit(const tiku_doc_t *d, int x, int y)
         const tiku_doc_block_t *b = &d->block[ln->block];
         if (b->kind == TIKU_DOC_BLOCK_CELL &&
             (x < b->content_x || x >= b->content_x+b->content_w)) continue;
-        if (line == TIKU_DOC_NONE) line = k;
+        /* The blocks inside the cells of a row share a band too: the
+         * line the point is on comes before one it is beside. */
+        if (line == TIKU_DOC_NONE ||
+            ((x < d->line[line].x || x >= d->line[line].x + d->line[line].w) &&
+             x >= ln->x && x < ln->x + ln->w)) line = k;
         for (int i = ln->piece0; i < ln->piece0 + ln->npiece; i++) {
             int left = ln->x + d->piece[i].x;
 
@@ -2013,9 +2405,16 @@ int tiku_doc_check(const tiku_doc_t *d)
         if (ln->piece0 + ln->npiece > d->npiece) return 0;
         if (ln->block < 0 || ln->block >= d->nblock) return 0;
         /* y only goes down, except back to the top of a row for the
-         * next cell of a table.  Nothing else may step backwards. */
-        if (ln->y < last_y &&
-            d->block[ln->block].kind != TIKU_DOC_BLOCK_CELL) return 0;
+         * next cell of a table and what is inside it.  Nothing else may
+         * step backwards. */
+        if (ln->y < last_y) {
+            int at = ln->block, steps = 0;
+
+            while (at >= 0 && at < d->nblock && steps++ < d->nblock &&
+                   d->block[at].kind != TIKU_DOC_BLOCK_CELL) at = d->block[at].parent;
+            if (at < 0 || at >= d->nblock ||
+                d->block[at].kind != TIKU_DOC_BLOCK_CELL) return 0;
+        }
         last_y = (int)ln->y;
         if (ln->h <= 0) return 0;
     }
@@ -2027,6 +2426,7 @@ int tiku_doc_check(const tiku_doc_t *d)
         if (b->run0 < 0 || b->run0 + b->nrun > d->nrun) return 0;
         if (b->kind == TIKU_DOC_BLOCK_BOX && (b->end <= i || b->end > d->nblock ||
             b->w < 0 || b->h < 0)) return 0;
+        if (b->kind == TIKU_DOC_BLOCK_CELL && b->end > d->nblock) return 0;
         if (b->nline && b->line0 + b->nline > d->nline) return 0;
         /* Inside one block y always goes down, a cell included: the
          * step backwards a table makes is between cells, never within

@@ -53,6 +53,23 @@ tiku_rgb_t tiku_doc_ink(int doc_ink)
     }
 }
 
+/** @brief How bright a colour is, 0 to 255. */
+static int luma(tiku_rgb_t c)
+{
+    return (int)((((c >> 16) & 255u) * 77u + ((c >> 8) & 255u) * 150u +
+                  (c & 255u) * 29u) >> 8);
+}
+
+/** @brief @p ink when it can be told from @p ground, else black or white,
+ *         whichever is further from the ground. */
+static tiku_rgb_t legible(tiku_rgb_t ink, tiku_rgb_t ground)
+{
+    int a = luma(ink), b = luma(ground);
+
+    if ((a > b ? a - b : b - a) >= 48) return ink;
+    return b >= 128 ? 0x000000u : 0xffffffu;
+}
+
 /** @brief One piece's bytes, terminated, for the text call. */
 static void piece_text(const tiku_doc_t *d, const tiku_doc_piece_t *pc,
                        char out[TIKU_TEXT_LINE_MAX])
@@ -82,6 +99,8 @@ static void box_art(tiku_surface_t *s, const tiku_doc_t *d,
     } else if (b->kind == TIKU_DOC_BLOCK_CELL && b->col == 0 && !b->box.border_declared) {
         int x = box.x, width = box.w;
         if (b->parent >= 0 && (d->block[b->parent].flags & TIKU_DOC_BLOCK_TABLE)) {
+            /* A table that arranges the page has no rules. */
+            if (d->block[b->parent].flags & TIKU_DOC_BLOCK_LAYOUT) return;
             x = origin+d->block[b->parent].content_x; width = d->block[b->parent].content_w;
         }
         tiku_hline(s,x,box.y+box.h-1,width,tiku_ink(TIKU_INK_FAINT));
@@ -139,7 +158,7 @@ static void block_art(tiku_surface_t *s, const tiku_doc_t *d, int i,
             } else {
                 tiku_frame(s, where, tiku_ink(TIKU_INK_FAINT));
             }
-        } else {
+        } else if (b->nrun) {
             /* No pixels: the alt text is laid out as words, and framed
              * here. */
             tiku_frame(s, (tiku_rect_t){box.x - 4, box.y - 2, box.w + 8,
@@ -162,7 +181,7 @@ void tiku_doc_draw_marked(tiku_surface_t *s, const tiku_doc_t *d,
     int drawn_block = TIKU_DOC_NONE;
 
     if (!s || !d) return;
-    tiku_fill(s, r, TIKU_C_DOC);
+    tiku_fill(s, r, d->has_ground ? d->ground : TIKU_C_DOC);
     if (!tiku_doc_laid(d)) return;
     tiku_clip_set(s, r);
     for (int i = 0; i < d->nblock; i++) {
@@ -204,6 +223,12 @@ void tiku_doc_draw_marked(tiku_surface_t *s, const tiku_doc_t *d,
             if (mark) mark(ctx, s, k, (tiku_rect_t){x, y, pc->w, ln->h});
             ink = run->flags & TIKU_DOC_RUN_COLOR ? run->color :
                                                     tiku_doc_ink(run->ink);
+            /* A colour of the page's on a ground of the theme's, or the
+             * other way about, may be the same colour: the words are
+             * drawn so that they can be read.  Words inside an element
+             * with a ground carry it as their run's background. */
+            if (run->flags & TIKU_DOC_RUN_BACKGROUND) ink = legible(ink, run->background);
+            else if (run->flags & TIKU_DOC_RUN_COLOR) ink = legible(ink, TIKU_C_DOC);
             if (how && how->text) {
                 how->text(how->text_ctx,s,d,k,(tiku_rect_t){x,y,pc->w,ln->h},y+ln->ascent,ink);
                 continue;

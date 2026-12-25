@@ -89,8 +89,8 @@ static void display(void)
           tiku_measure_height(doc.run[0].face) > tiku_measure_height(doc.run[1].face),
           "unsupported inline headings retain heading structure and report conversion");
     char source[2048]; int n = sprintf(source,"<p>Before<span style='display:none'>");
-    for (int i = 0; i < 40; i++) n += sprintf(source+n,"<span>");
-    for (int i = 0; i < 40; i++) n += sprintf(source+n,"</span>");
+    for (int i = 0; i < TIKU_DOC_DEPTH_MAX+24; i++) n += sprintf(source+n,"<span>");
+    for (int i = 0; i < TIKU_DOC_DEPTH_MAX+24; i++) n += sprintf(source+n,"</span>");
     strcpy(source+n,"SECRET</span>After</p>"); read_boxes(source);
     hidden = 0;
     for (int i = 0; i < doc.nrun; i++) hidden |= strstr(doc.text+doc.run[i].off,"SECRET") != NULL;
