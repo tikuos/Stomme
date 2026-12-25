@@ -97,15 +97,90 @@ static int utf8_put(unsigned cp, char *out)
     return 4;
 }
 
+/* The named character references of HTML 4 that entity() does not name in
+ * its own code, with the code point each stands for.  The spaces of fixed
+ * width stand for an ordinary space, as &nbsp; does; the soft hyphen and
+ * the four marks of no width stand for nothing, code point 0. */
+static const struct {
+    char           name[9];
+    unsigned short cp;
+} named_entities[] = {
+    {"AElig", 198}, {"Aacute", 193}, {"Acirc", 194}, {"Agrave", 192},
+    {"Alpha", 913}, {"Aring", 197}, {"Atilde", 195}, {"Auml", 196},
+    {"Beta", 914}, {"Ccedil", 199}, {"Chi", 935}, {"Dagger", 8225},
+    {"Delta", 916}, {"ETH", 208}, {"Eacute", 201}, {"Ecirc", 202},
+    {"Egrave", 200}, {"Epsilon", 917}, {"Eta", 919}, {"Euml", 203},
+    {"Gamma", 915}, {"Iacute", 205}, {"Icirc", 206}, {"Igrave", 204},
+    {"Iota", 921}, {"Iuml", 207}, {"Kappa", 922}, {"Lambda", 923},
+    {"Mu", 924}, {"Ntilde", 209}, {"Nu", 925}, {"OElig", 338},
+    {"Oacute", 211}, {"Ocirc", 212}, {"Ograve", 210}, {"Omega", 937},
+    {"Omicron", 927}, {"Oslash", 216}, {"Otilde", 213}, {"Ouml", 214},
+    {"Phi", 934}, {"Pi", 928}, {"Prime", 8243}, {"Psi", 936}, {"Rho", 929},
+    {"Scaron", 352}, {"Sigma", 931}, {"THORN", 222}, {"Tau", 932},
+    {"Theta", 920}, {"Uacute", 218}, {"Ucirc", 219}, {"Ugrave", 217},
+    {"Upsilon", 933}, {"Uuml", 220}, {"Xi", 926}, {"Yacute", 221},
+    {"Yuml", 376}, {"Zeta", 918}, {"aacute", 225}, {"acirc", 226},
+    {"acute", 180}, {"aelig", 230}, {"agrave", 224}, {"alefsym", 8501},
+    {"alpha", 945}, {"and", 8743}, {"ang", 8736}, {"aring", 229},
+    {"asymp", 8776}, {"atilde", 227}, {"auml", 228}, {"bdquo", 8222},
+    {"beta", 946}, {"brvbar", 166}, {"bull", 8226}, {"cap", 8745},
+    {"ccedil", 231}, {"cedil", 184}, {"cent", 162}, {"chi", 967},
+    {"circ", 710}, {"clubs", 9827}, {"cong", 8773}, {"copy", 169},
+    {"crarr", 8629}, {"cup", 8746}, {"curren", 164}, {"dArr", 8659},
+    {"dagger", 8224}, {"darr", 8595}, {"deg", 176}, {"delta", 948},
+    {"diams", 9830}, {"divide", 247}, {"eacute", 233}, {"ecirc", 234},
+    {"egrave", 232}, {"empty", 8709}, {"emsp", 32}, {"ensp", 32},
+    {"epsilon", 949}, {"equiv", 8801}, {"eta", 951}, {"eth", 240},
+    {"euml", 235}, {"euro", 8364}, {"exist", 8707}, {"fnof", 402},
+    {"forall", 8704}, {"frac12", 189}, {"frac14", 188}, {"frac34", 190},
+    {"frasl", 8260}, {"gamma", 947}, {"ge", 8805}, {"hArr", 8660},
+    {"harr", 8596}, {"hearts", 9829}, {"hellip", 8230}, {"iacute", 237},
+    {"icirc", 238}, {"iexcl", 161}, {"igrave", 236}, {"image", 8465},
+    {"infin", 8734}, {"int", 8747}, {"iota", 953}, {"iquest", 191},
+    {"isin", 8712}, {"iuml", 239}, {"kappa", 954}, {"lArr", 8656},
+    {"lambda", 955}, {"lang", 9001}, {"laquo", 171}, {"larr", 8592},
+    {"lceil", 8968}, {"ldquo", 8220}, {"le", 8804}, {"lfloor", 8970},
+    {"lowast", 8727}, {"loz", 9674}, {"lrm", 0}, {"lsaquo", 8249},
+    {"lsquo", 8216}, {"macr", 175}, {"mdash", 8212}, {"micro", 181},
+    {"middot", 183}, {"minus", 8722}, {"mu", 956}, {"nabla", 8711},
+    {"ndash", 8211}, {"ne", 8800}, {"ni", 8715}, {"not", 172},
+    {"notin", 8713}, {"nsub", 8836}, {"ntilde", 241}, {"nu", 957},
+    {"oacute", 243}, {"ocirc", 244}, {"oelig", 339}, {"ograve", 242},
+    {"oline", 8254}, {"omega", 969}, {"omicron", 959}, {"oplus", 8853},
+    {"or", 8744}, {"ordf", 170}, {"ordm", 186}, {"oslash", 248},
+    {"otilde", 245}, {"otimes", 8855}, {"ouml", 246}, {"para", 182},
+    {"part", 8706}, {"permil", 8240}, {"perp", 8869}, {"phi", 966},
+    {"pi", 960}, {"piv", 982}, {"plusmn", 177}, {"pound", 163},
+    {"prime", 8242}, {"prod", 8719}, {"prop", 8733}, {"psi", 968},
+    {"rArr", 8658}, {"radic", 8730}, {"rang", 9002}, {"raquo", 187},
+    {"rarr", 8594}, {"rceil", 8969}, {"rdquo", 8221}, {"real", 8476},
+    {"reg", 174}, {"rfloor", 8971}, {"rho", 961}, {"rlm", 0},
+    {"rsaquo", 8250}, {"rsquo", 8217}, {"sbquo", 8218}, {"scaron", 353},
+    {"sdot", 8901}, {"sect", 167}, {"shy", 0}, {"sigma", 963},
+    {"sigmaf", 962}, {"sim", 8764}, {"spades", 9824}, {"sub", 8834},
+    {"sube", 8838}, {"sum", 8721}, {"sup", 8835}, {"sup1", 185},
+    {"sup2", 178}, {"sup3", 179}, {"supe", 8839}, {"szlig", 223},
+    {"tau", 964}, {"there4", 8756}, {"theta", 952}, {"thetasym", 977},
+    {"thinsp", 32}, {"thorn", 254}, {"tilde", 732}, {"times", 215},
+    {"trade", 8482}, {"uArr", 8657}, {"uacute", 250}, {"uarr", 8593},
+    {"ucirc", 251}, {"ugrave", 249}, {"uml", 168}, {"upsih", 978},
+    {"upsilon", 965}, {"uuml", 252}, {"weierp", 8472}, {"xi", 958},
+    {"yacute", 253}, {"yen", 165}, {"yuml", 255}, {"zeta", 950}, {"zwj", 0},
+    {"zwnj", 0},
+};
+
 /**
  * @brief One entity, starting just past the '&'.
  *
- * An entity this dialect does not know keeps its '&' and reads as
+ * Known: numeric references, &apos; and the 252 named references of
+ * HTML 4, each ending in ';'.  Any other keeps its '&' and reads as
  * itself.  &nbsp; becomes an ordinary space: U+00A0 is two bytes, a board
  * advances a space for each, and the two ends would lay the page out
- * differently.
+ * differently.  &ensp;, &emsp; and &thinsp; become that space too, and
+ * &shy;, &zwnj;, &zwj;, &lrm; and &rlm; become nothing.
  *
- * @return bytes written into @p out; @p after lands past the entity.
+ * @return bytes written into @p out, 0 for a reference that stands for
+ *         nothing; @p after lands past the entity.
  */
 static int entity(const char *p, char *out, const char **after)
 {
@@ -149,9 +224,22 @@ static int entity(const char *p, char *out, const char **after)
     } else if (n == 4 && !memcmp(p, "nbsp", 4)) {
         cp = ' ';
     } else {
-        *after = p;
-        out[0] = '&';
-        return 1;
+        size_t i, count = sizeof named_entities / sizeof named_entities[0];
+
+        for (i = 0; i < count; i++) {
+            const char *name = named_entities[i].name;
+
+            if (n < (int)sizeof named_entities[i].name &&
+                !memcmp(p, name, (size_t)n) && !name[n]) break;
+        }
+        if (i == count) {
+            *after = p;
+            out[0] = '&';
+            return 1;
+        }
+        *after = semi + 1;
+        if (!named_entities[i].cp) return 0;
+        cp = named_entities[i].cp;
     }
     *after = semi + 1;
     return utf8_put(cp, out);

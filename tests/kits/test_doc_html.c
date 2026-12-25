@@ -79,6 +79,25 @@ static void tokens(void)
     check(strstr(text(), "After") && strstr(text(), "&#0;") &&
           strstr(text(), "&#xD800;") && strstr(text(), "&unknown;"),
           "invalid numeric entities cannot insert string terminators");
+    read_html("<p>&copy; caf&eacute; &Eacute;t&eacute; &mdash; wait&hellip; &laquo;x&raquo; "
+              "5&deg; 2&times;3 &euro;9 &alpha;&Omega; &AElig;&zwnj;&diams;&thetasym;</p>");
+    check(!strcmp(text(), "\xc2\xa9 caf\xc3\xa9 \xc3\x89t\xc3\xa9 \xe2\x80\x94 wait\xe2\x80\xa6 "
+                          "\xc2\xabx\xc2\xbb 5\xc2\xb0 2\xc3\x97" "3 \xe2\x82\xac" "9 "
+                          "\xce\xb1\xce\xa9 \xc3\x86\xe2\x99\xa6\xcf\x91\n"),
+          "named references of HTML 4 become their characters");
+    read_html("<p>a&nbsp;b&ensp;c&emsp;d&thinsp;e extra&shy;ordi&zwj;nary&lrm;&rlm;.</p>");
+    check(!strcmp(text(), "a b c d e extraordinary.\n"),
+          "fixed spaces become a space and marks of no width nothing");
+    read_html("<p>&AACUTE; &Copy; &copy &copy;right &thetasymx; &thet; &sup; &sup1; &supe; "
+              "&not; &notin; &or; &ordf; &and; &ang; &a; &;</p>");
+    check(!strcmp(text(), "&AACUTE; &Copy; &copy \xc2\xa9right &thetasymx; &thet; \xe2\x8a\x83 "
+                          "\xc2\xb9 \xe2\x8a\x87 \xc2\xac \xe2\x88\x89 \xe2\x88\xa8 "
+                          "\xc2\xaa \xe2\x88\xa7 \xe2\x88\xa0 &a; &;\n"),
+          "a reference is its whole name, in its case, ended by a semicolon");
+    read_html("<a href='/p?a=1&amp;b=&eacute;&copy=2&shy;x'>l</a>");
+    check(doc.nlink == 1 &&
+          !strcmp(tiku_doc_link_href(&doc, 0), "/p?a=1&b=\xc3\xa9&copy=2x"),
+          "attribute values decode the same references");
     read_html("<pre><code>if (a &lt; b) { &amp;x; }\n  two  spaces</code></pre>");
     check(!strcmp(text(), "if (a < b) { &x; }\n  two  spaces\n"),
           "code retains literal entity characters and whitespace");
