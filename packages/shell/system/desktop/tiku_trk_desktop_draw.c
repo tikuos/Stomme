@@ -77,6 +77,12 @@ blit(desktop_t *app)
         desktop_damage_all(app);
         return;
     }
+    /* A lit pill's time starts with the frame that shows it and again with
+     * a full frame, which is what its action draws. */
+    if (app->widget_pill_lit != DESK_PILL_NONE &&
+        (app->widget_pill_lit_until == 0 || !app->frame_partial)) {
+        app->widget_pill_lit_until = tiku_trk_now() + DESK_PILL_LIT_US;
+    }
     if (app->theme_target >= 0 && app->theme_submitted && !app->frame_partial &&
         app->theme_mode == app->theme_target &&
         !tiku_trk_settings_save_busy(app->settings)) {
@@ -504,10 +510,12 @@ widget_mode_pill_width(void)
 /**
  * @brief Draw the shared Desktop/Widgets toggle pill: shadow, rounded body,
  *        miniature toggle switch (knob left when @p on is 0, right when 1),
- *        and bold @p label.
+ *        and bold @p label.  A pill that is @p lit is filled with the
+ *        selection colour and carries its outline, label and switch in the
+ *        selection's text colour.
  */
 static void
-draw_widget_mode_pill(tiku_surface_t *s, tiku_rect_t pill, int pressed,
+draw_widget_mode_pill(tiku_surface_t *s, tiku_rect_t pill, int lit,
                       int on, const char *label)
 {
     const tiku_font_t *bold = tiku_font_bold();
@@ -521,11 +529,17 @@ draw_widget_mode_pill(tiku_surface_t *s, tiku_rect_t pill, int pressed,
     tiku_rgb_t shadow_col = tiku_theme_is_dark()
                                 ? TIKU_RGB(0x0a, 0x0d, 0x12)
                                 : tiku_tint(TIKU_C_PANEL, 1.55f);
-    tiku_rgb_t bg = pressed ? tiku_tint(TIKU_C_PANEL, 0.84f) : TIKU_C_PANEL;
-    tiku_rgb_t border = tiku_tint(TIKU_C_PANEL, 1.48f);
     tiku_rgb_t accent = tiku_theme_achromatic() ? tiku_grey(TIKU_C_SELECT)
                                                 : TIKU_C_SELECT;
-    tiku_rgb_t track_bg = on ? accent : tiku_tint(TIKU_C_PANEL, 1.28f);
+    tiku_rgb_t bg = lit ? accent : TIKU_C_PANEL;
+    tiku_rgb_t ink = lit ? TIKU_C_SELTEXT : TIKU_C_TEXT;
+    /* The outline in the text colour keeps a lit pill apart from a
+     * backdrop of the selection colour. */
+    tiku_rgb_t border = lit ? TIKU_C_SELTEXT : tiku_tint(TIKU_C_PANEL, 1.48f);
+    /* On a lit pill the knob's side alone tells on from off: the track is
+     * a darker shade of the pill's colour. */
+    tiku_rgb_t track_bg = lit ? tiku_tint(accent, 1.38f)
+                        : on  ? accent : tiku_tint(TIKU_C_PANEL, 1.28f);
 
     tiku_fill_round(s, shadow, 6, TIKU_CORNER_ALL, shadow_col);
     tiku_fill_round(s, pill, 6, TIKU_CORNER_ALL, bg);
@@ -533,7 +547,68 @@ draw_widget_mode_pill(tiku_surface_t *s, tiku_rect_t pill, int pressed,
     tiku_fill_round(s, track, 6, TIKU_CORNER_ALL, track_bg);
     tiku_frame_round(s, track, 6, TIKU_CORNER_ALL, border);
     tiku_fill_round(s, knob, 5, TIKU_CORNER_ALL, TIKU_C_SELTEXT);
-    tiku_text_centered(s, bold, label_box, label, TIKU_C_TEXT);
+    tiku_text_centered(s, bold, label_box, label, ink);
+}
+
+/**
+ * @brief Draw the Snap pill: shadow, rounded body, a two by two grid and
+ *        the bold label.  A pill that is @p lit is filled with the
+ *        selection colour and carries its outline, grid and label in the
+ *        selection's text colour.
+ */
+static void
+draw_widget_snap_pill(tiku_surface_t *s, tiku_rect_t sp, int lit)
+{
+    tiku_rect_t shadow = { sp.x + 1, sp.y + 2, sp.w, sp.h };
+    tiku_rgb_t accent = tiku_theme_achromatic() ? tiku_grey(TIKU_C_SELECT)
+                                                : TIKU_C_SELECT;
+    tiku_rgb_t glyph = lit ? TIKU_C_SELTEXT : accent;
+    int gx = sp.x + 10;
+    int gy = sp.y + (sp.h - 11) / 2;
+    tiku_rect_t label = { gx + 14, sp.y, sp.x + sp.w - (gx + 18), sp.h };
+
+    tiku_fill_round(s, shadow, 6, TIKU_CORNER_ALL, TIKU_RGB(0x0a, 0x0d, 0x12));
+    tiku_fill_round(s, sp, 6, TIKU_CORNER_ALL, lit ? accent : TIKU_C_PANEL);
+    tiku_frame_round(s, sp, 6, TIKU_CORNER_ALL,
+                     lit ? TIKU_C_SELTEXT : tiku_tint(TIKU_C_PANEL, 1.48f));
+    tiku_fill(s, (tiku_rect_t){ gx,     gy,     5, 5 }, glyph);
+    tiku_fill(s, (tiku_rect_t){ gx + 6, gy,     5, 5 }, glyph);
+    tiku_fill(s, (tiku_rect_t){ gx,     gy + 6, 5, 5 }, glyph);
+    tiku_fill(s, (tiku_rect_t){ gx + 6, gy + 6, 5, 5 }, glyph);
+    tiku_text_centered(s, tiku_font_bold(), label, "Snap",
+                       lit ? TIKU_C_SELTEXT : TIKU_C_TEXT);
+}
+
+void
+desktop_widget_pill_acted(desktop_t *app, int pill, tiku_rect_t rect)
+{
+    tiku_rect_t damage = tiku_inset(rect, -4);
+
+    app->widget_pill_lit = pill;
+    app->widget_pill_lit_until = 0;
+    app->widget_pill_flipped = pill == DESK_PILL_MODE;
+    draw_frame(app, &damage, tiku_trk_now());
+    blit(app);
+    app->widget_pill_flipped = 0;
+}
+
+int
+desktop_widget_pill_tick(desktop_t *app, int64_t now, tiku_rect_t *damage)
+{
+    tiku_rect_t rect;
+
+    *damage = tiku_trk_damage_none();
+    if (app->widget_pill_lit == DESK_PILL_NONE ||
+        app->widget_pill_lit_until == 0 || now < app->widget_pill_lit_until) {
+        return 0;
+    }
+    rect = app->widget_pill_lit == DESK_PILL_SNAP
+               ? desktop_widget_snap_rect(app)
+           : app->widget_mode ? desktop_widget_return_rect(app)
+                              : desktop_widget_enter_rect(app);
+    app->widget_pill_lit = DESK_PILL_NONE;
+    *damage = tiku_inset(rect, -4);
+    return 1;
 }
 
 tiku_rect_t
@@ -581,7 +656,9 @@ desktop_draw_widget_enter(desktop_t *app)
          pill.y - 1 >= s->damage.y + s->damage.h)) {
         return;
     }
-    draw_widget_mode_pill(s, pill, app->widget_enter_pressed, 0, "Widgets");
+    draw_widget_mode_pill(s, pill, app->widget_enter_pressed ||
+                              app->widget_pill_lit == DESK_PILL_MODE,
+                          app->widget_pill_flipped, "Widgets");
 }
 
 tiku_rect_t
@@ -616,15 +693,12 @@ desktop_draw_widget_return(desktop_t *app)
 {
     tiku_surface_t *s;
     tiku_rect_t pill, sp;
-    const tiku_font_t *bold;
-    tiku_rgb_t border, accent;
     int i, n, visible_widgets = 0;
 
     if (app == NULL || !app->widget_mode || app->surf == NULL) {
         return;
     }
     s = app->surf;
-    bold = tiku_font_bold();
     n = tiku_workspace_count(app->desk);
     for (i = 0; i < n; i++) {
         tiku_window_t *w = tiku_workspace_at(app->desk, i);
@@ -649,31 +723,11 @@ desktop_draw_widget_return(desktop_t *app)
          pill.y - 1 >= s->damage.y + s->damage.h)) {
         return;
     }
-    draw_widget_mode_pill(s, pill, app->widget_return_pressed, 1, "Desktop");
-
-    /* Matching floating Snap pill beside Desktop for one-tap best placement. */
-    border = tiku_tint(TIKU_C_PANEL, 1.48f);
-    accent = tiku_theme_achromatic() ? tiku_grey(TIKU_C_SELECT) : TIKU_C_SELECT;
-    {
-        tiku_rect_t sshadow = { sp.x + 1, sp.y + 2, sp.w, sp.h };
-        tiku_rgb_t sbg = app->widget_snap_pressed
-                             ? tiku_tint(TIKU_C_PANEL, 0.84f)
-                             : TIKU_C_PANEL;
-        int gx = sp.x + 10;
-        int gy = sp.y + (sp.h - 11) / 2;
-        tiku_rect_t slabel = { gx + 14, sp.y, sp.x + sp.w - (gx + 18), sp.h };
-
-        tiku_fill_round(s, sshadow, 6, TIKU_CORNER_ALL,
-                        TIKU_RGB(0x0a, 0x0d, 0x12));
-        tiku_fill_round(s, sp, 6, TIKU_CORNER_ALL, sbg);
-        tiku_frame_round(s, sp, 6, TIKU_CORNER_ALL, border);
-        /* Compact 2x2 grid glyph representing tidy widget snapping. */
-        tiku_fill(s, (tiku_rect_t){ gx,     gy,     5, 5 }, accent);
-        tiku_fill(s, (tiku_rect_t){ gx + 6, gy,     5, 5 }, accent);
-        tiku_fill(s, (tiku_rect_t){ gx,     gy + 6, 5, 5 }, accent);
-        tiku_fill(s, (tiku_rect_t){ gx + 6, gy + 6, 5, 5 }, accent);
-        tiku_text_centered(s, bold, slabel, "Snap", TIKU_C_TEXT);
-    }
+    draw_widget_mode_pill(s, pill, app->widget_return_pressed ||
+                              app->widget_pill_lit == DESK_PILL_MODE,
+                          !app->widget_pill_flipped, "Desktop");
+    draw_widget_snap_pill(s, sp, app->widget_snap_pressed ||
+                                 app->widget_pill_lit == DESK_PILL_SNAP);
 }
 
 /** @brief Suppress alignment marks where a program covers the widget layer. */

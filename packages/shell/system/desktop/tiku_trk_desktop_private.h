@@ -162,6 +162,14 @@
 #define TIKU_SHELL_DAMAGE_CHECK 0
 #endif
 #define DESK_W TIKU_SHELL_SCREEN_W
+/** The pills of Widgets mode that a release lights: none, the Widgets or
+ *  Desktop pill, the Snap pill. */
+#define DESK_PILL_NONE 0
+#define DESK_PILL_MODE 1
+#define DESK_PILL_SNAP 2
+/** How long a pill stays lit after the last full frame presented with it,
+ *  in microseconds. */
+#define DESK_PILL_LIT_US 200000
 #define DESK_H TIKU_SHELL_SCREEN_H
 #define COUNT_H  tiku_trk_folder_count_h()
 
@@ -743,6 +751,9 @@ typedef struct desktop {
     int                  widget_enter_pressed; /**< 1 while pointer is held on the lower-left Widgets pill */
     int                  widget_return_pressed; /**< 1 while pointer is held on the return pill */
     int                  widget_snap_pressed; /**< 1 while pointer is held on the snap pill */
+    int                  widget_pill_lit; /**< DESK_PILL_*: the pill drawn lit after its action */
+    int                  widget_pill_flipped; /**< 1 while the mode pill is drawn with its switch at the mode asked for */
+    int64_t              widget_pill_lit_until; /**< when the lit pill goes out; 0 until a frame has shown it lit */
     uint32_t             widget_hid_ids[TIKU_WINDOW_MAX]; /**< generations hidden by widget mode */
     int                  widget_hid_count; /**< valid entries in widget_hid_ids */
     tiku_window_t       *widget_tab_win; /**< focused floating widget awaiting tab hide */
@@ -1496,6 +1507,21 @@ void desktop_apply_theme_now(desktop_t *app, int mode);
 void desktop_set_widget_mode(desktop_t *app, int enable);
 /** @brief Snap open widgets into non-overlapping placement on screen. */
 void desktop_arrange_widgets(desktop_t *app);
+/**
+ * @brief Light @p pill (DESK_PILL_MODE or DESK_PILL_SNAP), which a release
+ *        has just chosen, and present it within @p rect before the caller
+ *        carries out its action: the mode pill with its switch at the mode
+ *        asked for.  The pill stays lit until DESK_PILL_LIT_US after the
+ *        last full frame presented with it, or after this one when no full
+ *        frame follows.
+ */
+void desktop_widget_pill_acted(desktop_t *app, int pill, tiku_rect_t rect);
+/**
+ * @brief Put out a lit pill whose time is over.  @return 1 and its
+ *        rectangle grown by four pixels in @p damage when one went out,
+ *        else 0 and no damage.
+ */
+int desktop_widget_pill_tick(desktop_t *app, int64_t now, tiku_rect_t *damage);
 /** @brief Discrete lower-left pill rectangle that enters widgets-only mode. */
 tiku_rect_t desktop_widget_enter_rect(const desktop_t *app);
 /** @brief Paint the discrete lower-left Widgets button on the normal desktop. */

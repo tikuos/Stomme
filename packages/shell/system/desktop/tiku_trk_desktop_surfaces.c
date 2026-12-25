@@ -670,6 +670,8 @@ widget_enter_release(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
     }
     if (widget_enter_in(app, ev->x, ev->y) && app->theme_target < 0 &&
         !alert_model(app)->open) {
+        desktop_widget_pill_acted(app, DESK_PILL_MODE,
+                                  desktop_widget_enter_rect(app));
         desktop_set_widget_mode(app, 1);
         *damage = tiku_trk_damage_all();
     } else {
@@ -737,6 +739,8 @@ widget_return_release(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
         return 0;
     }
     if (widget_return_in(app, ev->x, ev->y)) {
+        desktop_widget_pill_acted(app, DESK_PILL_MODE,
+                                  desktop_widget_return_rect(app));
         desktop_set_widget_mode(app, 0);
         *damage = tiku_trk_damage_all();
     } else {
@@ -804,12 +808,21 @@ widget_snap_release(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
         return 0;
     }
     if (widget_snap_in(app, ev->x, ev->y)) {
+        desktop_widget_pill_acted(app, DESK_PILL_SNAP,
+                                  desktop_widget_snap_rect(app));
         desktop_arrange_widgets(app);
         *damage = tiku_trk_damage_all();
     } else {
         *damage = tiku_inset(desktop_widget_snap_rect(app), -4);
     }
     return 1;
+}
+
+/** @brief The turn's clock for the three pills: a lit one goes out. */
+static int
+widget_pill_tick(void *self, int64_t now, tiku_rect_t *damage)
+{
+    return desktop_widget_pill_tick(self, now, damage);
 }
 
 extern int tiku_trk_builtin_arrange_widgets(void) __attribute__((weak));
@@ -1053,7 +1066,7 @@ desktop_responders_attach(desktop_t *app)
     app->widget_enter_responder = (tiku_trk_responder_t){
         .name = "widget-enter", .self = app, .hit = widget_enter_hit,
         .press = widget_enter_press, .move = widget_enter_move,
-        .release = widget_enter_release
+        .release = widget_enter_release, .tick = widget_pill_tick
     };
     app->widget_return_responder = (tiku_trk_responder_t){
         .name = "widget-return", .self = app, .hit = widget_return_hit,
