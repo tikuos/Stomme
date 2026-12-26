@@ -178,17 +178,25 @@ void tiku_doc_draw_marked(tiku_surface_t *s, const tiku_doc_t *d,
 {
     int scroll = how ? how->scroll : 0;
     int focus = how ? how->focus_link : TIKU_DOC_NONE;
-    int drawn_block = TIKU_DOC_NONE;
 
     if (!s || !d) return;
     tiku_fill(s, r, d->has_ground ? d->ground : TIKU_C_DOC);
     if (!tiku_doc_laid(d)) return;
     tiku_clip_set(s, r);
-    for (int i = 0; i < d->nblock; i++) {
-        const tiku_doc_block_t *b = &d->block[i];
-        if ((b->kind == TIKU_DOC_BLOCK_BOX || b->kind == TIKU_DOC_BLOCK_CELL) &&
-            b->y+b->h > scroll &&
-            b->y < scroll+r.h) block_art(s,d,i,r,scroll,how);
+    /* What a block stands on is drawn while a row of the block is in
+     * the frame, or one of the two rows past it that a frame around its
+     * words takes; its lines may all be outside.  The grounds of boxes
+     * and cells lie under what the other blocks stand on. */
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < d->nblock; i++) {
+            const tiku_doc_block_t *b = &d->block[i];
+            int boxed = b->kind == TIKU_DOC_BLOCK_BOX || b->kind == TIKU_DOC_BLOCK_CELL;
+            int y = (int)b->y;
+
+            if (boxed != (pass == 0)) continue;
+            if (y+b->h+2 <= scroll || y-2 >= scroll+r.h) continue;
+            block_art(s,d,i,r,scroll,how);
+        }
     }
     for (int i = 0; i < tiku_doc_line_count(d); i++) {
         const tiku_doc_line_t *ln = tiku_doc_line(d, i);
@@ -206,10 +214,6 @@ void tiku_doc_draw_marked(tiku_surface_t *s, const tiku_doc_t *d,
             if (left < r.x) left = r.x;
             if (right > r.x+r.w) right = r.x+r.w;
             tiku_clip_set(s,(tiku_rect_t){left,r.y,right > left ? right-left : 0,r.h});
-        }
-        if (ln->block != drawn_block && b->kind != TIKU_DOC_BLOCK_CELL) {
-            drawn_block = ln->block;
-            block_art(s, d, ln->block, r, scroll, how);
         }
         for (int k = ln->piece0; k < ln->piece0 + ln->npiece; k++) {
             const tiku_doc_piece_t *pc = tiku_doc_piece(d, k);

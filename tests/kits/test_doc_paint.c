@@ -286,6 +286,83 @@ main(void)
         check(ok, "four sizes and three tables, and words on all of them");
     }
 
+    printf("\na frame at any row shows those rows of the page\n");
+    {
+        /* What blocks stand on: a ground, a bar, a rule, a frame around
+         * the words that stand for a picture, the grounds and borders of
+         * a box and of cells. */
+        static const char *const tall =
+            "<h1>Rows</h1><p>Some words before the code.</p>"
+            "<pre>first\n  second\n    third\n  fourth</pre>"
+            "<p>Then <a href=\"a.html\">a link</a> and <u>a line</u>.</p>"
+            "<blockquote>said aside, at enough length that the bar beside "
+            "it runs down more than the one line</blockquote><hr>"
+            "<p><img alt=\"words for a picture\"></p>"
+            "<div style=\"border:3px solid #2060c0;padding:8px;"
+            "background:#f0e0a0\">boxed words<pre>code in a box</pre></div>"
+            "<table border=\"1\"><tr><td style=\"background:#c02060\">one"
+            "</td><td>two<br>lines</td></tr><tr><td>three</td><td>four</td>"
+            "</tr></table><p>The last words of the page.</p>";
+        enum { FRAME = 70, LEFT = 10, TOP = 5, WIDE = 300 };
+        tiku_doc_paint_t how = {.focus_link = TIKU_DOC_NONE};
+        tiku_surface_t *whole, *frame;
+        int height, wrong = 0, first = -1, first_row = -1;
+
+        tiku_doc_read(&doc, tall);
+        tiku_doc_layout(&doc, WIDE);
+        height = tiku_doc_height(&doc);
+        whole = tiku_surface_new(LEFT + WIDE + 10, height + FRAME, TIKU_C_PANEL);
+        frame = tiku_surface_new(LEFT + WIDE + 10, TOP + FRAME + 5, TIKU_C_PANEL);
+        tiku_doc_draw(whole, &doc, (tiku_rect_t){LEFT, 0, WIDE, height + FRAME}, &how);
+        for (int at = 0; at <= height; at++) {
+            int same = 1;
+
+            how.scroll = at;
+            tiku_doc_draw(frame, &doc, (tiku_rect_t){LEFT, TOP, WIDE, FRAME}, &how);
+            for (int y = 0; y < FRAME && same; y++) {
+                const tiku_rgb_t *a = frame->px + (size_t)(TOP + y) * tiku_surface_stride(frame) + LEFT;
+                const tiku_rgb_t *b = whole->px + (size_t)(at + y) * tiku_surface_stride(whole) + LEFT;
+
+                if (memcmp(a, b, WIDE * sizeof *a) != 0) {
+                    same = 0;
+                    if (first < 0) first = at, first_row = y;
+                }
+            }
+            wrong += !same;
+        }
+        if (wrong) printf("  %d places differ, the first %d at its row %d\n", wrong, first, first_row);
+        check(height > 4 * FRAME, "the page is several frames tall");
+        check(wrong == 0, "at every row of the page, a frame holds the rows it is at");
+        tiku_surface_free(whole);
+        tiku_surface_free(frame);
+    }
+
+    printf("\nthe ground of a box lies under what stands in it\n");
+    {
+        tiku_doc_paint_t how = {.focus_link = TIKU_DOC_NONE};
+        tiku_surface_t *s;
+        int quote = -1, bars = 0;
+
+        tiku_doc_read(&doc, "<div style=\"background:#f0e0a0;padding:8px\">"
+                            "<blockquote>said in a box</blockquote></div>");
+        tiku_doc_layout(&doc, 300);
+        s = tiku_surface_new(320, tiku_doc_height(&doc) + 20, TIKU_C_PANEL);
+        tiku_doc_draw(s, &doc, (tiku_rect_t){10, 0, 300, tiku_doc_height(&doc) + 20}, &how);
+        for (int i = 0; i < doc.nblock; i++) {
+            if (doc.block[i].kind == TIKU_DOC_BLOCK_QUOTE) quote = i;
+        }
+        if (quote >= 0) {
+            tiku_rect_t q = tiku_doc_block_rect(&doc, quote);
+
+            for (int y = q.y; y < q.y + q.h; y++) {
+                bars += (s->px[(size_t)y * tiku_surface_stride(s) + 10 + q.x - 6] & 0xffffffu) ==
+                        (tiku_ink(TIKU_INK_FAINT) & 0xffffffu);
+            }
+            check(q.h > 0 && bars == q.h, "the bar of a quote in a box is on the box's ground");
+        } else check(0, "the page has a quote");
+        tiku_surface_free(s);
+    }
+
     printf("\n%s\n", fails ? "FAILURES" : "the page is drawn where it was laid");
     return fails ? 1 : 0;
 }
