@@ -813,10 +813,9 @@ desktop_draw_theme_pill(desktop_t *app)
     lit = app->theme_pill_pressed || app->widget_pill_lit == DESK_PILL_THEME;
     shadow = (tiku_rect_t){ pill.x + 1, pill.y + 2, pill.w, pill.h };
     track = (tiku_rect_t){ pill.x + 9, pill.y + (pill.h - 12) / 2, 32, 12 };
-    /* The knob: light at the left, monochrome in the middle, dark at the
-     * right. */
-    knob = (tiku_rect_t){ track.x + (shown == 1 ? 21 : shown == 2 ? 11 : 1),
-                          track.y + 1, 10, 10 };
+    /* The knob: light at the left, dark in the middle, monochrome at the
+     * right, the order a release steps through. */
+    knob = (tiku_rect_t){ track.x + 1 + 10 * shown, track.y + 1, 10, 10 };
     label_box = (tiku_rect_t){ track.x + track.w + 4, pill.y,
                                pill.x + pill.w - (track.x + track.w + 8),
                                pill.h };

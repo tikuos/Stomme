@@ -965,7 +965,7 @@ rect_is(tiku_rect_t a, tiku_rect_t b)
 static void
 theme_pill(desktop_t *app)
 {
-    static const int place[3] = { 0, 2, 1 };
+    static const int place[3] = { 0, 1, 2 };
     tiku_rect_t pill, corner, bar, enter, low_pill, back, snap;
     tiku_surface_t *full = app->surf, *low;
     tiku_event_t ev;
@@ -1067,13 +1067,13 @@ theme_pill(desktop_t *app)
         check(pill_body(app, pill, 0) &&
               theme_knob(app, pill, place[t], TIKU_C_SELTEXT),
               t == 0 ? "in Light the pill is plain with its knob at the left"
-            : t == 1 ? "in Dark the knob is at the right"
-                     : "in Monochrome the knob is in the middle");
+            : t == 1 ? "in Dark the knob is in the middle"
+                     : "in Monochrome the knob is at the right");
         /* The track's ground beside the knob: the selection colour in
          * Dark, the panel's in the others. */
         accent = tiku_theme_achromatic() ? tiku_grey(TIKU_C_SELECT)
                                          : TIKU_C_SELECT;
-        check(px_is(app, pill.x + 9 + (t == 1 ? 6 : 27), pill.y + 14,
+        check(px_is(app, pill.x + 9 + (t == 0 ? 27 : 6), pill.y + 14,
                     accent) == (t == 1),
               t == 1 ? "in Dark the track is in the selection colour"
                      : "out of Dark the track is not");
@@ -1142,7 +1142,7 @@ theme_pill(desktop_t *app)
           app->theme_target < 0,
           "a release within six pixels of the pill steps Light to Dark");
     check(px_is(app, pill.x + 4, pill.y + pill.h / 2, accent) &&
-          theme_knob(app, pill, 2, seltext),
+          theme_knob(app, pill, 1, seltext),
           "the pill was drawn lit with its knob at Dark before the change");
     check(app->partial_frames == partial + 1 && app->frame_partial &&
           app->frame_damage.x <= pill.x - 4 &&
@@ -1157,7 +1157,7 @@ theme_pill(desktop_t *app)
           app->widget_pill_lit_until <= tiku_trk_now() + DESK_PILL_LIT_US,
           "that frame was presented and started the pill's time");
     whole_frame(app);
-    check(pill_body(app, pill, 1) && theme_knob(app, pill, 2, TIKU_C_SELTEXT),
+    check(pill_body(app, pill, 1) && theme_knob(app, pill, 1, TIKU_C_SELTEXT),
           "the pill is lit in the frame that shows the Dark theme");
     until = app->widget_pill_lit_until;
     check(pill_ticked(app, until - 1, pill) == -1 &&
@@ -1167,27 +1167,34 @@ theme_pill(desktop_t *app)
           app->widget_pill_lit == DESK_PILL_NONE,
           "at its time the theme pill goes out and damages its place");
     whole_frame(app);
-    check(pill_body(app, pill, 0) && theme_knob(app, pill, 2, TIKU_C_SELTEXT),
-          "the theme pill at rest in Dark is plain with its knob at the right");
+    check(pill_body(app, pill, 0) && theme_knob(app, pill, 1, TIKU_C_SELTEXT),
+          "the theme pill at rest in Dark is plain with its knob in the middle");
 
-    /* Dark to Monochrome to Light. */
+    /* Dark to Monochrome to Light: each release moves the knob one place
+     * to the right, and from the right back to the left. */
     allow_theme_change = 1;
     pill_pointer(app, &lp, pill, 1);
     pill_pointer(app, &lp, pill, 0);
     check(theme_save_calls == 2 && app->theme_mode == 2,
           "the next release steps Dark to Monochrome");
+    whole_frame(app);
+    check(theme_knob(app, pill, 2, TIKU_C_SELTEXT),
+          "and moves the knob from the middle to the right");
     pill_pointer(app, &lp, pill, 1);
     pill_pointer(app, &lp, pill, 0);
     allow_theme_change = 0;
     check(theme_save_calls == 3 && app->theme_mode == 0,
           "and the next Monochrome to Light");
+    whole_frame(app);
+    check(theme_knob(app, pill, 0, TIKU_C_SELTEXT),
+          "and moves the knob from the right back to the left");
     (void)pill_ticked(app, INT64_MAX, pill);
 
     /* A theme asked for and not yet applied: the pill shows it, and a
      * release starts no second change. */
     app->theme_target = 1;
     whole_frame(app);
-    check(app->theme_mode == 0 && theme_knob(app, pill, 2, TIKU_C_SELTEXT),
+    check(app->theme_mode == 0 && theme_knob(app, pill, 1, TIKU_C_SELTEXT),
           "the pill shows the theme asked for while it is applied");
     pill_pointer(app, &lp, pill, 1);
     pill_pointer(app, &lp, pill, 0);
