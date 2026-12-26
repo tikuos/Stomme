@@ -37,8 +37,6 @@ static int lens_downs, lens_ups, lens_x, lens_y;
 static const tiku_rect_t leaf_button = { 670, 24, 126, 36 };
 tiku_rect_t tiku_trk_deskbar_leaf_button_rect(const tiku_trk_deskbar_t *db)
 { (void)db; return leaf_button; }
-tiku_rect_t tiku_trk_deskbar_switch_rect(const tiku_trk_deskbar_t *db)
-{ (void)db; return (tiku_rect_t){ 735, 140, 48, 16 }; }
 tiku_rect_t tiku_trk_deskbar_frame(const tiku_trk_deskbar_t *db)
 { (void)db; return (tiku_rect_t){ 668, 22, 130, 140 }; }
 int tiku_trk_deskbar_raised(const tiku_trk_deskbar_t *db)
@@ -63,6 +61,10 @@ tiku_rect_t desktop_widget_enter_rect(const desktop_t *app)
 { (void)app; return (tiku_rect_t){ 12, 560, 104, 28 }; }
 tiku_rect_t desktop_widget_snap_rect(const desktop_t *app)
 { (void)app; return (tiku_rect_t){ 124, 560, 78, 28 }; }
+/** @brief The theme pill, placed over the Deskbar's lower left for the
+ *         lens test: a press on it is the pill's. */
+tiku_rect_t desktop_theme_pill_rect(const desktop_t *app)
+{ (void)app; return (tiku_rect_t){ 672, 130, 60, 28 }; }
 /** @brief A surface that takes every press. */
 static int everywhere(void *self, int x, int y)
 { (void)self; (void)x; (void)y; return 1; }
@@ -503,6 +505,12 @@ int main(void)
     app->deskbar = (tiku_trk_deskbar_t *)(void *)&folder;
     assert(!lens_wanted(app, 732, 42, &menu));
     assert(lens_wanted(app, 732, 78, &menu));
+    /* The Deskbar's tray is small controls from edge to edge; the theme
+     * pill over it, and the six pixels around it, take their own press. */
+    assert(lens_wanted(app, 759, 148, &menu));
+    assert(!lens_wanted(app, 702, 144, &menu));
+    assert(!lens_wanted(app, 737, 144, &menu) &&
+           lens_wanted(app, 738, 144, &menu));
     app->deskbar = NULL;
     desktop_calibrate_attach(app);
     desktop_calibrate_begin(app);

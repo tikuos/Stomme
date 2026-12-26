@@ -394,7 +394,7 @@ lens_clamp(int v, int lo, int hi)
  *       or near a window's close or zoom box (under it, or at one of the
  *       points up to DESKTOP_LENS_NEAR pixels across and down from it, in
  *       steps of half that), on the menu bar along the top of the screen,
- *       on the visible Deskbar outside its leaf button and theme switch,
+ *       on the visible Deskbar outside its leaf button,
  *       or, in the folder window
  *       under the press, on its own menu bar or an end of its scroll bar.
  */
@@ -419,6 +419,9 @@ lens_wanted(desktop_t *app, int x, int y, tiku_rect_t *menu)
         return tiku_trk_deskbar_popup_at(app->deskbar, x, y, menu);
     }
     under = tiku_workspace_hit(app->desk, x, y, &w);
+    if (lens_in(tiku_inset(desktop_theme_pill_rect(app), -6), x, y)) {
+        return 0;
+    }
     if (app->widget_mode) {
         if (lens_in(tiku_inset(desktop_widget_return_rect(app), -6), x, y) ||
             lens_in(tiku_inset(desktop_widget_snap_rect(app), -6), x, y)) {
@@ -432,8 +435,7 @@ lens_wanted(desktop_t *app, int x, int y, tiku_rect_t *menu)
             tiku_trk_deskbar_shown(app->deskbar) &&
             lens_in(tiku_trk_deskbar_frame(app->deskbar), x, y) &&
             (under == TIKU_HIT_NONE || tiku_trk_deskbar_raised(app->deskbar))) {
-            return !lens_in(tiku_trk_deskbar_leaf_button_rect(app->deskbar), x, y) &&
-                   !lens_in(tiku_inset(tiku_trk_deskbar_switch_rect(app->deskbar), -2), x, y);
+            return !lens_in(tiku_trk_deskbar_leaf_button_rect(app->deskbar), x, y);
         }
     }
     for (dy = -DESKTOP_LENS_NEAR; dy <= DESKTOP_LENS_NEAR;

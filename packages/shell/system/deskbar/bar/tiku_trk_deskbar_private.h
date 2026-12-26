@@ -64,8 +64,6 @@ int db_leaf_enabled(const tiku_trk_deskbar_t *db,
 #define WELL_BORDER    2     /* sunken border around the recessed tray     */
 #define ICON_ROW      20     /* a row of applications' tray icons           */
 #define ICON_GAP       4     /* between two of them                         */
-#define SWITCH_W      26     /* the track */
-#define SWITCH_H      12
 
 
 /** @brief The Deskbar's state, which tiku_trk_deskbar.h declares opaque. */
@@ -257,7 +255,6 @@ int db_trayicons_w(const tiku_trk_deskbar_t *db);
 int db_hclock_w(const tiku_trk_deskbar_t *db);
 int db_vclock_w(const tiku_trk_deskbar_t *db);
 int db_trayicon_at(const tiku_trk_deskbar_t *db, int x, int y);
-void db_draw_switch(const tiku_trk_deskbar_t *db, tiku_surface_t *s);
 
 /* tiku_trk_deskbar_leaf.c */
 const char *db_leaf_name(const char *path);

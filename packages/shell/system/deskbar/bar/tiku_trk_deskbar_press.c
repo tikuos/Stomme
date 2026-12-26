@@ -79,17 +79,12 @@ tiku_trk_deskbar_click(tiku_trk_deskbar_t *db, int x, int y, unsigned mods,
         }
     }
     if (!tiku_trk_deskbar_vertical(db->dock)) {
-        tiku_rect_t sw = tiku_trk_deskbar_switch_rect(db);
         tiku_rect_t cl = db_clock_rect(db);
 
         /* The horizontal strip: the leaf keeps its own width, then the
          * application buttons, then the recessed tray well (DB-033). */
         if (x < db->frame.x + 2 + HLEAF_W) {
             tiku_trk_deskbar_open_menu(db);
-            return 1;
-        }
-        if (!secondary && x >= sw.x - 2 && x < sw.x + sw.w + 2) {
-            pick->what = TIKU_TRK_DB_TOGGLE_DARK;
             return 1;
         }
         if (cl.w > 0 && x >= cl.x && x < cl.x + cl.w) {
@@ -139,22 +134,13 @@ tiku_trk_deskbar_click(tiku_trk_deskbar_t *db, int x, int y, unsigned mods,
         return 1;
     }
     if (y >= db_tray_top(db) && y < db_tray_bottom(db)) {
-        /* Inside the recessed tray well: theme toggle on the left, clock on
-         * the right, and replicant rows beneath (DB-043, DB-070). */
-        tiku_rect_t sw = tiku_trk_deskbar_switch_rect(db);
+        /* Inside the recessed tray well: the clock on the right, and
+         * replicant rows beneath (DB-043, DB-070). */
         tiku_rect_t cl = db_clock_rect(db);
         tiku_rect_t well = db_tray_well_rect(db);
         int rep_h = db_tray_rows(db) * TRAY_ROW;
         int rep_top = well.y + well.h - WELL_BORDER - rep_h;
 
-        if (x >= sw.x - 2 && x < sw.x + sw.w + 2 &&
-            y >= well.y + WELL_BORDER &&
-            y < well.y + WELL_BORDER + db_status_row()) {
-            if (!secondary) {
-                pick->what = TIKU_TRK_DB_TOGGLE_DARK;
-            }
-            return 1;
-        }
         if (cl.w > 0 && x >= cl.x && x < cl.x + cl.w &&
             y >= cl.y && y < cl.y + cl.h) {
             if (secondary) {

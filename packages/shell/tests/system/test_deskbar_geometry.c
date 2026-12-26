@@ -787,13 +787,13 @@ hidden_top_dock(void)
 /** @brief D-204, D-205: the recessed tray well sits between the leaf button
  *         and the application list, with a dotted drag grip on the outer
  *         edge; secondary clicks on replicants open the clock menu while
- *         secondary clicks on the theme switch do not. */
+ *         secondary clicks on the status row beside the clock do not. */
 static void
 tray_rows(void)
 {
     tiku_surface_t *s = tiku_surface_new(1000, 680, TIKU_C_BACKDROP);
     tiku_trk_deskbar_t *db = fixture(s, TIKU_TRK_DB_RIGHT_EXPANDED, 2);
-    tiku_rect_t f, well, grip, sw;
+    tiku_rect_t f, well, grip, cl;
     int which = -1;
 
     printf("\nthe recessed tray well above the app list (D-204, D-205)\n");
@@ -803,7 +803,7 @@ tray_rows(void)
     f = tiku_trk_deskbar_frame(db);
     well = db_tray_well_rect(db);
     grip = tiku_trk_deskbar_grip_rect(db);
-    sw = tiku_trk_deskbar_switch_rect(db);
+    cl = db_clock_rect(db);
     check(well.y > f.y + db_leaf_row() && well.y + well.h < db_list_y(db),
           "D-204", "the recessed tray well sits below the leaf and above the app list");
     check(grip.x >= well.x + well.w && grip.x + grip.w <= f.x + f.w &&
@@ -817,9 +817,99 @@ tray_rows(void)
     check(db->clock_menu_open, "D-205",
           "a secondary click on a replicant row opens the clock menu");
     tiku_trk_deskbar_close_calendar(db);
-    (void)click(db, sw.x + sw.w / 2, sw.y + sw.h / 2, 0u, 3);
-    check(!db->clock_menu_open, "D-205",
-          "a secondary click on the theme switch does not");
+    (void)click(db, cl.x - 3, cl.y + cl.h / 2, 0u, 3);
+    check(cl.x - 3 > well.x + WELL_BORDER && !db->clock_menu_open, "D-205",
+          "a secondary click on the status row beside the clock does not");
+    tiku_trk_deskbar_free(db);
+    tiku_surface_free(s);
+}
+
+/** @brief The tray well holds the tray icons and the clock and no other
+ *         control: where each sits down a side and along an edge, and how
+ *         wide the well along an edge is with either, both or neither. */
+static void
+tray_layout(void)
+{
+    tiku_surface_t *s = tiku_surface_new(1000, 680, TIKU_C_BACKDROP);
+    tiku_trk_deskbar_t *db = fixture(s, TIKU_TRK_DB_RIGHT_EXPANDED, 2);
+    tiku_trk_deskbar_settings_t st;
+    tiku_rect_t f, well, cl, ti;
+    int icons_w, clock_w;
+
+    printf("\nthe tray well's icons and clock\n");
+    check(db_status_row() == db_clock_row() && db_status_row() >= 20,
+          "D-204", "the status row is as tall as the clock row");
+    (void)tiku_trk_deskbar_trayicon_set(db, 1, "t", "application", "",
+                                        "a tip");
+    tiku_trk_deskbar_draw(db, s);
+    well = db_tray_well_rect(db);
+    cl = db_clock_rect(db);
+    ti = tiku_trk_deskbar_trayicon_rect(db, 0);
+    check(ti.w > 0 && ti.x == well.x + WELL_BORDER + 3 &&
+          ti.y >= well.y + WELL_BORDER &&
+          ti.y + ti.h <= well.y + WELL_BORDER + db_status_row(), "D-204",
+          "down a side the first tray icon begins the status row");
+    check(cl.w > 0 && ti.x + ti.w <= cl.x &&
+          cl.x + cl.w == well.x + well.w - WELL_BORDER, "D-204",
+          "and the clock ends it, at the well's right");
+    /* A clock wider than the row keeps to the row. */
+    tiku_trk_deskbar_settings_default(&st);
+    st.show_seconds = 1;
+    st.show_day_of_week = 1;
+    st.show_timezone = 1;
+    tiku_trk_deskbar_apply_settings(db, &st);
+    tiku_trk_deskbar_set_width(db, TIKU_TRK_DB_MIN_W);
+    (void)tiku_trk_deskbar_trayicon_remove(db, 1, "t");
+    tiku_trk_deskbar_draw(db, s);
+    well = db_tray_well_rect(db);
+    cl = db_clock_rect(db);
+    check(db_vclock_w(db) > well.w - 2 * WELL_BORDER - 3 &&
+          cl.x == well.x + WELL_BORDER + 3 &&
+          cl.x + cl.w == well.x + well.w - WELL_BORDER, "D-204",
+          "a clock wider than the row begins three pixels inside the well");
+
+    /* Along an edge: the icons, a gap, the clock. */
+    tiku_trk_deskbar_settings_default(&st);
+    tiku_trk_deskbar_apply_settings(db, &st);
+    (void)tiku_trk_deskbar_trayicon_set(db, 1, "t", "application", "",
+                                        "a tip");
+    tiku_trk_deskbar_set_dock(db, TIKU_TRK_DB_TOP);
+    tiku_trk_deskbar_draw(db, s);
+    f = tiku_trk_deskbar_frame(db);
+    well = db_tray_well_rect(db);
+    cl = db_clock_rect(db);
+    ti = tiku_trk_deskbar_trayicon_rect(db, 0);
+    icons_w = db_trayicons_w(db);
+    clock_w = db_hclock_w(db);
+    check(icons_w > 0 && clock_w > 0 &&
+          well.w == icons_w + 4 + clock_w + 2 * WELL_BORDER + 2 &&
+          well.x + well.w == f.x + f.w - GRIP_W - 4, "DB-033",
+          "along an edge the well is as wide as its icons, a gap and the "
+          "clock, and ends at the drag grip");
+    check(ti.x == well.x + WELL_BORDER + 2 && ti.x + ti.w <= cl.x &&
+          cl.x + cl.w == well.x + well.w - WELL_BORDER, "DB-033",
+          "the icons come first and the clock last");
+    (void)tiku_trk_deskbar_trayicon_remove(db, 1, "t");
+    tiku_trk_deskbar_draw(db, s);
+    well = db_tray_well_rect(db);
+    check(well.w == clock_w + 2 * WELL_BORDER + 2, "DB-033",
+          "with the clock alone the well is the clock's width");
+    st.show_clock = 0;
+    tiku_trk_deskbar_apply_settings(db, &st);
+    tiku_trk_deskbar_draw(db, s);
+    well = db_tray_well_rect(db);
+    check(well.w == 0 && db_clock_rect(db).w == 0 &&
+          db_hstrip_right(db) == f.x + f.w - GRIP_W - 4 - 4, "DB-033",
+          "with neither the well is empty and the buttons reach the grip");
+    (void)tiku_trk_deskbar_trayicon_set(db, 1, "t", "application", "",
+                                        "a tip");
+    tiku_trk_deskbar_draw(db, s);
+    well = db_tray_well_rect(db);
+    ti = tiku_trk_deskbar_trayicon_rect(db, 0);
+    check(well.w == icons_w + 2 * WELL_BORDER + 2 &&
+          ti.x == well.x + WELL_BORDER + 2 &&
+          ti.x + ti.w <= well.x + well.w - WELL_BORDER, "DB-033",
+          "with the icons alone the well is their width");
     tiku_trk_deskbar_free(db);
     tiku_surface_free(s);
 }
@@ -991,6 +1081,7 @@ main(void)
     menus_fit_labels();
     hidden_top_dock();
     tray_rows();
+    tray_layout();
     down_arrow();
     menu_icon_and_font_sizes();
     printf("\n%s: %d failure(s)\n", fails ? "FAIL" : "PASS", fails);

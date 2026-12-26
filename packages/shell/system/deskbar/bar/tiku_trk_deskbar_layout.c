@@ -4,8 +4,8 @@
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
  * tiku_trk_deskbar_layout.c - where the bar's parts go (the list, the tray
- * and its icons, the theme switch), the leaf menu's programs, and opening
- * and closing the bar's popups.
+ * and its icons), the leaf menu's programs, and opening and closing the
+ * bar's popups.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -33,13 +33,12 @@ db_list_rows(const tiku_trk_deskbar_t *db)
     return h;
 }
 
-/** @brief Height of the primary status row inside the recessed tray well. */
+/** @brief Height of the primary status row inside the recessed tray well:
+ *         the clock row's. */
 int
 db_status_row(void)
 {
-    int h = db_clock_row();
-
-    return (h > SWITCH_H + 8) ? h : SWITCH_H + 8;
+    return db_clock_row();
 }
 
 /** @brief Whether @p dock sits against the left screen edge. */
@@ -172,7 +171,7 @@ db_well_xbounds(const tiku_trk_deskbar_t *db, int *wx, int *ww)
 /**
  * @brief Place tray icon @p i inside a side-dock recessed tray well.
  *
- * Icons fill the primary status row between the theme switch and the clock
+ * Icons fill the primary status row from the well's left edge to the clock
  * first; icons that do not fit wrap onto full-width rows below inside the
  * same well.  When @p extra_rows is non-NULL it receives the count of
  * wrapped rows below the primary status row.
@@ -189,7 +188,7 @@ icon_place_vertical(const tiku_trk_deskbar_t *db, int i, int *extra_rows)
     db_well_xbounds(db, &wx, &ww);
     well_top = db_tray_top(db);
     status_h = db_status_row();
-    row0_x0 = wx + WELL_BORDER + 3 + SWITCH_W + 4;
+    row0_x0 = wx + WELL_BORDER + 3;
     row0_x1 = wx + ww - WELL_BORDER - db_vclock_w(db) - 2;
     row0_y = well_top + WELL_BORDER + (status_h - ICON_ROW) / 2;
     full_x0 = wx + WELL_BORDER + 3;
@@ -238,8 +237,9 @@ db_tray_h(const tiku_trk_deskbar_t *db)
     return extra_rows * ICON_ROW + db_tray_rows(db) * TRAY_ROW;
 }
 
-/** @brief Bounding box of the recessed tray well holding the switch, clock,
- *         application tray icons, and replicants. */
+/** @brief Bounding box of the recessed tray well holding the clock, the
+ *         application tray icons, and replicants.  Along a horizontal edge
+ *         a well with no icon and no clock is empty. */
 tiku_rect_t
 db_tray_well_rect(const tiku_trk_deskbar_t *db)
 {
@@ -259,10 +259,10 @@ db_tray_well_rect(const tiku_trk_deskbar_t *db)
     } else {
         int icons_w = db_trayicons_w(db);
         int clock_w = db_hclock_w(db);
-        int content_w = icons_w + (icons_w > 0 ? 4 : 0) + SWITCH_W + 6 +
+        int content_w = icons_w + (icons_w > 0 && clock_w > 0 ? 4 : 0) +
                         clock_w;
 
-        r.w = content_w + 2 * WELL_BORDER + 2;
+        r.w = (content_w > 0) ? content_w + 2 * WELL_BORDER + 2 : 0;
         r.x = db->frame.x + db->frame.w - GRIP_W - 4 - r.w;
         r.y = db->frame.y + 3;
         r.h = (db->frame.h > 6) ? db->frame.h - 6 : 0;
@@ -312,9 +312,8 @@ db_clock_rect(const tiku_trk_deskbar_t *db)
     }
     well = db_tray_well_rect(db);
     if (tiku_trk_deskbar_vertical(db->dock)) {
-        tiku_rect_t sw = tiku_trk_deskbar_switch_rect(db);
         int cw = db_vclock_w(db);
-        int min_x = sw.x + sw.w + 3;
+        int min_x = well.x + WELL_BORDER + 3;
         int x1 = well.x + well.w - WELL_BORDER;
         int x0 = x1 - cw;
 
@@ -437,84 +436,6 @@ tiku_trk_deskbar_fit_panel(const tiku_trk_deskbar_t *db, int width, int height,
     if (panel.x < area.x) panel.x = area.x;
     if (panel.y < area.y) panel.y = area.y;
     return panel;
-}
-
-tiku_rect_t
-tiku_trk_deskbar_switch_rect(const tiku_trk_deskbar_t *db)
-{
-    tiku_rect_t r = { 0, 0, SWITCH_W, SWITCH_H };
-    tiku_rect_t well;
-
-    if (db == NULL) {
-        return r;
-    }
-    well = db_tray_well_rect(db);
-    if (tiku_trk_deskbar_vertical(db->dock)) {
-        /* Compact toggle on the left of the recessed tray well, beside the
-         * clock. */
-        r.x = well.x + WELL_BORDER + 3;
-        r.y = well.y + WELL_BORDER + (db_status_row() - SWITCH_H) / 2;
-    } else {
-        int icons_w = db_trayicons_w(db);
-
-        r.x = well.x + WELL_BORDER + 2 + icons_w + (icons_w > 0 ? 4 : 0);
-        r.y = well.y + (well.h - SWITCH_H) / 2;
-    }
-    return r;
-}
-
-/**
- * @brief The theme switch: a recessed track, filled with the tab colour
- *        while the dark theme is on, and a raised knob with grip lines.
- *
- * The knob has three positions: light at the left, dark at the right, no
- * hue in the middle.
- */
-/** @brief Soft highlight colour matching the active theme's panel luminance. */
-static tiku_rgb_t
-db_panel_hi(void)
-{
-    unsigned lum = (unsigned)(TIKU_C_PANEL & 0xFFu);
-
-    return (lum < 128u) ? tiku_tint(TIKU_C_PANEL, 0.78f)
-                        : tiku_tint(TIKU_C_PANEL, TIKU_LIGHTEN_MAX);
-}
-
-void
-db_draw_switch(const tiku_trk_deskbar_t *db, tiku_surface_t *s)
-{
-    tiku_rect_t t = tiku_trk_deskbar_switch_rect(db);
-    tiku_rgb_t well = (db->theme == 1)
-        ? TIKU_C_TAB
-        : tiku_tint(TIKU_C_PANEL,
-                         (db->theme == 2) ? 1.28f : 1.10f);
-    tiku_rgb_t hi = db_panel_hi();
-    tiku_rect_t knob;
-    int slot;
-    int k;
-
-    /* The well: filled, framed, and shadowed along its top edge. */
-    tiku_fill(s, t, well);
-    tiku_frame(s, t, tiku_tint(TIKU_C_PANEL, 1.45f));
-    tiku_hline(s, t.x + 1, t.y + 1, t.w - 2,
-                    tiku_tint(well, TIKU_DARKEN_2));
-    tiku_hline(s, t.x + 1, t.y + t.h, t.w, hi);
-
-    /* The knob reaches one pixel past the track at the top and at the
-     * bottom, and sits at the left end, the right end or the middle. */
-    slot = (db->theme == 1) ? t.x + t.w - SWITCH_H - 1
-         : (db->theme == 2) ? t.x + (t.w - SWITCH_H) / 2
-                            : t.x + 1;
-    knob = (tiku_rect_t){ slot, t.y - 1, SWITCH_H, t.h + 2 };
-    tiku_fill(s, knob, TIKU_C_PANEL);
-    tiku_frame(s, knob, tiku_tint(TIKU_C_PANEL, 1.45f));
-    tiku_bevel(s, tiku_inset(knob, 1), hi,
-                    tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2));
-    for (k = 0; k < 3; k++) {
-        tiku_vline(s, knob.x + 3 + 3 * k, knob.y + 4, knob.h - 8,
-                        tiku_tint(TIKU_C_PANEL,
-                                       TIKU_DARKEN_2));
-    }
 }
 
 void

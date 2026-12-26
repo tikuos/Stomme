@@ -469,6 +469,7 @@ draw_frame(desktop_t *app, const tiku_rect_t *damage, int64_t started)
         tiku_trk_deskbar_draw(app->deskbar, app->surf);
         desktop_draw_widget_enter(app);
     }
+    desktop_draw_theme_pill(app);
     desktop_draw_widget_snap_guides(app);
     if (tiku_workspace_animating(app->desk)) {
         /* The next frame damages only where the animation moves. */
@@ -602,7 +603,9 @@ desktop_widget_pill_tick(desktop_t *app, int64_t now, tiku_rect_t *damage)
         app->widget_pill_lit_until == 0 || now < app->widget_pill_lit_until) {
         return 0;
     }
-    rect = app->widget_pill_lit == DESK_PILL_SNAP
+    rect = app->widget_pill_lit == DESK_PILL_THEME
+               ? desktop_theme_pill_rect(app)
+           : app->widget_pill_lit == DESK_PILL_SNAP
                ? desktop_widget_snap_rect(app)
            : app->widget_mode ? desktop_widget_return_rect(app)
                               : desktop_widget_enter_rect(app);
@@ -730,6 +733,112 @@ desktop_draw_widget_return(desktop_t *app)
                                  app->widget_pill_lit == DESK_PILL_SNAP);
 }
 
+/** @brief Width of the theme pill: its switch and the widest theme name. */
+static int
+theme_pill_width(void)
+{
+    const tiku_font_t *bold = tiku_font_bold();
+    int tw = tiku_text_width(bold, "Light");
+    int w;
+
+    if (tiku_text_width(bold, "Dark") > tw) {
+        tw = tiku_text_width(bold, "Dark");
+    }
+    if (tiku_text_width(bold, "Mono") > tw) {
+        tw = tiku_text_width(bold, "Mono");
+    }
+    w = tw + 58;
+    return (w < 96) ? 96 : w;
+}
+
+tiku_rect_t
+desktop_theme_pill_rect(const desktop_t *app)
+{
+    int w = theme_pill_width();
+    int h = 28;
+    int sw = (app != NULL && app->surf != NULL) ? app->surf->w : DESK_W;
+    int sh = (app != NULL && app->surf != NULL) ? app->surf->h : DESK_H;
+    int x = sw - w - 12;
+    int y = sh - h - 12;
+
+    if (app != NULL && !app->widget_mode && app->deskbar != NULL &&
+        tiku_trk_deskbar_shown(app->deskbar)) {
+        tiku_rect_t bar = tiku_trk_deskbar_frame(app->deskbar);
+        int side = tiku_trk_deskbar_vertical(
+            tiku_trk_deskbar_dock(app->deskbar));
+
+        if (side) {
+            if (bar.x >= sw / 2 && bar.y + bar.h > y - 4 &&
+                bar.x - 12 < x + w) {
+                x = bar.x - w - 12;
+            }
+        } else if (bar.y > sh / 2 && bar.y - h - 10 < y) {
+            y = bar.y - h - 10;
+        }
+    }
+    if (y < 12) {
+        y = 12;
+    }
+    return (tiku_rect_t){ x, y, w, h };
+}
+
+void
+desktop_draw_theme_pill(desktop_t *app)
+{
+    static const char *const names[] = { "Light", "Dark", "Mono" };
+    const tiku_font_t *bold = tiku_font_bold();
+    tiku_surface_t *s;
+    tiku_rect_t pill, shadow, track, knob, label_box;
+    tiku_rgb_t shadow_col, accent, bg, ink, border, track_bg;
+    int shown, lit;
+
+    if (app == NULL || app->surf == NULL) {
+        return;
+    }
+    s = app->surf;
+    pill = desktop_theme_pill_rect(app);
+    if (s->damage_active &&
+        (pill.x + pill.w + 2 <= s->damage.x ||
+         pill.y + pill.h + 3 <= s->damage.y ||
+         pill.x - 1 >= s->damage.x + s->damage.w ||
+         pill.y - 1 >= s->damage.y + s->damage.h)) {
+        return;
+    }
+    /* The theme asked for shows from the release, before it is applied. */
+    shown = (app->theme_target >= 0 && app->theme_target <= 2)
+                ? app->theme_target : app->theme_mode;
+    if (shown < 0 || shown > 2) {
+        shown = 0;
+    }
+    lit = app->theme_pill_pressed || app->widget_pill_lit == DESK_PILL_THEME;
+    shadow = (tiku_rect_t){ pill.x + 1, pill.y + 2, pill.w, pill.h };
+    track = (tiku_rect_t){ pill.x + 9, pill.y + (pill.h - 12) / 2, 32, 12 };
+    /* The knob: light at the left, monochrome in the middle, dark at the
+     * right. */
+    knob = (tiku_rect_t){ track.x + (shown == 1 ? 21 : shown == 2 ? 11 : 1),
+                          track.y + 1, 10, 10 };
+    label_box = (tiku_rect_t){ track.x + track.w + 4, pill.y,
+                               pill.x + pill.w - (track.x + track.w + 8),
+                               pill.h };
+    shadow_col = tiku_theme_is_dark() ? TIKU_RGB(0x0a, 0x0d, 0x12)
+                                      : tiku_tint(TIKU_C_PANEL, 1.55f);
+    accent = tiku_theme_achromatic() ? tiku_grey(TIKU_C_SELECT)
+                                     : TIKU_C_SELECT;
+    bg = lit ? accent : TIKU_C_PANEL;
+    ink = lit ? TIKU_C_SELTEXT : TIKU_C_TEXT;
+    border = lit ? TIKU_C_SELTEXT : tiku_tint(TIKU_C_PANEL, 1.48f);
+    track_bg = lit ? tiku_tint(accent, 1.38f)
+             : shown == 1 ? accent : tiku_tint(TIKU_C_PANEL, 1.28f);
+
+    tiku_fill_round(s, shadow, 6, TIKU_CORNER_ALL, shadow_col);
+    tiku_fill_round(s, pill, 6, TIKU_CORNER_ALL, bg);
+    tiku_frame_round(s, pill, 6, TIKU_CORNER_ALL, border);
+    tiku_fill_round(s, track, 6, TIKU_CORNER_ALL, track_bg);
+    tiku_frame_round(s, track, 6, TIKU_CORNER_ALL, border);
+    tiku_fill_round(s, knob, 5, TIKU_CORNER_ALL, TIKU_C_SELTEXT);
+    tiku_text_centered(s, bold, label_box, names[shown], ink);
+}
+
 /** @brief Suppress alignment marks where a program covers the widget layer. */
 static int
 widget_mark_covered(desktop_t *app, tiku_rect_t mark)
@@ -788,15 +897,17 @@ desktop_preview_theme(desktop_t *app, int mode)
         "Switching desktop mode. Applying the dark theme…",
         "Switching desktop mode. Applying the monochrome theme…"
     };
-    tiku_rect_t track = tiku_trk_deskbar_switch_rect(app->deskbar);
+    tiku_rect_t pill = desktop_theme_pill_rect(app);
 
     app->theme_target = mode;
     app->theme_submitted = 0;
+    app->widget_pill_lit = DESK_PILL_THEME;
+    app->widget_pill_lit_until = 0;
     tiku_trk_deskbar_set_theme(app->deskbar, mode);
     tiku_alert_open(alert_model(app), TIKU_ALERT_INFO, TIKU_TRK_ALERT_TAG_THEME_SWITCH,
                     messages[mode], NULL);
     tiku_rect_t dialog = tiku_trk_status_overlay_alert_frame(&app->status_overlay);
-    tiku_rect_t damage = tiku_rect_union(tiku_inset(track, -2), dialog);
+    tiku_rect_t damage = tiku_rect_union(tiku_inset(pill, -4), dialog);
     draw_frame(app, &damage, tiku_trk_now());
     blit(app);
 }

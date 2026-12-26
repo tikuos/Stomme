@@ -415,12 +415,11 @@ snapshot_flags(const tiku_window_t *w, int hidden, int widget)
     return 0;
 }
 
-/** @brief Exercise the theme switch and the Widgets, Snap and Desktop buttons. */
+/** @brief Exercise the theme step and the Widgets, Snap and Desktop buttons. */
 static void
 widget_mode_cycle(desktop_t *app)
 {
     tiku_window_t *w_app, *w_prehid, *w_widget, *w_widget2;
-    tiku_trk_db_pick_t theme_pick = { .what = TIKU_TRK_DB_TOGGLE_DARK };
     tiku_rect_t enter_pill, pill, snap_pill, bar;
     tiku_event_t down, up;
     desktop_loop_t lp;
@@ -465,16 +464,16 @@ widget_mode_cycle(desktop_t *app)
           hit == w_app, "the program receives taps over an activated widget");
     tiku_workspace_activate(app->desk, w_app);
 
-    /* Theme switch cycles Monochrome (2) back to Light (0) without widget mode. */
+    /* The theme steps from Monochrome (2) back to Light (0) without widget mode. */
     desktop_apply_theme_now(app, 2);
     check(app->theme_mode == 2 && !app->widget_mode,
           "starts in Monochrome desktop mode");
     allow_theme_change = 1;
     theme_save_calls = 0;
-    deskbar_pick_dispatch(app, &theme_pick, 0, 0);
+    check(desktop_step_theme(app) == 1, "a theme step begins");
     allow_theme_change = 0;
     check(!app->widget_mode && theme_save_calls == 1 && app->theme_mode == 0,
-          "theme switch past Monochrome cycles cleanly back to Light");
+          "the theme past Monochrome steps back to Light");
     desktop_apply_theme_now(app, 2);
 
     /* Discrete lower-left Widgets button renders in bottom-left and enters widget mode. */
@@ -912,6 +911,364 @@ widget_pills_light(desktop_t *app, int theme)
     tiku_workspace_close(app->desk, w_one);
     tiku_workspace_close(app->desk, w_two);
     tiku_trk_deskbar_set_dock(app->deskbar, saved_dock);
+    app->lens.used = saved_lens;
+}
+
+/**
+ * @brief Whether the theme pill at @p r is drawn with its knob at @p place
+ *        (0 left, 1 middle, 2 right) in @p knob: that place's centre in the
+ *        colour and the other two not.
+ */
+static int
+theme_knob(desktop_t *app, tiku_rect_t r, int place, tiku_rgb_t knob)
+{
+    int y = r.y + r.h / 2;
+
+    for (int k = 0; k < 3; k++) {
+        if (px_is(app, r.x + 15 + 10 * k, y, knob) != (k == place)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/** @brief A sum over the pixels of @p colour right of the switch of the
+ *         theme pill at @p r, which differs when the name drawn there does. */
+static unsigned
+theme_label(desktop_t *app, tiku_rect_t r, tiku_rgb_t colour)
+{
+    unsigned sum = 0;
+
+    for (int y = r.y + 2; y < r.y + r.h - 2; y++) {
+        for (int x = r.x + 45; x < r.x + r.w - 4; x++) {
+            if (px_is(app, x, y, colour)) {
+                sum += (unsigned)((x - r.x) * 131 + (y - r.y) * 7 + 1);
+            }
+        }
+    }
+    return sum;
+}
+
+/** @brief Whether @p a and @p b are the same rectangle. */
+static int
+rect_is(tiku_rect_t a, tiku_rect_t b)
+{
+    return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
+
+/**
+ * @brief The theme pill sits in the lower-right corner clear of the
+ *        Deskbar, names the theme with its knob and its label, is lit
+ *        while held and after the release that steps the theme, and steps
+ *        it in Widgets mode as well.
+ */
+static void
+theme_pill(desktop_t *app)
+{
+    static const int place[3] = { 0, 2, 1 };
+    tiku_rect_t pill, corner, bar, enter, low_pill, back, snap;
+    tiku_surface_t *full = app->surf, *low;
+    tiku_event_t ev;
+    desktop_loop_t lp;
+    tiku_trk_db_dock_t saved_dock = tiku_trk_deskbar_dock(app->deskbar);
+    tiku_rgb_t accent, seltext, backdrop = TIKU_RGB(0x11, 0x22, 0x33);
+    unsigned label[3];
+    int saved_lens = app->lens.used;
+    int64_t until;
+    uint64_t partial;
+
+    printf("Lower-right theme pill\n");
+    memset(&lp, 0, sizeof lp);
+    desktop_responders_attach(app);
+    desktop_set_widget_mode(app, 0);
+    desktop_apply_theme_now(app, 0);
+    app->lens.used = 1;
+    app->widget_pill_lit = DESK_PILL_NONE;
+    app->theme_pill_pressed = 0;
+
+    /* Its place: the corner, above a bar along the bottom, left of a bar
+     * down the right edge that reaches its rows. */
+    tiku_trk_deskbar_set_dock(app->deskbar, TIKU_TRK_DB_RIGHT_EXPANDED);
+    whole_frame(app);
+    pill = desktop_theme_pill_rect(app);
+    bar = tiku_trk_deskbar_frame(app->deskbar);
+    enter = desktop_widget_enter_rect(app);
+    corner = (tiku_rect_t){ full->w - pill.w - 12, full->h - 40, pill.w, 28 };
+    check(pill.w >= 96 && rect_is(pill, corner) &&
+          bar.y + bar.h <= pill.y - 4,
+          "the theme pill is twelve pixels in from the lower-right corner");
+    check(enter.x + enter.w < pill.x && enter.y == pill.y,
+          "level with the Widgets pill and apart from it");
+    low = tiku_surface_new(full->w, bar.y + bar.h + 20, TIKU_C_BACKDROP);
+    app->surf = low;
+    tiku_trk_deskbar_draw(app->deskbar, low);
+    bar = tiku_trk_deskbar_frame(app->deskbar);
+    low_pill = desktop_theme_pill_rect(app);
+    check(bar.x > low->w / 2 && bar.y + bar.h > low->h - 44 &&
+          low_pill.x + low_pill.w == bar.x - 12 &&
+          low_pill.y + low_pill.h == low->h - 12,
+          "left of a Deskbar down the right edge that reaches its rows");
+    tiku_surface_free(low);
+    /* With no room above a bar along the bottom the pill keeps twelve
+     * pixels from the screen's top edge. */
+    tiku_trk_deskbar_set_dock(app->deskbar, TIKU_TRK_DB_BOTTOM);
+    low = tiku_surface_new(full->w, 84, TIKU_C_BACKDROP);
+    app->surf = low;
+    tiku_trk_deskbar_draw(app->deskbar, low);
+    bar = tiku_trk_deskbar_frame(app->deskbar);
+    low_pill = desktop_theme_pill_rect(app);
+    check(bar.y > low->h / 2 && bar.y - 10 - low_pill.h < 12 &&
+          low_pill.y == 12 && low_pill.x + low_pill.w == low->w - 12,
+          "a screen too low keeps it twelve pixels from the top edge");
+    app->surf = full;
+    tiku_surface_free(low);
+    tiku_trk_deskbar_set_dock(app->deskbar, TIKU_TRK_DB_LEFT_EXPANDED);
+    tiku_trk_deskbar_draw(app->deskbar, full);
+    check(rect_is(desktop_theme_pill_rect(app), corner),
+          "a Deskbar down the left edge leaves it in the corner");
+    bar = tiku_trk_deskbar_frame(app->deskbar);
+    low = tiku_surface_new(full->w, bar.y + bar.h + 20, TIKU_C_BACKDROP);
+    app->surf = low;
+    tiku_trk_deskbar_draw(app->deskbar, low);
+    bar = tiku_trk_deskbar_frame(app->deskbar);
+    low_pill = desktop_theme_pill_rect(app);
+    check(bar.x == 0 && bar.y + bar.h > low->h - 44 &&
+          low_pill.x + low_pill.w == low->w - 12 &&
+          low_pill.y + low_pill.h == low->h - 12,
+          "also when that bar reaches the pill's rows");
+    app->surf = full;
+    tiku_surface_free(low);
+    tiku_trk_deskbar_draw(app->deskbar, full);
+    tiku_trk_deskbar_set_dock(app->deskbar, TIKU_TRK_DB_TOP);
+    tiku_trk_deskbar_draw(app->deskbar, full);
+    check(rect_is(desktop_theme_pill_rect(app), corner),
+          "so does one along the top");
+    tiku_trk_deskbar_set_dock(app->deskbar, TIKU_TRK_DB_BOTTOM);
+    whole_frame(app);
+    bar = tiku_trk_deskbar_frame(app->deskbar);
+    pill = desktop_theme_pill_rect(app);
+    check(bar.w > bar.h && pill.x == corner.x &&
+          pill.y + pill.h == bar.y - 10,
+          "a Deskbar along the bottom lifts it ten pixels above the bar");
+    tiku_trk_deskbar_set_autohide(app->deskbar, 1);
+    check(!tiku_trk_deskbar_shown(app->deskbar) &&
+          rect_is(desktop_theme_pill_rect(app), corner),
+          "a hidden Deskbar leaves it in the corner");
+    tiku_trk_deskbar_set_autohide(app->deskbar, 0);
+    check(tiku_trk_deskbar_shown(app->deskbar) &&
+          rect_is(desktop_theme_pill_rect(app), pill),
+          "the bar shown again lifts it");
+
+    /* At rest: plain, the knob at the theme's place, the theme's name. */
+    for (int t = 0; t < 3; t++) {
+        desktop_apply_theme_now(app, t);
+        whole_frame(app);
+        label[t] = theme_label(app, pill, TIKU_C_TEXT);
+        check(pill_body(app, pill, 0) &&
+              theme_knob(app, pill, place[t], TIKU_C_SELTEXT),
+              t == 0 ? "in Light the pill is plain with its knob at the left"
+            : t == 1 ? "in Dark the knob is at the right"
+                     : "in Monochrome the knob is in the middle");
+        /* The track's ground beside the knob: the selection colour in
+         * Dark, the panel's in the others. */
+        accent = tiku_theme_achromatic() ? tiku_grey(TIKU_C_SELECT)
+                                         : TIKU_C_SELECT;
+        check(px_is(app, pill.x + 9 + (t == 1 ? 6 : 27), pill.y + 14,
+                    accent) == (t == 1),
+              t == 1 ? "in Dark the track is in the selection colour"
+                     : "out of Dark the track is not");
+    }
+    check(label[0] != 0 && label[1] != 0 && label[2] != 0 &&
+          label[0] != label[1] && label[1] != label[2] &&
+          label[0] != label[2],
+          "the label differs with each theme");
+    desktop_apply_theme_now(app, 0);
+
+    /* Held: lit, the knob where it was, no theme change. */
+    theme_save_calls = 0;
+    pill_pointer(app, &lp, pill, 1);
+    whole_frame(app);
+    check(app->theme_pill_pressed == 1 && pill_body(app, pill, 1) &&
+          theme_knob(app, pill, 0, TIKU_C_SELTEXT) &&
+          app->widget_pill_lit == DESK_PILL_NONE,
+          "the theme pill is lit while it is held");
+    ev = (tiku_event_t){ .type = TIKU_EVENT_POINTER_MOVE,
+                         .x = pill.x - 60, .y = pill.y - 60,
+                         .time_us = 3010 };
+    desktop_pointer_move(app, &ev, &lp);
+    whole_frame(app);
+    check(app->theme_pill_pressed == 0 && pill_body(app, pill, 0),
+          "moving off the pill puts it out");
+    ev.type = TIKU_EVENT_POINTER_UP;
+    ev.button = 1;
+    desktop_pointer_up(app, &ev, &lp);
+    check(theme_save_calls == 0 && app->theme_mode == 0 &&
+          app->widget_pill_lit == DESK_PILL_NONE,
+          "a release off the pill leaves the theme as it is");
+    pill_pointer(app, &lp, tiku_inset(pill, 0), 1);
+    ev = (tiku_event_t){ .type = TIKU_EVENT_POINTER_UP, .button = 1,
+                         .x = pill.x - 7, .y = pill.y + 14, .time_us = 3020 };
+    desktop_pointer_up(app, &ev, &lp);
+    check(theme_save_calls == 0 && app->theme_pill_pressed == 0,
+          "nor does one seven pixels left of it");
+    {
+        tiku_rect_t damage;
+
+        allow_theme_change = 1;
+        ev = (tiku_event_t){ .type = TIKU_EVENT_POINTER_UP, .button = 1,
+                             .x = pill.x + 4, .y = pill.y + 4,
+                             .time_us = 3025 };
+        check(app->theme_pill_responder.release(app, &ev, &damage) == 0 &&
+              theme_save_calls == 0 && app->theme_mode == 0 &&
+              tiku_trk_damage_is_none(damage),
+              "a release on a pill that was not held changes nothing");
+        allow_theme_change = 0;
+    }
+
+    /* A release on it: the frame on the surface is the one drawn before
+     * the theme changed, with the pill lit and its knob at Dark. */
+    accent = tiku_theme_achromatic() ? tiku_grey(TIKU_C_SELECT) : TIKU_C_SELECT;
+    seltext = TIKU_C_SELTEXT;
+    tiku_fill(full, (tiku_rect_t){ 0, 0, full->w, full->h }, backdrop);
+    partial = app->partial_frames;
+    app->widget_pill_lit_until = 1;
+    allow_theme_change = 1;
+    pill_pointer(app, &lp, pill, 1);
+    ev = (tiku_event_t){ .type = TIKU_EVENT_POINTER_UP, .button = 1,
+                         .x = pill.x - 6, .y = pill.y + 14, .time_us = 3030 };
+    desktop_pointer_up(app, &ev, &lp);
+    allow_theme_change = 0;
+    check(theme_save_calls == 1 && app->theme_mode == 1 &&
+          app->theme_target < 0,
+          "a release within six pixels of the pill steps Light to Dark");
+    check(px_is(app, pill.x + 4, pill.y + pill.h / 2, accent) &&
+          theme_knob(app, pill, 2, seltext),
+          "the pill was drawn lit with its knob at Dark before the change");
+    check(app->partial_frames == partial + 1 && app->frame_partial &&
+          app->frame_damage.x <= pill.x - 4 &&
+          app->frame_damage.y <= pill.y - 4 &&
+          app->frame_damage.x + app->frame_damage.w >= pill.x + pill.w + 4 &&
+          app->frame_damage.y + app->frame_damage.h >= pill.y + pill.h + 4 &&
+          px_is(app, 5, 5, backdrop) &&
+          px_is(app, 5, pill.y + pill.h / 2, backdrop),
+          "in one frame bounded to the pill and the notice");
+    check(app->widget_pill_lit == DESK_PILL_THEME &&
+          app->widget_pill_lit_until > 1 &&
+          app->widget_pill_lit_until <= tiku_trk_now() + DESK_PILL_LIT_US,
+          "that frame was presented and started the pill's time");
+    whole_frame(app);
+    check(pill_body(app, pill, 1) && theme_knob(app, pill, 2, TIKU_C_SELTEXT),
+          "the pill is lit in the frame that shows the Dark theme");
+    until = app->widget_pill_lit_until;
+    check(pill_ticked(app, until - 1, pill) == -1 &&
+          app->widget_pill_lit == DESK_PILL_THEME,
+          "the pill stays lit until its time");
+    check(pill_ticked(app, until, pill) == 1 &&
+          app->widget_pill_lit == DESK_PILL_NONE,
+          "at its time the theme pill goes out and damages its place");
+    whole_frame(app);
+    check(pill_body(app, pill, 0) && theme_knob(app, pill, 2, TIKU_C_SELTEXT),
+          "the theme pill at rest in Dark is plain with its knob at the right");
+
+    /* Dark to Monochrome to Light. */
+    allow_theme_change = 1;
+    pill_pointer(app, &lp, pill, 1);
+    pill_pointer(app, &lp, pill, 0);
+    check(theme_save_calls == 2 && app->theme_mode == 2,
+          "the next release steps Dark to Monochrome");
+    pill_pointer(app, &lp, pill, 1);
+    pill_pointer(app, &lp, pill, 0);
+    allow_theme_change = 0;
+    check(theme_save_calls == 3 && app->theme_mode == 0,
+          "and the next Monochrome to Light");
+    (void)pill_ticked(app, INT64_MAX, pill);
+
+    /* A theme asked for and not yet applied: the pill shows it, and a
+     * release starts no second change. */
+    app->theme_target = 1;
+    whole_frame(app);
+    check(app->theme_mode == 0 && theme_knob(app, pill, 2, TIKU_C_SELTEXT),
+          "the pill shows the theme asked for while it is applied");
+    pill_pointer(app, &lp, pill, 1);
+    pill_pointer(app, &lp, pill, 0);
+    check(theme_save_calls == 3 && app->theme_target == 1 &&
+          app->widget_pill_lit == DESK_PILL_NONE,
+          "a release during a theme change starts no other");
+    app->theme_target = -1;
+
+    /* Not the pill's: the secondary button, a press while the Deskbar's
+     * menu shows, a press while an alert is open. */
+    ev = (tiku_event_t){ .type = TIKU_EVENT_POINTER_DOWN, .button = 3,
+                         .x = pill.x + pill.w / 2, .y = pill.y + pill.h / 2,
+                         .time_us = 3040 };
+    {
+        tiku_rect_t damage;
+
+        check(app->theme_pill_responder.press(app, &ev, &damage) == 0 &&
+              app->theme_pill_pressed == 0 && tiku_trk_damage_is_none(damage),
+              "the secondary button does not hold the pill");
+    }
+    check(app->theme_pill_responder.hit(app, pill.x + 4, pill.y + 4) == 1,
+          "the pill takes a press on it");
+    tiku_trk_deskbar_open_menu(app->deskbar);
+    check(tiku_trk_deskbar_menu_open(app->deskbar) &&
+          app->theme_pill_responder.hit(app, pill.x + 4, pill.y + 4) == 0,
+          "not while the Deskbar's menu shows");
+    tiku_trk_deskbar_close_menu(app->deskbar);
+    alert_model(app)->open = 1;
+    check(app->theme_pill_responder.hit(app, pill.x + 4, pill.y + 4) == 0,
+          "nor while an alert is open");
+    allow_theme_change = 1;
+    check(desktop_step_theme(app) == 0 && theme_save_calls == 3 &&
+          app->theme_mode == 0 && app->theme_target < 0,
+          "the theme does not step while an alert is open");
+    allow_theme_change = 0;
+    alert_model(app)->open = 0;
+    {
+        tiku_menu_t menu;
+
+        memset(&menu, 0, sizeof menu);
+        app->popup = &menu;
+        check(app->theme_pill_responder.hit(app, pill.x + 4, pill.y + 4) == 0,
+              "nor while a menu shows");
+        app->popup = NULL;
+    }
+
+    /* Widgets mode: the corner, whatever the Deskbar's dock, and the
+     * theme steps there too. */
+    desktop_set_widget_mode(app, 1);
+    whole_frame(app);
+    check(rect_is(desktop_theme_pill_rect(app), corner),
+          "in Widgets mode the pill is in the corner");
+    back = desktop_widget_return_rect(app);
+    snap = desktop_widget_snap_rect(app);
+    check(pill_body(app, corner, 0) &&
+          theme_knob(app, corner, 0, TIKU_C_SELTEXT) &&
+          snap.x + snap.w < corner.x,
+          "drawn there, clear of the Desktop and Snap pills");
+    tiku_trk_deskbar_open_menu(app->deskbar);
+    check(app->theme_pill_responder.hit(app, corner.x + 4, corner.y + 4) == 1,
+          "the Deskbar's menu, out of sight in Widgets mode, does not stop it");
+    tiku_trk_deskbar_close_menu(app->deskbar);
+    allow_theme_change = 1;
+    pill_pointer(app, &lp, corner, 1);
+    pill_pointer(app, &lp, corner, 0);
+    allow_theme_change = 0;
+    check(theme_save_calls == 4 && app->theme_mode == 1 &&
+          app->widget_mode == 1,
+          "a release on it steps the theme and stays in Widgets mode");
+    whole_frame(app);
+    check(pill_body(app, corner, 1) && pill_body(app, back, 0) &&
+          pill_body(app, snap, 0),
+          "the theme pill alone is lit");
+    until = app->widget_pill_lit_until;
+    check(pill_ticked(app, until, corner) == 1 &&
+          app->widget_pill_lit == DESK_PILL_NONE,
+          "and goes out at its time, damaging the corner");
+    desktop_set_widget_mode(app, 0);
+    desktop_apply_theme_now(app, 0);
+    tiku_trk_deskbar_set_dock(app->deskbar, saved_dock);
+    whole_frame(app);
     app->lens.used = saved_lens;
 }
 
@@ -1634,6 +1991,64 @@ widget_magnetic_drag_snap(desktop_t *app)
           dragged->frame.y == 300,
           "a release beside the Deskbar snaps a margin left of the bar");
 
+    /* Over the theme pill's columns a widget's bottom has a place above
+     * the pills' band, as it has over the Widgets pill's. */
+    ev = (tiku_event_t){
+        .type = TIKU_EVENT_POINTER_DOWN, .button = 1,
+        .x = dragged->frame.x + 80, .y = dragged->frame.y + 80
+    };
+    (void)windows_press(app, &ev, &dmg);
+    ev = (tiku_event_t){
+        .type = TIKU_EVENT_POINTER_MOVE, .x = 800 + 80, .y = 495 + 80
+    };
+    (void)windows_move(app, &ev, &dmg);
+    ev.type = TIKU_EVENT_POINTER_UP;
+    ev.button = 1;
+    (void)windows_release(app, &ev, &dmg);
+    check(desktop_theme_pill_rect(app).x == app->surf->w - 12 -
+                                             desktop_theme_pill_rect(app).w &&
+          800 + 180 > desktop_theme_pill_rect(app).x - 12 &&
+          dragged->frame.x == 800 &&
+          dragged->frame.y == app->surf->h - 48 - 140,
+          "a release over the theme pill's columns snaps above the pills");
+    ev = (tiku_event_t){
+        .type = TIKU_EVENT_POINTER_DOWN, .button = 1,
+        .x = dragged->frame.x + 80, .y = dragged->frame.y + 80
+    };
+    (void)windows_press(app, &ev, &dmg);
+    ev = (tiku_event_t){
+        .type = TIKU_EVENT_POINTER_MOVE, .x = 500 + 80, .y = 495 + 80
+    };
+    (void)windows_move(app, &ev, &dmg);
+    ev.type = TIKU_EVENT_POINTER_UP;
+    ev.button = 1;
+    (void)windows_release(app, &ev, &dmg);
+    check(dragged->frame.x == 500 && dragged->frame.y == 495,
+          "between the pills it stays where it is let go");
+    /* The columns begin twelve pixels left of the pill. */
+    for (int step = 0; step < 2; step++) {
+        int nx = desktop_theme_pill_rect(app).x - 12 - 180 + step;
+
+        (void)desktop_window_resource_perform(app, dragged,
+                                              TIKU_TRK_WINDOW_MOVE, 500, 300);
+        ev = (tiku_event_t){
+            .type = TIKU_EVENT_POINTER_DOWN, .button = 1,
+            .x = dragged->frame.x + 80, .y = dragged->frame.y + 80
+        };
+        (void)windows_press(app, &ev, &dmg);
+        ev = (tiku_event_t){
+            .type = TIKU_EVENT_POINTER_MOVE, .x = nx + 80, .y = 495 + 80
+        };
+        (void)windows_move(app, &ev, &dmg);
+        ev.type = TIKU_EVENT_POINTER_UP;
+        ev.button = 1;
+        (void)windows_release(app, &ev, &dmg);
+        check(dragged->frame.x == nx &&
+              dragged->frame.y == (step ? app->surf->h - 48 - 140 : 495),
+              step ? "one pixel further right it snaps above the pills"
+                   : "a widget ending twelve pixels left of the pill stays");
+    }
+
     /* Regular non-widget windows do not magnetically snap during tab drag. */
     normal = tiku_workspace_open(app->desk, "Regular",
                                  (tiku_rect_t){ 350, 120, 180, 140 },
@@ -1773,6 +2188,7 @@ main(void)
         widget_pills_light(app, i);
     }
     desktop_apply_theme_now(app, 0);
+    theme_pill(app);
     widget_body_drag_bounded(app);
     embed_scroll_damage_bounded(app);
     widget_cache_and_focus_bounded(app);

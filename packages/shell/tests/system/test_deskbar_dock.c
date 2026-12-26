@@ -83,75 +83,34 @@ main(void)
         (void)unlink(path);
     }
 
-    printf("the theme switch on the tray (DEV-002)\n");
+    printf("the tray's status row begins with the tray icons (DEV-002)\n");
     {
-        tiku_trk_db_pick_t pick;
-        tiku_rect_t sw;
-        uint32_t track_light, track_dark;
+        tiku_rect_t ti;
+        int none = tiku_trk_deskbar_trayicons(db, 0, NULL);
 
         tiku_trk_deskbar_set_dock(db, TIKU_TRK_DB_RIGHT_EXPANDED);
+        (void)tiku_trk_deskbar_trayicon_set(db, 1, "t", "application", "",
+                                            "a tip");
         tiku_trk_deskbar_draw(db, s);
-        sw = tiku_trk_deskbar_switch_rect(db);
         f = tiku_trk_deskbar_frame(db);
-        check(sw.w > 0 && sw.x >= f.x && sw.x + sw.w <= f.x + f.w &&
-              sw.y >= f.y && sw.y + sw.h <= f.y + f.h, "DEV-002",
-              "the switch sits inside the expanded dock's frame");
-        track_light = s->px[(sw.y + sw.h / 2) * s->w + (sw.x + sw.w - 3)];
-        tiku_trk_deskbar_set_theme(db, 1);
+        ti = tiku_trk_deskbar_trayicon_rect(db, 0);
+        check(none == 0 && ti.w > 0 && ti.x == f.x + 8, "DEV-002",
+              "down the right edge the first tray icon is at the tray "
+              "well's left, eight pixels in from the frame");
+        tiku_trk_deskbar_set_dock(db, TIKU_TRK_DB_LEFT_EXPANDED);
         tiku_trk_deskbar_draw(db, s);
-        track_dark = s->px[(sw.y + sw.h / 2) * s->w + (sw.x + 3)];
-        check(track_light != track_dark ||
-              s->px[(sw.y + sw.h / 2) * s->w + (sw.x + sw.w - 3)] !=
-              track_light, "DEV-002",
-              "moving the switch moves the knob: the two ends of the "
-              "track do not paint the same before and after");
-        /*
-         * Three seats, so the middle one has to be somewhere the other
-         * two are not.  Read at the exact centre of the track: the knob
-         * covers it only when the switch is in the middle.
-         */
-        {
-            int mid = (sw.y + sw.h / 2) * s->w + (sw.x + sw.w / 2);
-            tiku_rgb_t centre_dark = s->px[mid];
-            tiku_rgb_t centre_mono, centre_light;
-
-            tiku_trk_deskbar_set_theme(db, 2);
-            tiku_trk_deskbar_draw(db, s);
-            centre_mono = s->px[mid];
-            tiku_trk_deskbar_set_theme(db, 0);
-            tiku_trk_deskbar_draw(db, s);
-            centre_light = s->px[mid];
-            check(centre_mono != centre_dark && centre_mono != centre_light,
-                  "DEV-002",
-                  "and the third seat is the middle of the track, which "
-                  "neither end paints the same way");
-        }
-        tiku_trk_deskbar_set_theme(db, 0);
-        check(tiku_trk_deskbar_click(db, sw.x + sw.w / 2,
-                                     sw.y + sw.h / 2, 0u, 1, 1, &pick) &&
-              pick.what == TIKU_TRK_DB_TOGGLE_DARK, "DEV-002",
-              "a click on the switch asks the shell to flip the theme");
-        tiku_trk_deskbar_set_dock(db, TIKU_TRK_DB_RIGHT_MINI);
-        tiku_trk_deskbar_draw(db, s);
-        sw = tiku_trk_deskbar_switch_rect(db);
-        check(tiku_trk_deskbar_click(db, sw.x + sw.w / 2,
-                                     sw.y + sw.h / 2, 0u, 1, 1, &pick) &&
-              pick.what == TIKU_TRK_DB_TOGGLE_DARK, "DEV-002",
-              "the collapsed dock keeps the switch in reach");
-        tiku_trk_deskbar_set_dock(db, TIKU_TRK_DB_TOP);
-        tiku_trk_deskbar_draw(db, s);
-        sw = tiku_trk_deskbar_switch_rect(db);
-        check(tiku_trk_deskbar_click(db, sw.x + sw.w / 2,
-                                     sw.y + sw.h / 2, 0u, 1, 1, &pick) &&
-              pick.what == TIKU_TRK_DB_TOGGLE_DARK, "DEV-002",
-              "so does the strip along the top of the screen");
+        f = tiku_trk_deskbar_frame(db);
+        ti = tiku_trk_deskbar_trayicon_rect(db, 0);
+        check(ti.w > 0 && ti.x == f.x + 17, "DEV-002",
+              "down the left edge it follows the drag grip");
+        (void)tiku_trk_deskbar_trayicon_remove(db, 1, "t");
         tiku_trk_deskbar_set_dock(db, TIKU_TRK_DB_RIGHT_EXPANDED);
     }
 
     printf("the global bar owns the top of the screen (DEV-003)\n");
     {
         tiku_trk_db_pick_t pick;
-        tiku_rect_t sw;
+        tiku_rect_t grip;
 
         tiku_trk_deskbar_set_dock(db, TIKU_TRK_DB_RIGHT_EXPANDED);
         tiku_trk_deskbar_set_top_inset(db, 20);
@@ -165,11 +124,12 @@ main(void)
               tiku_trk_deskbar_menu_open(db), "DEV-003",
               "and the leaf answers at its shifted place");
         tiku_trk_deskbar_close_menu(db);
-        sw = tiku_trk_deskbar_switch_rect(db);
-        check(tiku_trk_deskbar_click(db, sw.x + sw.w / 2,
-                                     sw.y + sw.h / 2, 0u, 1, 1, &pick) &&
-              pick.what == TIKU_TRK_DB_TOGGLE_DARK, "DEV-003",
-              "the theme switch followed the frame down with it");
+        grip = tiku_trk_deskbar_grip_rect(db);
+        check(tiku_trk_deskbar_click(db, grip.x - 16, grip.y + 12, 0u, 1, 1,
+                                     &pick) &&
+              tiku_trk_deskbar_calendar_open(db), "DEV-003",
+              "the clock followed the frame down with it");
+        tiku_trk_deskbar_close_calendar(db);
         tiku_trk_deskbar_set_dock(db, TIKU_TRK_DB_TOP);
         tiku_trk_deskbar_draw(db, s);
         f = tiku_trk_deskbar_frame(db);
@@ -285,11 +245,10 @@ main(void)
     tiku_trk_deskbar_draw(db, s);
     f = tiku_trk_deskbar_frame(db);
     {
-        tiku_rect_t sw = tiku_trk_deskbar_switch_rect(db);
         tiku_rect_t grip = tiku_trk_deskbar_grip_rect(db);
         int cal_y = grip.y;
 
-        check(tiku_trk_deskbar_click(db, grip.x - 16, sw.y + sw.h / 2,
+        check(tiku_trk_deskbar_click(db, grip.x - 16, grip.y + 12,
                                      0, 1, 1, &(tiku_trk_db_pick_t){0}) == 1 &&
               tiku_trk_deskbar_calendar_open(db), "DB-046",
               "clicking the clock opens a calendar popup");
@@ -791,9 +750,7 @@ main(void)
               "eight on a narrow screen shrink to the minimum and even "
               "that will not fit: the ends grow arrows");
         {
-            /* 36 px wider than the strip alone: its far end belongs to
-             * the theme switch, and the breathing room this row measures
-             * excludes it. */
+            /* A screen between the narrow one and the wide one. */
             tiku_surface_t *mid = tiku_surface_new(836, 150,
                                               TIKU_C_BACKDROP);
 
@@ -816,7 +773,7 @@ main(void)
                   "rows do");
         }
         {
-            tiku_rect_t hf, ti, sw;
+            tiku_rect_t hf, ti, grip;
 
             tiku_trk_deskbar_settings_default(&quiet);  /* the clock on */
             tiku_trk_deskbar_apply_settings(db, &quiet);
@@ -825,11 +782,11 @@ main(void)
             tiku_trk_deskbar_draw(db, s);
             hf = tiku_trk_deskbar_frame(db);
             ti = tiku_trk_deskbar_trayicon_rect(db, 0);
-            sw = tiku_trk_deskbar_switch_rect(db);
+            grip = tiku_trk_deskbar_grip_rect(db);
             check(ti.w > 0 && ti.y >= hf.y && ti.y + ti.h <= hf.y + hf.h &&
-                  ti.x + ti.w < sw.x, "DB-033",
+                  ti.x + ti.w < grip.x, "DB-033",
                   "along an edge an application's tray icon sits in the "
-                  "strip, before the clock and the switch");
+                  "strip, before the drag grip");
             (void)tiku_trk_deskbar_trayicon_remove(db, 1, "t");
         }
         tiku_trk_deskbar_set_dock(db, TIKU_TRK_DB_RIGHT_EXPANDED);
@@ -1016,15 +973,14 @@ main(void)
         tiku_surface_t *low = tiku_surface_new(400, 170,
                                               TIKU_C_BACKDROP);
         tiku_trk_db_pick_t pick;
-        tiku_rect_t lf, sw, grip;
+        tiku_rect_t lf, grip;
         int old_month, month;
 
         tiku_trk_deskbar_draw(db, low);
         lf = tiku_trk_deskbar_frame(db);
-        sw = tiku_trk_deskbar_switch_rect(db);
         grip = tiku_trk_deskbar_grip_rect(db);
         memset(&pick, 0, sizeof pick);
-        (void)tiku_trk_deskbar_click(db, grip.x - 16, sw.y + sw.h / 2,
+        (void)tiku_trk_deskbar_click(db, grip.x - 16, grip.y + 12,
                                      0u, 1, 1, &pick);
         check(tiku_trk_deskbar_calendar_open(db), "DB-070",
               "the clock still opens the calendar on a short screen");

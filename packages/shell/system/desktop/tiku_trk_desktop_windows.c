@@ -72,10 +72,11 @@ wsnap_consider(wsnap_best_t *best, int raw, int cand, int size, int limit,
     }
 }
 
-/** @brief Compute the desktop work-area margins and lower-left pill right edge. */
+/** @brief Compute the desktop work-area margins, the right edge of the
+ *         lower-left pills and the left edge of the theme pill. */
 static void
 wsnap_work_area(desktop_t *app, int *x0, int *y0, int *x1, int *y1,
-                int *pill_right)
+                int *pill_right, int *pill_left)
 {
     int sw = app->surf->w;
     int sh = app->surf->h;
@@ -84,6 +85,7 @@ wsnap_work_area(desktop_t *app, int *x0, int *y0, int *x1, int *y1,
     *y0 = DESKTOP_WIDGET_SNAP_MARGIN;
     *x1 = sw - DESKTOP_WIDGET_SNAP_MARGIN;
     *y1 = sh - DESKTOP_WIDGET_SNAP_MARGIN;
+    *pill_left = desktop_theme_pill_rect(app).x;
     if (!app->widget_mode) {
         tiku_rect_t pr = desktop_widget_enter_rect(app);
 
@@ -156,11 +158,11 @@ widget_drop_target(desktop_t *app, tiku_window_t *w, tiku_rect_t *marks)
 {
     wsnap_best_t bx = {0}, by = {0};
     tiku_rect_t frame = w->frame;
-    int x0, y0, x1, y1, pill_right, nx, i, n;
+    int x0, y0, x1, y1, pill_right, pill_left, nx, i, n;
     int sw = app->surf->w, sh = app->surf->h;
     int fw = frame.w, fh = frame.h, tab_h = tiku_window_tab_h();
 
-    wsnap_work_area(app, &x0, &y0, &x1, &y1, &pill_right);
+    wsnap_work_area(app, &x0, &y0, &x1, &y1, &pill_right, &pill_left);
 
     wsnap_consider(&bx, frame.x, x0, fw, sw, 0, tab_h, 2, x0);
     wsnap_consider(&bx, frame.x, x1 - fw, fw, sw, 0, tab_h, 2, x1 - 1);
@@ -198,7 +200,8 @@ widget_drop_target(desktop_t *app, tiku_window_t *w, tiku_rect_t *marks)
     wsnap_consider(&by, frame.y, y0, fh, sh, 1, tab_h, 2,
                    w->plain ? y0 : (y0 + tab_h - 1));
     wsnap_consider(&by, frame.y, y1 - fh, fh, sh, 1, tab_h, 2, y1 - 1);
-    if (nx < pill_right + DESKTOP_WIDGET_SNAP_GAP) {
+    if (nx < pill_right + DESKTOP_WIDGET_SNAP_GAP ||
+        nx + fw > pill_left - DESKTOP_WIDGET_SNAP_GAP) {
         int pill_y1 = sh - DESKTOP_WIDGET_SNAP_PILL_BOTTOM;
 
         if (pill_y1 < y1 && pill_y1 >= y0 + fh) {

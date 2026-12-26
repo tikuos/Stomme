@@ -1229,7 +1229,6 @@ tiku_trk_deskbar_draw(tiku_trk_deskbar_t *db, tiku_surface_t *s)
 
     db_draw_leaf(db, s, fb, dark, &leaf);
     db_draw_tray(db, s, f, &y);
-    db_draw_switch(db, s);
     db_draw_clock(db, s, f, &y);
 
     db_draw_mini(db, s, f);
@@ -1695,8 +1694,7 @@ db_well_clock_text(const tiku_trk_deskbar_settings_t *settings, time_t now,
 }
 
 /**
- * @brief The clock: right-aligned inside the recessed tray well beside the
- *        theme toggle (side docks) or after the switch (horizontal docks).
+ * @brief The clock: right-aligned inside the recessed tray well.
  */
 void
 db_draw_clock(tiku_trk_deskbar_t *db, tiku_surface_t *s, const tiku_font_t *f,

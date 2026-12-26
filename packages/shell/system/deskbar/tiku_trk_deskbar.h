@@ -212,8 +212,7 @@ const tiku_trk_db_item_t *tiku_trk_deskbar_leaf_item(
 int tiku_trk_deskbar_vertical(tiku_trk_db_dock_t d);
 
 /** @brief Whether @p d is a collapsed mode: the leaf, one button that opens
- *         the running-apps menu, and the tray with the switch and the
- *         clock. */
+ *         the running-apps menu, and the tray with the clock. */
 int tiku_trk_deskbar_mini(tiku_trk_db_dock_t d);
 
 /**
@@ -432,7 +431,6 @@ typedef enum {
     TIKU_TRK_DB_LAUNCH_TEAM,      /* middle-click: a new instance   */
     TIKU_TRK_DB_KILL_TEAM,        /* kill it (DB-020)               */
     TIKU_TRK_DB_QUIT_TEAM,        /* ask it to quit (DB-028)        */
-    TIKU_TRK_DB_TOGGLE_DARK,      /* the tray's theme switch        */
     TIKU_TRK_DB_LAUNCH_APP,       /* `path` is the program to start */
     TIKU_TRK_DB_HELP,             /* the desktop's help pages       */
     TIKU_TRK_DB_TOGGLE_REPLICANTS, /* the bar flips it; the shell saves */
@@ -780,7 +778,7 @@ int tiku_trk_deskbar_hit(const tiku_trk_deskbar_t *db, int x, int y);
 
 /**
  * @brief Handle a click: an open popup takes it first, then the tray
- *        icons, the leaf, the theme switch, the scroll arrows, the
+ *        icons, the leaf, the scroll arrows, the
  *        application list and the clock.
  *
  * @param mods    TIKU_TRK_MOD_* held: on a window row, Cmd minimises the
@@ -892,12 +890,8 @@ void tiku_trk_deskbar_open_menu(tiku_trk_deskbar_t *db);
 void tiku_trk_deskbar_close_menu(tiku_trk_deskbar_t *db);
 
 /**
- * @brief Tell the bar which theme is in effect, for the tray's
- *        three-position switch.
- *
- * The bar only draws the state; moving the switch is a pick
- * (TIKU_TRK_DB_TOGGLE_DARK) that the shell answers by stepping the
- * DarkMode setting to its next value.
+ * @brief Tell the bar which theme is in effect: under the dark theme the
+ *        leaf's mark is drawn shaded.
  *
  * @param which 0 light, 1 dark, 2 without hue.  Anything else reads as 0.
  */
@@ -958,9 +952,6 @@ void tiku_trk_deskbar_remove_apps(tiku_trk_deskbar_t *db, const char *prefix);
 
 /** @brief The button that opens the TikuOS menu, in screen coordinates. */
 tiku_rect_t tiku_trk_deskbar_leaf_button_rect(const tiku_trk_deskbar_t *db);
-
-/** @brief Where the theme switch sits, as last laid out. */
-tiku_rect_t tiku_trk_deskbar_switch_rect(const tiku_trk_deskbar_t *db);
 
 /** @brief Where the Deskbar's dotted drag grip sits, as last laid out. */
 tiku_rect_t tiku_trk_deskbar_grip_rect(const tiku_trk_deskbar_t *db);

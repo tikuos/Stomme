@@ -442,15 +442,6 @@ deskbar_pick_system(desktop_t *app, tiku_trk_db_pick_t *pick)
         }
         break;
     }
-    case TIKU_TRK_DB_TOGGLE_DARK:
-        if (app->theme_target < 0 && !alert_model(app)->open) {
-            int mode = tiku_trk_prefs_get(prefs_model(app), "DarkMode");
-            int next = (mode >= 0 && mode < 2) ? mode + 1 : 0;
-
-            desktop_preview_theme(app, next);
-            desktop_save_theme(app);
-        }
-        break;
     case TIKU_TRK_DB_TOGGLE_REPLICANTS:
         /* The bar has already flipped it; the setting is saved with the
          * rest of the Deskbar's. */

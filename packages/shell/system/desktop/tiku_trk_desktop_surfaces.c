@@ -818,7 +818,78 @@ widget_snap_release(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
     return 1;
 }
 
-/** @brief The turn's clock for the three pills: a lit one goes out. */
+/** @brief Whether (@p x, @p y) lands on the expanded touch target of the theme pill. */
+static int
+theme_pill_in(const desktop_t *app, int x, int y)
+{
+    tiku_rect_t r = tiku_inset(desktop_theme_pill_rect(app), -6);
+
+    return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+}
+
+static int
+theme_pill_hit(void *self, int x, int y)
+{
+    desktop_t *app = self;
+
+    if (app->popup != NULL || alert_model(app)->open ||
+        (!app->widget_mode && app->deskbar != NULL &&
+         tiku_trk_deskbar_menu_open(app->deskbar))) {
+        return 0;
+    }
+    return theme_pill_in(app, x, y);
+}
+
+static int
+theme_pill_press(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
+{
+    desktop_t *app = self;
+
+    *damage = tiku_trk_damage_none();
+    if (ev->button != 1u) {
+        return 0;
+    }
+    app->theme_pill_pressed = 1;
+    *damage = tiku_inset(desktop_theme_pill_rect(app), -4);
+    return 1;
+}
+
+static int
+theme_pill_move(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
+{
+    desktop_t *app = self;
+
+    *damage = tiku_trk_damage_none();
+    if (!app->theme_pill_pressed) {
+        return 0;
+    }
+    if (!theme_pill_in(app, ev->x, ev->y)) {
+        app->theme_pill_pressed = 0;
+        *damage = tiku_inset(desktop_theme_pill_rect(app), -4);
+    }
+    return 1;
+}
+
+static int
+theme_pill_release(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
+{
+    desktop_t *app = self;
+    int was_pressed = app->theme_pill_pressed;
+
+    *damage = tiku_trk_damage_none();
+    app->theme_pill_pressed = 0;
+    if (!was_pressed) {
+        return 0;
+    }
+    if (theme_pill_in(app, ev->x, ev->y) && desktop_step_theme(app)) {
+        *damage = tiku_trk_damage_all();
+    } else {
+        *damage = tiku_inset(desktop_theme_pill_rect(app), -4);
+    }
+    return 1;
+}
+
+/** @brief The turn's clock for the pills: a lit one goes out. */
 static int
 widget_pill_tick(void *self, int64_t now, tiku_rect_t *damage)
 {
@@ -874,6 +945,21 @@ desktop_arrange_widgets(desktop_t *app)
     }
     tiku_workspace_cache_forget(app->desk, NULL);
     desktop_damage_all(app);
+}
+
+int
+desktop_step_theme(desktop_t *app)
+{
+    int mode, next;
+
+    if (app == NULL || app->theme_target >= 0 || alert_model(app)->open) {
+        return 0;
+    }
+    mode = tiku_trk_prefs_get(prefs_model(app), "DarkMode");
+    next = (mode >= 0 && mode < 2) ? mode + 1 : 0;
+    desktop_preview_theme(app, next);
+    desktop_save_theme(app);
+    return 1;
 }
 
 void
@@ -1078,6 +1164,11 @@ desktop_responders_attach(desktop_t *app)
         .press = widget_snap_press, .move = widget_snap_move,
         .release = widget_snap_release
     };
+    app->theme_pill_responder = (tiku_trk_responder_t){
+        .name = "theme-pill", .self = app, .hit = theme_pill_hit,
+        .press = theme_pill_press, .move = theme_pill_move,
+        .release = theme_pill_release
+    };
     app->gbar_responder = (tiku_trk_responder_t){
 #if TIKU_SHELL_BOARD_SERVICES
 
@@ -1118,6 +1209,8 @@ desktop_responders_attach(desktop_t *app)
                                    &app->widget_return_responder);
     (void)tiku_trk_responders_push(&app->responders,
                                    &app->widget_snap_responder);
+    (void)tiku_trk_responders_push(&app->responders,
+                                   &app->theme_pill_responder);
     (void)tiku_trk_responders_push(&app->responders, &app->gbar_responder);
     desktop_infowin_attach(app);
     desktop_help_attach(app);

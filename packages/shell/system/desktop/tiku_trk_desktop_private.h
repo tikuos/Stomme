@@ -162,11 +162,12 @@
 #define TIKU_SHELL_DAMAGE_CHECK 0
 #endif
 #define DESK_W TIKU_SHELL_SCREEN_W
-/** The pills of Widgets mode that a release lights: none, the Widgets or
- *  Desktop pill, the Snap pill. */
+/** The pills that a release lights: none, the Widgets or Desktop pill,
+ *  the Snap pill, the theme pill. */
 #define DESK_PILL_NONE 0
 #define DESK_PILL_MODE 1
 #define DESK_PILL_SNAP 2
+#define DESK_PILL_THEME 3
 /** How long a pill stays lit after the last full frame presented with it,
  *  in microseconds. */
 #define DESK_PILL_LIT_US 200000
@@ -751,6 +752,7 @@ typedef struct desktop {
     int                  widget_enter_pressed; /**< 1 while pointer is held on the lower-left Widgets pill */
     int                  widget_return_pressed; /**< 1 while pointer is held on the return pill */
     int                  widget_snap_pressed; /**< 1 while pointer is held on the snap pill */
+    int                  theme_pill_pressed; /**< 1 while pointer is held on the lower-right theme pill */
     int                  widget_pill_lit; /**< DESK_PILL_*: the pill drawn lit after its action */
     int                  widget_pill_flipped; /**< 1 while the mode pill is drawn with its switch at the mode asked for */
     int64_t              widget_pill_lit_until; /**< when the lit pill goes out; 0 until a frame has shown it lit */
@@ -952,6 +954,7 @@ typedef struct desktop {
     tiku_trk_responder_t  widget_enter_responder; /**< lower-left Widgets pill on desktop */
     tiku_trk_responder_t  widget_return_responder; /**< return pill in widget mode */
     tiku_trk_responder_t  widget_snap_responder; /**< snap pill in widget mode */
+    tiku_trk_responder_t  theme_pill_responder; /**< lower-right theme pill, in both modes */
     desktop_bar_t         bar;          /**< the Deskbar responder's state
                                          *   between events */
     tiku_trk_responder_t  info_hover_responder; /**< the field pop-up */
@@ -1497,8 +1500,15 @@ void desktop_focus_paint(desktop_t *app);
 void desktop_idle_work(desktop_t *app);
 void desktop_screenshot_tick(desktop_t *app);
 void draw_all(desktop_t *app);
-/** @brief Present the Deskbar switch and the destination theme before applying it. */
+/** @brief Present the theme pill at @p mode and the notice of the change before applying it. */
 void desktop_preview_theme(desktop_t *app, int mode);
+/**
+ * @brief Step the theme to the next of light, dark and monochrome: light
+ *        after monochrome.  Nothing while a theme change is under way or an
+ *        alert is open.
+ * @return 1 when a change began, else 0.
+ */
+int desktop_step_theme(desktop_t *app);
 /** @brief Submit the selection when the settings owner is ready and handle a failed save. */
 void desktop_save_theme(desktop_t *app);
 /** @brief Apply theme @p mode (0 light, 1 dark, 2 mono) immediately without modal alert. */
@@ -1532,6 +1542,15 @@ tiku_rect_t desktop_widget_return_rect(const desktop_t *app);
 tiku_rect_t desktop_widget_snap_rect(const desktop_t *app);
 /** @brief Paint the floating Desktop return and Snap pills in widgets-only mode. */
 void desktop_draw_widget_return(desktop_t *app);
+/**
+ * @brief The theme pill's rectangle: the lower-right corner of the screen,
+ *        above a shown Deskbar along the bottom edge and left of one down
+ *        the right edge that reaches its rows.  In Widgets mode, where no
+ *        Deskbar shows, the corner.
+ */
+tiku_rect_t desktop_theme_pill_rect(const desktop_t *app);
+/** @brief Paint the theme pill: a switch of three places and the theme's name. */
+void desktop_draw_theme_pill(desktop_t *app);
 /** @brief Paint alignment marks outside the moving widget. */
 void desktop_draw_widget_snap_guides(desktop_t *app);
 void set_backdrop_color(void *context, const tiku_trk_color_t *color);
