@@ -99,19 +99,24 @@ wsnap_work_area(desktop_t *app, int *x0, int *y0, int *x1, int *y1,
             tiku_rect_t bf = tiku_trk_deskbar_frame(app->deskbar);
 
             if (bf.w > 0 && bf.h > 0) {
-                if (bf.h > bf.w && bf.x > sw / 2) {
+                /* The bar's edge is its dock's: down a side with few
+                 * rows its frame is wider than tall. */
+                int side = tiku_trk_deskbar_vertical(
+                    tiku_trk_deskbar_dock(app->deskbar));
+
+                if (side && bf.x > sw / 2) {
                     if (bf.x - DESKTOP_WIDGET_SNAP_MARGIN < *x1) {
                         *x1 = bf.x - DESKTOP_WIDGET_SNAP_MARGIN;
                     }
-                } else if (bf.h > bf.w && bf.x <= sw / 2) {
+                } else if (side) {
                     if (bf.x + bf.w + DESKTOP_WIDGET_SNAP_MARGIN > *x0) {
                         *x0 = bf.x + bf.w + DESKTOP_WIDGET_SNAP_MARGIN;
                     }
-                } else if (bf.w >= bf.h && bf.y < sh / 2) {
+                } else if (bf.y < sh / 2) {
                     if (bf.y + bf.h + DESKTOP_WIDGET_SNAP_MARGIN > *y0) {
                         *y0 = bf.y + bf.h + DESKTOP_WIDGET_SNAP_MARGIN;
                     }
-                } else if (bf.w >= bf.h && bf.y >= sh / 2) {
+                } else {
                     if (bf.y - DESKTOP_WIDGET_SNAP_MARGIN < *y1) {
                         *y1 = bf.y - DESKTOP_WIDGET_SNAP_MARGIN;
                     }

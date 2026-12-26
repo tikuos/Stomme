@@ -1457,11 +1457,19 @@ widget_magnetic_drag_snap(desktop_t *app)
 {
     tiku_window_t *anchor, *dragged, *normal;
     test_wdrag_t drag_ctx = { .ws = app->desk };
-    tiku_rect_t dmg, before;
+    tiku_rect_t dmg, before, bar;
     tiku_event_t ev;
     int px, py, tab_h, follows;
 
     printf("Widget drag follows the pointer and snaps on release\n");
+    /* The Deskbar laid out where it is docked: down the right edge, and
+     * with no application row wider than tall. */
+    tiku_trk_deskbar_set_dock(app->deskbar, TIKU_TRK_DB_RIGHT_EXPANDED);
+    desktop_damage_all(app);
+    draw_all(app);
+    bar = tiku_trk_deskbar_frame(app->deskbar);
+    check(bar.w > bar.h && bar.x > app->surf->w / 2 && bar.y == 0,
+          "the Deskbar down the right edge is wider than tall");
     anchor = tiku_workspace_open(app->desk, "Anchor",
                                  (tiku_rect_t){ 40, 60, 200, 140 },
                                  NULL, NULL, NULL);
@@ -1607,6 +1615,24 @@ widget_magnetic_drag_snap(desktop_t *app)
           "programmatic window move succeeds");
     check(dragged->frame.x == 248 && dragged->frame.y == 66,
           "programmatic move lands at exact coordinates without magnetic snap");
+
+    /* Beside the Deskbar the work area ends a margin left of the bar. */
+    ev = (tiku_event_t){
+        .type = TIKU_EVENT_POINTER_DOWN, .button = 1, .x = 328, .y = 146
+    };
+    (void)windows_press(app, &ev, &dmg);
+    ev = (tiku_event_t){
+        .type = TIKU_EVENT_POINTER_MOVE,
+        .x = bar.x - 12 - 180 + 4 + 80, .y = 300 + 80
+    };
+    (void)windows_move(app, &ev, &dmg);
+    ev.type = TIKU_EVENT_POINTER_UP;
+    ev.button = 1;
+    (void)windows_release(app, &ev, &dmg);
+    bar = tiku_trk_deskbar_frame(app->deskbar);
+    check(bar.w > bar.h && dragged->frame.x == bar.x - 12 - 180 &&
+          dragged->frame.y == 300,
+          "a release beside the Deskbar snaps a margin left of the bar");
 
     /* Regular non-widget windows do not magnetically snap during tab drag. */
     normal = tiku_workspace_open(app->desk, "Regular",
