@@ -58,6 +58,11 @@ tiku_rect_t global_bar_rect(desktop_t *app)
 { (void)app; return (tiku_rect_t){ 0, 0, 0, 0 }; }
 tiku_rect_t desktop_widget_return_rect(const desktop_t *app)
 { (void)app; return (tiku_rect_t){ 684, 12, 104, 28 }; }
+/** @brief The Widgets pill and the Snap pill, clear of this test's presses. */
+tiku_rect_t desktop_widget_enter_rect(const desktop_t *app)
+{ (void)app; return (tiku_rect_t){ 12, 560, 104, 28 }; }
+tiku_rect_t desktop_widget_snap_rect(const desktop_t *app)
+{ (void)app; return (tiku_rect_t){ 124, 560, 78, 28 }; }
 /** @brief A surface that takes every press. */
 static int everywhere(void *self, int x, int y)
 { (void)self; (void)x; (void)y; return 1; }
