@@ -56,7 +56,7 @@ tiku_rect_t global_bar_rect(desktop_t *app)
 { (void)app; return (tiku_rect_t){ 0, 0, 0, 0 }; }
 tiku_rect_t desktop_widget_return_rect(const desktop_t *app)
 { (void)app; return (tiku_rect_t){ 684, 12, 104, 28 }; }
-/** @brief The Widgets pill and the Snap pill, clear of this test's presses. */
+/** @brief The desktop's mode pill and the Snap pill, clear of this test's presses. */
 tiku_rect_t desktop_widget_enter_rect(const desktop_t *app)
 { (void)app; return (tiku_rect_t){ 12, 560, 104, 28 }; }
 tiku_rect_t desktop_widget_snap_rect(const desktop_t *app)

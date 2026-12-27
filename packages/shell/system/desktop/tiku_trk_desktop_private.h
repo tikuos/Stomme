@@ -162,8 +162,8 @@
 #define TIKU_SHELL_DAMAGE_CHECK 0
 #endif
 #define DESK_W TIKU_SHELL_SCREEN_W
-/** The pills that a release lights: none, the Widgets or Desktop pill,
- *  the Snap pill, the theme pill. */
+/** The pills that a release lights: none, the mode pill, the Snap pill,
+ *  the theme pill. */
 #define DESK_PILL_NONE 0
 #define DESK_PILL_MODE 1
 #define DESK_PILL_SNAP 2
@@ -749,12 +749,12 @@ typedef struct desktop {
     int                  theme_target;    /**< Deskbar selection pending presentation, or -1 */
     int                  theme_submitted; /**< the settings owner accepted the save */
     int                  widget_mode;     /**< 1 while desktop chrome and non-widget windows are hidden */
-    int                  widget_enter_pressed; /**< 1 while pointer is held on the lower-left Widgets pill */
+    int                  widget_enter_pressed; /**< 1 while pointer is held on the desktop's mode pill */
     int                  widget_return_pressed; /**< 1 while pointer is held on the return pill */
     int                  widget_snap_pressed; /**< 1 while pointer is held on the snap pill */
     int                  theme_pill_pressed; /**< 1 while pointer is held on the lower-right theme pill */
     int                  widget_pill_lit; /**< DESK_PILL_*: the pill drawn lit after its action */
-    int                  widget_pill_flipped; /**< 1 while the mode pill is drawn with its switch at the mode asked for */
+    int                  widget_pill_flipped; /**< 1 while the mode pill is drawn with its switch and label at the mode asked for */
     int64_t              widget_pill_lit_until; /**< when the lit pill goes out; 0 until a frame has shown it lit */
     uint32_t             widget_hid_ids[TIKU_WINDOW_MAX]; /**< generations hidden by widget mode */
     int                  widget_hid_count; /**< valid entries in widget_hid_ids */
@@ -951,7 +951,7 @@ typedef struct desktop {
     tiku_trk_responders_t responders;   /**< the surfaces that answer events for
                                          *   themselves, in z-order */
     tiku_trk_responder_t  bar_responder; /**< the Deskbar's entry */
-    tiku_trk_responder_t  widget_enter_responder; /**< lower-left Widgets pill on desktop */
+    tiku_trk_responder_t  widget_enter_responder; /**< lower-left mode pill on the desktop */
     tiku_trk_responder_t  widget_return_responder; /**< return pill in widget mode */
     tiku_trk_responder_t  widget_snap_responder; /**< snap pill in widget mode */
     tiku_trk_responder_t  theme_pill_responder; /**< lower-right theme pill, in both modes */
@@ -1520,8 +1520,8 @@ void desktop_arrange_widgets(desktop_t *app);
 /**
  * @brief Light @p pill (DESK_PILL_MODE or DESK_PILL_SNAP), which a release
  *        has just chosen, and present it within @p rect before the caller
- *        carries out its action: the mode pill with its switch at the mode
- *        asked for.  The pill stays lit until DESK_PILL_LIT_US after the
+ *        carries out its action: the mode pill with its switch and label at
+ *        the mode asked for.  The pill stays lit until DESK_PILL_LIT_US after the
  *        last full frame presented with it, or after this one when no full
  *        frame follows.
  */
@@ -1534,7 +1534,7 @@ void desktop_widget_pill_acted(desktop_t *app, int pill, tiku_rect_t rect);
 int desktop_widget_pill_tick(desktop_t *app, int64_t now, tiku_rect_t *damage);
 /** @brief Discrete lower-left pill rectangle that enters widgets-only mode. */
 tiku_rect_t desktop_widget_enter_rect(const desktop_t *app);
-/** @brief Paint the discrete lower-left Widgets button on the normal desktop. */
+/** @brief Paint the lower-left mode pill on the normal desktop. */
 void desktop_draw_widget_enter(desktop_t *app);
 /** @brief Floating return-to-Desktop pill rectangle in widgets-only mode. */
 tiku_rect_t desktop_widget_return_rect(const desktop_t *app);

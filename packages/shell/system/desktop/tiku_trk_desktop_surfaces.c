@@ -606,7 +606,7 @@ info_hover_text(desktop_t *app, char *out, size_t max)
  */
 /* the floating return-to-Desktop toggle shown in widgets-only mode */
 
-/** @brief Whether (@p x, @p y) lands on the expanded touch target of the lower-left Widgets pill. */
+/** @brief Whether (@p x, @p y) lands on the expanded touch target of the desktop's lower-left mode pill. */
 static int
 widget_enter_in(const desktop_t *app, int x, int y)
 {

@@ -415,7 +415,7 @@ snapshot_flags(const tiku_window_t *w, int hidden, int widget)
     return 0;
 }
 
-/** @brief Exercise the theme step and the Widgets, Snap and Desktop buttons. */
+/** @brief Exercise the theme step, the two mode pills and the Snap pill. */
 static void
 widget_mode_cycle(desktop_t *app)
 {
@@ -427,7 +427,7 @@ widget_mode_cycle(desktop_t *app)
     int px, py, painted = 0, enter_painted = 0;
     tiku_rgb_t bg;
 
-    printf("Lower-left Widgets button, floating Snap pill, and Desktop return pill\n");
+    printf("Lower-left mode pill, floating Snap pill, and the return pill\n");
     memset(&lp, 0, sizeof lp);
     desktop_responders_attach(app);
     tiku_trk_deskbar_set_dock(app->deskbar, TIKU_TRK_DB_RIGHT_EXPANDED);
@@ -476,7 +476,7 @@ widget_mode_cycle(desktop_t *app)
           "the theme past Monochrome steps back to Light");
     desktop_apply_theme_now(app, 2);
 
-    /* Discrete lower-left Widgets button renders in bottom-left and enters widget mode. */
+    /* The desktop's mode pill renders in the bottom-left corner and enters widget mode. */
     bg = TIKU_C_BACKDROP;
     tiku_fill(app->surf, (tiku_rect_t){ 0, 0, app->surf->w, app->surf->h }, bg);
     app->surf->damage = (tiku_rect_t){ 0, 0, 0, 0 };
@@ -492,7 +492,7 @@ widget_mode_cycle(desktop_t *app)
     }
     check(enter_painted && enter_pill.x == 12 &&
           enter_pill.y + enter_pill.h == app->surf->h - 12,
-          "discrete lower-left Widgets button renders in bottom-left corner");
+          "the desktop's mode pill renders in the bottom-left corner");
 
     app->lens.used = 1;
     down = (tiku_event_t){
@@ -505,13 +505,13 @@ widget_mode_cycle(desktop_t *app)
     up.time_us = 1020;
     desktop_pointer_down(app, &down, &lp);
     check(app->widget_enter_pressed == 1 && !app->lens.shown,
-          "tapping lower-left Widgets button presses directly without touch lens");
+          "tapping the desktop's mode pill presses it directly without touch lens");
     desktop_pointer_up(app, &up, &lp);
     check(app->widget_mode == 1 && app->widget_enter_pressed == 0,
-          "releasing lower-left Widgets button enters Widgets-only mode");
+          "releasing the desktop's mode pill enters Widgets-only mode");
     check(app->theme_mode == 2 && tiku_theme() == tiku_theme_mono() &&
           tiku_trk_prefs_get(prefs_model(app), "DarkMode") == 2,
-          "the Widgets button keeps Monochrome selected");
+          "the desktop's mode pill keeps Monochrome selected");
     check(app->desktop_view.hide_icons == 1,
           "Widgets-only mode hides desktop icons");
     check(w_app->hidden == 1 && w_prehid->hidden == 1 && w_widget->hidden == 0,
@@ -565,7 +565,7 @@ widget_mode_cycle(desktop_t *app)
           w_widget2->frame.x >= w_widget->frame.x + w_widget->frame.w,
           "releasing Snap pill separates overlapping widgets without overlap");
 
-    /* Tap the floating Desktop pill with touch lens + Deskbar autohide active. */
+    /* Tap the floating return pill with touch lens + Deskbar autohide active. */
     down = (tiku_event_t){
         .type = TIKU_EVENT_POINTER_DOWN, .button = 1,
         .x = pill.x + pill.w / 2, .y = pill.y + pill.h / 2, .time_us = 2000
@@ -575,13 +575,13 @@ widget_mode_cycle(desktop_t *app)
     up.time_us = 2020;
     desktop_pointer_down(app, &down, &lp);
     check(app->widget_return_pressed == 1 && !app->lens.shown,
-          "tapping Desktop pill presses it directly without touch lens or autohide wake");
+          "tapping the return pill presses it directly without touch lens or autohide wake");
     desktop_pointer_up(app, &up, &lp);
     check(app->widget_mode == 0 && app->widget_return_pressed == 0,
-          "releasing Desktop pill exits Widgets-only mode");
+          "releasing the return pill exits Widgets-only mode");
     check(app->theme_mode == 2 && tiku_theme() == tiku_theme_mono() &&
           tiku_trk_prefs_get(prefs_model(app), "DarkMode") == 2,
-          "the Desktop button keeps Monochrome selected");
+          "the return pill keeps Monochrome selected");
     check(app->desktop_view.hide_icons == 0,
           "returning to Desktop mode restores desktop icons");
     check(w_app->hidden == 0 && w_prehid->hidden == 1 && w_widget->hidden == 0,
@@ -654,6 +654,39 @@ pill_knob(desktop_t *app, tiku_rect_t r, int on)
            !px_is(app, on ? left : right, y, TIKU_C_SELTEXT);
 }
 
+/**
+ * @brief Whether the mode pill at @p r, drawn lit (@p lit) or plain, has
+ *        @p text as its label: right of the switch and inside the outline,
+ *        the surface equals @p text drawn alone where the pill centres its
+ *        label.
+ */
+static int
+pill_label(desktop_t *app, tiku_rect_t r, int lit, const char *text)
+{
+    tiku_rgb_t accent = tiku_theme_achromatic() ? tiku_grey(TIKU_C_SELECT)
+                                                : TIKU_C_SELECT;
+    tiku_rect_t box = { 35, 0, r.w - 39, r.h };
+    tiku_surface_t *want = tiku_surface_new(r.w, r.h,
+                                            lit ? accent : TIKU_C_PANEL);
+    int same = 1;
+
+    if (want == NULL) {
+        return 0;
+    }
+    tiku_text_centered(want, tiku_font_bold(), box, text,
+                       lit ? TIKU_C_SELTEXT : TIKU_C_TEXT);
+    for (int y = 3; y < r.h - 3; y++) {
+        for (int x = box.x; x < r.w - 8; x++) {
+            if (tiku_peek(app->surf, r.x + x, r.y + y) !=
+                tiku_peek(want, x, y)) {
+                same = 0;
+            }
+        }
+    }
+    tiku_surface_free(want);
+    return same;
+}
+
 /** @brief Press or release button 1 at the centre of @p r. */
 static void
 pill_pointer(desktop_t *app, desktop_loop_t *lp, tiku_rect_t r, int down)
@@ -702,9 +735,12 @@ pill_ticked(desktop_t *app, int64_t now, tiku_rect_t r)
 }
 
 /**
- * @brief The Widgets, Desktop and Snap pills are lit while held and from
- *        the release that acts until their time is over, and the mode pill
- *        shows its switch thrown before the mode changes.
+ * @brief The desktop's mode pill, the mode pill of Widgets mode and the
+ *        Snap pill are lit while held and from the release that acts until
+ *        their time is over.  A mode pill is labelled with the mode its
+ *        switch shows, Desktop with the knob left and Widgets with it
+ *        right, and shows the switch thrown and the new label before the
+ *        mode changes.
  */
 static void
 widget_pills_light(desktop_t *app, int theme)
@@ -718,13 +754,13 @@ widget_pills_light(desktop_t *app, int theme)
     int64_t until;
     uint64_t partial;
 
-    printf("Lit Widgets, Desktop and Snap pills, theme %d\n", theme);
+    printf("Lit mode and Snap pills, theme %d\n", theme);
     memset(&lp, 0, sizeof lp);
     desktop_responders_attach(app);
     desktop_set_widget_mode(app, 0);
     desktop_apply_theme_now(app, theme);
-    /* A Deskbar along the bottom lifts the Widgets pill above it, so the
-     * Widgets and Desktop pills are in two places. */
+    /* A Deskbar along the bottom lifts the desktop's mode pill above it,
+     * so the two mode pills are in two places. */
     tiku_trk_deskbar_set_dock(app->deskbar, TIKU_TRK_DB_BOTTOM);
     app->lens.used = 1;
     w_app = tiku_workspace_open(app->desk, "App",
@@ -751,16 +787,20 @@ widget_pills_light(desktop_t *app, int theme)
     enter = desktop_widget_enter_rect(app);
     back = desktop_widget_return_rect(app);
     check(enter.y + enter.h < back.y,
-          "the Widgets pill is above the place of the Desktop pill");
+          "the desktop's pill is above the place of the pill of Widgets mode");
     check(pill_body(app, enter, 0) && pill_knob(app, enter, 0) &&
           app->widget_pill_lit == DESK_PILL_NONE,
-          "the Widgets pill at rest is plain with its switch off");
+          "the desktop's pill at rest is plain with its switch off");
+    check(pill_label(app, enter, 0, "Desktop") &&
+          !pill_label(app, enter, 0, "Widgets"),
+          "and is labelled Desktop");
 
     /* Held: lit, the switch where it was. */
     pill_pointer(app, &lp, enter, 1);
     whole_frame(app);
-    check(pill_body(app, enter, 1) && pill_knob(app, enter, 0),
-          "the Widgets pill is lit while it is held");
+    check(pill_body(app, enter, 1) && pill_knob(app, enter, 0) &&
+          pill_label(app, enter, 1, "Desktop"),
+          "the desktop's pill is lit while it is held, its label as before");
     check(app->widget_pill_lit == DESK_PILL_NONE &&
           app->widget_pill_lit_until == until,
           "a held pill starts no time");
@@ -777,17 +817,20 @@ widget_pills_light(desktop_t *app, int theme)
           "a release off the pill neither enters Widgets mode nor lights it");
 
     /* A release on it: the frame on the surface is the one drawn before
-     * the mode changed, with the Widgets pill lit, its switch thrown and
-     * the program not yet hidden. */
+     * the mode changed, with the desktop's pill lit, its switch thrown, the
+     * label Widgets and the program not yet hidden. */
     tiku_fill(app->surf, (tiku_rect_t){ 0, 0, app->surf->w, app->surf->h },
               TIKU_RGB(0x11, 0x22, 0x33));
     partial = app->partial_frames;
     pill_pointer(app, &lp, enter, 1);
     pill_pointer(app, &lp, enter, 0);
     check(app->widget_mode == 1 && w_app->hidden == 1,
-          "a release on the Widgets pill enters Widgets mode");
+          "a release on the desktop's pill enters Widgets mode");
     check(pill_body(app, enter, 1) && pill_knob(app, enter, 1),
-          "the Widgets pill was drawn lit with its switch thrown");
+          "the pill was drawn lit with its switch thrown");
+    check(pill_label(app, enter, 1, "Widgets") &&
+          !pill_label(app, enter, 1, "Desktop"),
+          "and labelled Widgets");
     check(app->partial_frames == partial + 1 && app->frame_partial &&
           app->frame_damage.x == enter.x - 4 &&
           app->frame_damage.y == enter.y - 4 &&
@@ -801,15 +844,16 @@ widget_pills_light(desktop_t *app, int theme)
           app->widget_pill_lit_until <= tiku_trk_now() + DESK_PILL_LIT_US,
           "that frame was presented and started the pill's time");
 
-    /* The frame of the action: the Desktop pill, lit, its switch on; its
-     * time starts again there. */
+    /* The frame of the action: the pill of Widgets mode, lit, its switch
+     * on, labelled Widgets; its time starts again there. */
     snap = desktop_widget_snap_rect(app);
     until = app->widget_pill_lit_until;
     app->widget_pill_lit_until = 1;
     whole_frame(app);
     check(pill_body(app, back, 1) && pill_knob(app, back, 1) &&
           pill_body(app, snap, 0),
-          "the Desktop pill is lit in the frame that shows Widgets mode");
+          "the pill of Widgets mode is lit in the frame that shows the mode");
+    check(pill_label(app, back, 1, "Widgets"), "and labelled Widgets");
     check(app->widget_pill_lit_until >= until,
           "a whole frame starts the lit pill's time again");
     until = app->widget_pill_lit_until;
@@ -824,7 +868,7 @@ widget_pills_light(desktop_t *app, int theme)
           "the pill stays lit until its time");
     check(pill_ticked(app, until, back) == 1 &&
           app->widget_pill_lit == DESK_PILL_NONE,
-          "at its time the Desktop pill goes out and damages its place");
+          "at its time the pill of Widgets mode goes out and damages its place");
     check(pill_ticked(app, until + DESK_PILL_LIT_US, back) == -1,
           "and is not put out twice");
     app->widget_pill_lit = DESK_PILL_MODE;
@@ -835,7 +879,10 @@ widget_pills_light(desktop_t *app, int theme)
     app->widget_pill_lit = DESK_PILL_NONE;
     whole_frame(app);
     check(pill_body(app, back, 0) && pill_knob(app, back, 1),
-          "the Desktop pill at rest is plain with its switch on");
+          "the pill of Widgets mode at rest is plain with its switch on");
+    check(pill_label(app, back, 0, "Widgets") &&
+          !pill_label(app, back, 0, "Desktop"),
+          "and is labelled Widgets");
 
     /* Snap: lit while held, lit after the release that arranges. */
     pill_pointer(app, &lp, snap, 1);
@@ -869,34 +916,41 @@ widget_pills_light(desktop_t *app, int theme)
     whole_frame(app);
     check(pill_body(app, snap, 0), "the Snap pill at rest is plain");
 
-    /* Desktop: its switch thrown to off before the mode changes. */
+    /* Leaving: the switch thrown to off and the label Desktop before the
+     * mode changes. */
     pill_pointer(app, &lp, back, 1);
     whole_frame(app);
-    check(pill_body(app, back, 1) && pill_knob(app, back, 1),
-          "the Desktop pill is lit while it is held");
+    check(pill_body(app, back, 1) && pill_knob(app, back, 1) &&
+          pill_label(app, back, 1, "Widgets"),
+          "the pill of Widgets mode is lit while it is held, its label as before");
     tiku_fill(app->surf, (tiku_rect_t){ 0, 0, app->surf->w, app->surf->h },
               TIKU_RGB(0x11, 0x22, 0x33));
     app->widget_pill_lit_until = 1;
     pill_pointer(app, &lp, back, 0);
     check(app->widget_mode == 0 && w_app->hidden == 0,
-          "a release on the Desktop pill leaves Widgets mode");
+          "a release on the pill of Widgets mode leaves the mode");
     check(pill_body(app, back, 1) && pill_knob(app, back, 0) &&
           app->frame_partial && app->frame_damage.x == back.x - 4 &&
           app->frame_damage.w == back.w + 8,
-          "the Desktop pill was drawn lit with its switch thrown");
+          "that pill was drawn lit with its switch thrown");
+    check(pill_label(app, back, 1, "Desktop") &&
+          !pill_label(app, back, 1, "Widgets"),
+          "and labelled Desktop");
     check(app->widget_pill_lit == DESK_PILL_MODE &&
           app->widget_pill_lit_until > 1,
           "that frame was presented and started the pill's time");
     whole_frame(app);
-    check(pill_body(app, enter, 1) && pill_knob(app, enter, 0),
-          "the Widgets pill is lit in the frame that shows the desktop");
+    check(pill_body(app, enter, 1) && pill_knob(app, enter, 0) &&
+          pill_label(app, enter, 1, "Desktop"),
+          "the desktop's pill is lit in the frame that shows the desktop");
     until = app->widget_pill_lit_until;
     check(pill_ticked(app, until, enter) == 1 &&
           app->widget_pill_lit == DESK_PILL_NONE,
-          "at its time the Widgets pill goes out and damages its place");
+          "at its time the desktop's pill goes out and damages its place");
     whole_frame(app);
-    check(pill_body(app, enter, 0) && pill_knob(app, enter, 0),
-          "the Widgets pill is plain again");
+    check(pill_body(app, enter, 0) && pill_knob(app, enter, 0) &&
+          pill_label(app, enter, 0, "Desktop"),
+          "the desktop's pill is plain again");
 
     /* A mode set without a press lights nothing. */
     desktop_set_widget_mode(app, 1);
@@ -912,6 +966,60 @@ widget_pills_light(desktop_t *app, int theme)
     tiku_workspace_close(app->desk, w_two);
     tiku_trk_deskbar_set_dock(app->deskbar, saved_dock);
     app->lens.used = saved_lens;
+}
+
+/**
+ * @brief Widgets mode with no widget open draws a line across the middle
+ *        of the screen that names the pill to tap by its label.
+ */
+static void
+widget_mode_hint(desktop_t *app)
+{
+    static const char text[] = "Widgets mode - tap Widgets to leave";
+    tiku_surface_t *s = app->surf, *want;
+    tiku_rect_t band = { 0, s->h / 2 - 14, s->w, 28 };
+    tiku_window_t *w;
+    int same = 1, plain = 1;
+
+    printf("Line shown in Widgets mode with no widget open\n");
+    desktop_set_widget_mode(app, 1);
+    w = tiku_workspace_open(app->desk, "Clock",
+                            (tiku_rect_t){ 40, 40, 120, 80 },
+                            NULL, NULL, NULL);
+    want = tiku_surface_new(band.w, band.h, TIKU_C_BACKDROP);
+    check(w != NULL && want != NULL, "a widget opens away from the line");
+    if (w == NULL || want == NULL) {
+        desktop_set_widget_mode(app, 0);
+        return;
+    }
+    /* With a widget open the band is drawn without the line: the line is
+     * expected on that band. */
+    w->auto_hide_tab = 1;
+    whole_frame(app);
+    tiku_blit(want, 0, -band.y, s);
+    tiku_workspace_close(app->desk, w);
+    whole_frame(app);
+    for (int y = 0; y < band.h; y++) {
+        for (int x = 0; x < band.w; x++) {
+            if (tiku_peek(s, x, band.y + y) != tiku_peek(want, x, y)) {
+                plain = 0;
+            }
+        }
+    }
+    tiku_text_centered(want, tiku_font_plain(),
+                       (tiku_rect_t){ 0, 0, band.w, band.h }, text,
+                       tiku_dim(TIKU_C_TEXT, TIKU_C_PANEL));
+    for (int y = 0; y < band.h; y++) {
+        for (int x = 0; x < band.w; x++) {
+            if (tiku_peek(s, x, band.y + y) != tiku_peek(want, x, y)) {
+                same = 0;
+            }
+        }
+    }
+    check(!plain, "with no widget open a line is drawn across the middle");
+    check(same, "the line names the pill to tap by its label, Widgets");
+    tiku_surface_free(want);
+    desktop_set_widget_mode(app, 0);
 }
 
 /**
@@ -998,7 +1106,7 @@ theme_pill(desktop_t *app)
           bar.y + bar.h <= pill.y - 4,
           "the theme pill is twelve pixels in from the lower-right corner");
     check(enter.x + enter.w < pill.x && enter.y == pill.y,
-          "level with the Widgets pill and apart from it");
+          "level with the desktop's mode pill and apart from it");
     low = tiku_surface_new(full->w, bar.y + bar.h + 20, TIKU_C_BACKDROP);
     app->surf = low;
     tiku_trk_deskbar_draw(app->deskbar, low);
@@ -1698,7 +1806,7 @@ widget_cache_and_focus_bounded(desktop_t *app)
 }
 
 /**
- * @brief Lower-left Widgets button stays visible on full frames after a
+ * @brief The desktop's mode pill stays visible on full frames after a
  *        partial frame elsewhere, and floating widget tabs auto-hide after
  *        idle timeout without affecting normal windows.
  */
@@ -1712,7 +1820,7 @@ widget_enter_persistent_and_tab_timeout(desktop_t *app)
     int64_t t0 = 10000000LL;
     int painted = 0;
 
-    printf("Persistent lower-left Widgets button and floating widget tab auto-hide\n");
+    printf("Persistent desktop mode pill and floating widget tab auto-hide\n");
     app->widget_mode = 0;
     /* Simulate a partial frame on the far top-right, leaving stale s->damage
      * before a full frame redraws the entire screen. */
@@ -1728,7 +1836,7 @@ widget_enter_persistent_and_tab_timeout(desktop_t *app)
             }
         }
     }
-    check(painted, "lower-left Widgets button draws on full frame after unrelated partial frame");
+    check(painted, "the desktop's mode pill draws on a full frame after an unrelated partial frame");
 
     /* Floating widget auto-hides its top tab after DESKTOP_WIDGET_TAB_IDLE_US. */
     w = tiku_workspace_open(app->desk, "TimedWidget",
@@ -1999,7 +2107,7 @@ widget_magnetic_drag_snap(desktop_t *app)
           "a release beside the Deskbar snaps a margin left of the bar");
 
     /* Over the theme pill's columns a widget's bottom has a place above
-     * the pills' band, as it has over the Widgets pill's. */
+     * the pills' band, as it has over the desktop's mode pill. */
     ev = (tiku_event_t){
         .type = TIKU_EVENT_POINTER_DOWN, .button = 1,
         .x = dragged->frame.x + 80, .y = dragged->frame.y + 80
@@ -2194,6 +2302,7 @@ main(void)
     for (i = 0; i <= 2; i++) {
         widget_pills_light(app, i);
     }
+    widget_mode_hint(app);
     desktop_apply_theme_now(app, 0);
     theme_pill(app);
     widget_body_drag_bounded(app);

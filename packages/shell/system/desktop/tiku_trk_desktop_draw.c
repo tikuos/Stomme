@@ -511,13 +511,13 @@ widget_mode_pill_width(void)
 /**
  * @brief Draw the shared Desktop/Widgets toggle pill: shadow, rounded body,
  *        miniature toggle switch (knob left when @p on is 0, right when 1),
- *        and bold @p label.  A pill that is @p lit is filled with the
+ *        and in bold the mode the switch shows: Desktop with the knob left,
+ *        Widgets with it right.  A pill that is @p lit is filled with the
  *        selection colour and carries its outline, label and switch in the
  *        selection's text colour.
  */
 static void
-draw_widget_mode_pill(tiku_surface_t *s, tiku_rect_t pill, int lit,
-                      int on, const char *label)
+draw_widget_mode_pill(tiku_surface_t *s, tiku_rect_t pill, int lit, int on)
 {
     const tiku_font_t *bold = tiku_font_bold();
     tiku_rect_t shadow = { pill.x + 1, pill.y + 2, pill.w, pill.h };
@@ -548,7 +548,7 @@ draw_widget_mode_pill(tiku_surface_t *s, tiku_rect_t pill, int lit,
     tiku_fill_round(s, track, 6, TIKU_CORNER_ALL, track_bg);
     tiku_frame_round(s, track, 6, TIKU_CORNER_ALL, border);
     tiku_fill_round(s, knob, 5, TIKU_CORNER_ALL, TIKU_C_SELTEXT);
-    tiku_text_centered(s, bold, label_box, label, ink);
+    tiku_text_centered(s, bold, label_box, on ? "Widgets" : "Desktop", ink);
 }
 
 /**
@@ -661,7 +661,7 @@ desktop_draw_widget_enter(desktop_t *app)
     }
     draw_widget_mode_pill(s, pill, app->widget_enter_pressed ||
                               app->widget_pill_lit == DESK_PILL_MODE,
-                          app->widget_pill_flipped, "Widgets");
+                          app->widget_pill_flipped);
 }
 
 tiku_rect_t
@@ -714,7 +714,7 @@ desktop_draw_widget_return(desktop_t *app)
         const tiku_font_t *f = tiku_font_plain();
         tiku_rect_t hint = { 0, s->h / 2 - 14, s->w, 28 };
         tiku_text_centered(s, f, hint,
-                           "Widgets mode - tap Desktop to return",
+                           "Widgets mode - tap Widgets to leave",
                            tiku_dim(TIKU_C_TEXT, TIKU_C_PANEL));
     }
     pill = desktop_widget_return_rect(app);
@@ -728,7 +728,7 @@ desktop_draw_widget_return(desktop_t *app)
     }
     draw_widget_mode_pill(s, pill, app->widget_return_pressed ||
                               app->widget_pill_lit == DESK_PILL_MODE,
-                          !app->widget_pill_flipped, "Desktop");
+                          !app->widget_pill_flipped);
     draw_widget_snap_pill(s, sp, app->widget_snap_pressed ||
                                  app->widget_pill_lit == DESK_PILL_SNAP);
 }
