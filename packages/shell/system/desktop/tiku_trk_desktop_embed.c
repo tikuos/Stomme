@@ -209,6 +209,7 @@ tiku_trk_builtin_shell_snapshot(tiku_trk_builtin_shell_snapshot_t *out)
     memset(out, 0, sizeof *out);
     out->theme = app->theme_mode;
     out->widget_mode = app->widget_mode != 0;
+    out->widget_screen = app->widget_screen;
     if (app->surf != NULL) {
         out->screen_w = app->surf->w;
         out->screen_h = app->surf->h;
@@ -303,6 +304,8 @@ tiku_trk_builtin_shell_snapshot(tiku_trk_builtin_shell_snapshot_t *out)
         dst->zoomed = (uint8_t)(w->zoom_valid != 0);
         dst->hidden = (uint8_t)(w->hidden != 0);
         dst->widget = (uint8_t)(w->auto_hide_tab != 0);
+        dst->screen = (uint8_t)(app->widget_mode && !w->hidden
+                                    ? app->widget_screen : w->widget_screen);
         snprintf(dst->title, sizeof dst->title, "%s", w->title);
     }
     return 1;
@@ -330,6 +333,18 @@ tiku_trk_builtin_shell_set_widget_mode(int enabled)
     }
     desktop_set_widget_mode(app, enabled);
     return 1;
+}
+
+int
+tiku_trk_builtin_shell_show_widget_screen(int screen)
+{
+    desktop_t *app = builtin_desktop;
+
+    if (app == NULL || !app->widget_mode) {
+        return 0;
+    }
+    desktop_show_widget_screen(app, screen);
+    return app->widget_screen == screen;
 }
 
 int
@@ -647,6 +662,30 @@ tiku_trk_builtin_shell_window_frame(uint32_t id, tiku_rect_t frame)
     }
     tiku_workspace_cache_forget(app->desk, w);
     desktop_damage_all(app);
+    return 1;
+}
+
+int
+tiku_trk_builtin_shell_widget_screen(uint32_t id, int screen)
+{
+    desktop_t *app = builtin_desktop;
+    tiku_window_t *w = builtin_find_window(app, id);
+    int hidden;
+
+    if (w == NULL || !w->auto_hide_tab || screen < 0 ||
+        screen >= TIKU_WINDOW_MAX) {
+        return 0;
+    }
+    hidden = app->widget_mode && screen != app->widget_screen;
+    w->widget_screen = screen;
+    if (hidden != w->hidden) {
+        w->hidden = hidden;
+        if (hidden && tiku_workspace_focused(app->desk) == w) {
+            tiku_workspace_deactivate(app->desk, w);
+        }
+        tiku_workspace_cache_forget(app->desk, w);
+        desktop_damage_all(app);
+    }
     return 1;
 }
 

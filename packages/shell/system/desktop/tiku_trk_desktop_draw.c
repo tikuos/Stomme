@@ -296,6 +296,7 @@ desktop_scope_begin(desktop_t *app, desktop_scope_t *scope)
                        app->qdrag_on, app->gbar_on, app->shot_pending,
                        app->widget_mode, app->widget_enter_pressed,
                        app->widget_return_pressed, app->widget_snap_pressed,
+                       app->widget_screen_pressed,
                        alert_model(app)->open,
                        tiku_trk_drag_active(&app->drag),
                        tiku_trk_titleview_tracking(&app->tstrip),
@@ -691,6 +692,85 @@ desktop_widget_snap_rect(const desktop_t *app)
     return (tiku_rect_t){ ret.x + ret.w + 8, ret.y, w, ret.h };
 }
 
+int
+desktop_widget_screens(const desktop_t *app)
+{
+    int last = 0;
+
+    for (int i = 0; i < tiku_workspace_count(app->desk); i++) {
+        const tiku_window_t *w = tiku_workspace_at(app->desk, i);
+        int screen;
+
+        if (w == NULL || !w->open || !w->auto_hide_tab) {
+            continue;
+        }
+        screen = w->hidden ? w->widget_screen : app->widget_screen;
+        if (screen > last) {
+            last = screen;
+        }
+    }
+    return last + 1;
+}
+
+tiku_rect_t
+desktop_widget_screens_rect(const desktop_t *app)
+{
+    tiku_rect_t r = desktop_widget_snap_rect(app);
+    int n = desktop_widget_screens(app);
+
+    r.x += r.w + 8;
+    r.w = n > 1 ? n * DESK_SCREEN_PILL_W : 0;
+    return r;
+}
+
+tiku_rect_t
+desktop_widget_pills_rect(const desktop_t *app)
+{
+    tiku_rect_t r = desktop_widget_return_rect(app);
+    tiku_rect_t last = desktop_widget_screens_rect(app);
+
+    if (last.w == 0) {
+        last = desktop_widget_snap_rect(app);
+    }
+    r.w = last.x + last.w - r.x;
+    return r;
+}
+
+/**
+ * @brief Draw the screen pill: shadow, rounded body and the numbers of the
+ *        screens, the one shown filled with the selection colour.  While
+ *        the pill is held, that is the one a release shows.
+ */
+static void
+draw_widget_screen_pill(tiku_surface_t *s, const desktop_t *app)
+{
+    tiku_rect_t pill = desktop_widget_screens_rect(app);
+    int shown = app->widget_screen_pressed ? app->widget_screen_pressed - 1
+                                           : app->widget_screen;
+
+    if (pill.w == 0) {
+        return;
+    }
+    tiku_fill_round(s, (tiku_rect_t){ pill.x + 1, pill.y + 2, pill.w, pill.h },
+                    6, TIKU_CORNER_ALL, TIKU_RGB(0x0a, 0x0d, 0x12));
+    tiku_fill_round(s, pill, 6, TIKU_CORNER_ALL, TIKU_C_PANEL);
+    tiku_frame_round(s, pill, 6, TIKU_CORNER_ALL, tiku_tint(TIKU_C_PANEL, 1.48f));
+    for (int i = 0; i * DESK_SCREEN_PILL_W < pill.w; i++) {
+        tiku_rect_t at = { pill.x + i * DESK_SCREEN_PILL_W, pill.y,
+                           DESK_SCREEN_PILL_W, pill.h };
+        char number[12];
+
+        if (i == shown) {
+            tiku_fill_round(s, tiku_inset(at, 3), 4, TIKU_CORNER_ALL,
+                            tiku_theme_achromatic() ? tiku_grey(TIKU_C_SELECT)
+                                                    : TIKU_C_SELECT);
+        }
+        snprintf(number, sizeof number, "%d", i + 1);
+        tiku_text_centered(s, tiku_font_bold(), at, number,
+                           i == shown ? TIKU_C_SELTEXT : TIKU_C_TEXT);
+    }
+}
+
 void
 desktop_draw_widget_return(desktop_t *app)
 {
@@ -718,7 +798,7 @@ desktop_draw_widget_return(desktop_t *app)
                            tiku_dim(TIKU_C_TEXT, TIKU_C_PANEL));
     }
     pill = desktop_widget_return_rect(app);
-    sp = desktop_widget_snap_rect(app);
+    sp = desktop_widget_pills_rect(app);
     if (s->damage_active &&
         (sp.x + sp.w + 2 <= s->damage.x ||
          pill.y + pill.h + 3 <= s->damage.y ||
@@ -729,8 +809,10 @@ desktop_draw_widget_return(desktop_t *app)
     draw_widget_mode_pill(s, pill, app->widget_return_pressed ||
                               app->widget_pill_lit == DESK_PILL_MODE,
                           !app->widget_pill_flipped);
-    draw_widget_snap_pill(s, sp, app->widget_snap_pressed ||
-                                 app->widget_pill_lit == DESK_PILL_SNAP);
+    draw_widget_snap_pill(s, desktop_widget_snap_rect(app),
+                          app->widget_snap_pressed ||
+                              app->widget_pill_lit == DESK_PILL_SNAP);
+    draw_widget_screen_pill(s, app);
 }
 
 /** @brief Width of the theme pill: its switch and the widest theme name. */

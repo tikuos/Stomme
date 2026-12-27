@@ -162,6 +162,7 @@ struct tiku_window {
      * in hand.  0, the arrow, by default. */
     int                          cursor;
     int                          auto_hide_tab; /**< Widget layer with a tab on focus. */
+    int                          widget_screen; /**< A widget's screen in Widgets mode, from 0. */
     int                          min_width, min_height; /**< minimum outer frame on a corner drag */
 };
 

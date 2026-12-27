@@ -72,6 +72,7 @@ typedef struct {
     uint8_t     zoomed;
     uint8_t     hidden;    /**< takes no part in drawing or hit testing */
     uint8_t     widget;    /**< sits in the widget layer behind programs */
+    uint8_t     screen;    /**< a widget's screen in Widgets mode, from 0 */
     char        title[48];
 } tiku_trk_builtin_win_t;
 
@@ -79,6 +80,7 @@ typedef struct {
 typedef struct {
     int                    theme;
     int                    widget_mode;
+    int                    widget_screen;    /**< screen that Widgets mode shows, from 0 */
     int                    deskbar_dock;
     int                    deskbar_clock;
     tiku_rect_t            deskbar_frame;
@@ -107,6 +109,13 @@ int tiku_trk_builtin_shell_snapshot(tiku_trk_builtin_shell_snapshot_t *out);
 int tiku_trk_builtin_shell_set_theme(int mode);
 /** @brief Enter (nonzero) or exit (0) widgets-only mode; returns 1 on success. */
 int tiku_trk_builtin_shell_set_widget_mode(int enabled);
+/** @brief Put widget window @p id on screen @p screen of Widgets mode, from
+ *         0; the screen that is shown stays.  Returns 1 on success. */
+int tiku_trk_builtin_shell_widget_screen(uint32_t id, int screen);
+/** @brief Show screen @p screen of the widgets, from 0, in Widgets mode.
+ *         Returns 1 on success, 0 for a screen without widgets and on the
+ *         Desktop. */
+int tiku_trk_builtin_shell_show_widget_screen(int screen);
 /** @brief Set desktop wallpaper image path, or "" / "none" for solid backdrop. */
 int tiku_trk_builtin_shell_set_wallpaper(const char *path);
 /** @brief Set Deskbar dock edge (0..5); returns 1 on success. */

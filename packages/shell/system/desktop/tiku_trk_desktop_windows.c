@@ -126,9 +126,9 @@ wsnap_work_area(desktop_t *app, int *x0, int *y0, int *x1, int *y1,
             }
         }
     } else {
-        tiku_rect_t sp = desktop_widget_snap_rect(app);
+        tiku_rect_t pills = desktop_widget_pills_rect(app);
 
-        *pill_right = sp.x + sp.w;
+        *pill_right = pills.x + pills.w;
     }
     if (*x1 < *x0 + 64) {
         *x0 = DESKTOP_WIDGET_SNAP_MARGIN;

@@ -423,8 +423,7 @@ lens_wanted(desktop_t *app, int x, int y, tiku_rect_t *menu)
         return 0;
     }
     if (app->widget_mode) {
-        if (lens_in(tiku_inset(desktop_widget_return_rect(app), -6), x, y) ||
-            lens_in(tiku_inset(desktop_widget_snap_rect(app), -6), x, y)) {
+        if (lens_in(tiku_inset(desktop_widget_pills_rect(app), -6), x, y)) {
             return 0;
         }
     } else {

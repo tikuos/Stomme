@@ -620,6 +620,228 @@ widget_mode_cycle(desktop_t *app)
     app->lens.used = saved_lens;
 }
 
+/** @brief Press or release button 1 at the middle of number @p number of the
+ *         screen pill. */
+static void
+tap_screen(desktop_t *app, desktop_loop_t *lp, int number, int down)
+{
+    tiku_rect_t pill = desktop_widget_screens_rect(app);
+    tiku_event_t ev = {
+        .type = down ? TIKU_EVENT_POINTER_DOWN : TIKU_EVENT_POINTER_UP,
+        .button = 1, .x = pill.x + (number - 1) * DESK_SCREEN_PILL_W + 22,
+        .y = pill.y + pill.h / 2, .time_us = down ? 1000 : 1020
+    };
+
+    if (down) {
+        desktop_pointer_down(app, &ev, lp);
+    } else {
+        desktop_pointer_up(app, &ev, lp);
+    }
+}
+
+/** @brief Whether the close box of a window is at (@p x, @p y). */
+static int
+close_box_at(desktop_t *app, int x, int y)
+{
+    tiku_window_t *under = NULL;
+
+    return tiku_workspace_hit(app->desk, x, y, &under) == TIKU_HIT_CLOSE;
+}
+
+/** @brief The fill of number @p number of the screen pill, in a new frame. */
+static tiku_rgb_t
+screen_fill(desktop_t *app, int number)
+{
+    tiku_rect_t pill = desktop_widget_screens_rect(app);
+
+    desktop_damage_all(app);
+    draw_all(app);
+    return tiku_peek(app->surf, pill.x + (number - 1) * DESK_SCREEN_PILL_W + 8,
+                     pill.y + pill.h / 2);
+}
+
+/** @brief The screens of widgets, their pill, and the windows it leaves out. */
+static void
+widget_screens_cycle(desktop_t *app)
+{
+    tiku_window_t *program, *one, *two, *opened;
+    tiku_trk_builtin_shell_snapshot_t snap;
+    tiku_rect_t pill, damage;
+    desktop_loop_t lp;
+    uint32_t first, second;
+    int saved_lens = app->lens.used, area[6];
+
+    printf("The screens of widgets in Widgets mode\n");
+    memset(&lp, 0, sizeof lp);
+    app->lens.used = 1;
+    desktop_responders_attach(app);
+    desktop_offer_builtins(app);
+    program = tiku_workspace_open(app->desk, "App",
+                                  (tiku_rect_t){ 40, 40, 220, 140 },
+                                  NULL, NULL, NULL);
+    one = tiku_workspace_open(app->desk, "Clock",
+                              (tiku_rect_t){ 120, 120, 180, 120 },
+                              NULL, NULL, NULL);
+    two = tiku_workspace_open(app->desk, "Weather",
+                              (tiku_rect_t){ 120, 120, 180, 120 },
+                              NULL, NULL, NULL);
+    check(program != NULL && one != NULL && two != NULL,
+          "opened a program and two widgets at one place");
+    if (program == NULL || one == NULL || two == NULL) {
+        return;
+    }
+    one->auto_hide_tab = two->auto_hide_tab = 1;
+    first = (uint32_t)one->generation;
+    second = (uint32_t)two->generation;
+
+    /* The Desktop shows the widgets of every screen. */
+    check(tiku_trk_builtin_shell_widget_screen(second, 1) == 1 &&
+          !two->hidden && !one->hidden,
+          "a widget given the second screen stays on the Desktop");
+    check(tiku_trk_builtin_shell_widget_screen((uint32_t)program->generation,
+                                               1) == 0 &&
+          tiku_trk_builtin_shell_widget_screen(second, -1) == 0 &&
+          tiku_trk_builtin_shell_widget_screen(second, TIKU_WINDOW_MAX) == 0 &&
+          tiku_trk_builtin_shell_widget_screen(0u, 1) == 0,
+          "programs, unknown windows and other numbers are refused");
+
+    (void)tiku_trk_builtin_shell_set_widget_mode(1);
+    check(app->widget_screen == 0 && !one->hidden && two->hidden &&
+          program->hidden, "Widgets mode shows the first screen");
+    (void)tiku_trk_builtin_shell_snapshot(&snap);
+    check(snapshot_flags(one, 0, 1) && snapshot_flags(two, 1, 1),
+          "the snapshot reports the widget of the other screen as hidden");
+    pill = desktop_widget_screens_rect(app);
+    check(pill.w == 2 * DESK_SCREEN_PILL_W &&
+          pill.x == desktop_widget_snap_rect(app).x +
+                    desktop_widget_snap_rect(app).w + 8 &&
+          pill.y == desktop_widget_snap_rect(app).y,
+          "the pill of two numbers is beside Snap");
+    wsnap_work_area(app, &area[0], &area[1], &area[2], &area[3], &area[4],
+                    &area[5]);
+    check(area[4] == pill.x + pill.w && desktop_widget_pills_rect(app).w ==
+                                            pill.x + pill.w - 12,
+          "a dragged widget aligns beside it");
+    check(screen_fill(app, 1) == TIKU_C_SELECT &&
+          screen_fill(app, 2) == TIKU_C_PANEL,
+          "the number of the screen shown is filled");
+
+    /* A held number is filled at once, and the release changes the screen.
+     * The close box of the focused widget under it does not call the lens. */
+    tiku_workspace_activate(app->desk, one);
+    for (int i = 0; i < 80 * 80; i++) {
+        one->frame.x = pill.x + 30 + i % 80;
+        one->frame.y = pill.y - 40 + i / 80;
+        if (close_box_at(app, pill.x + 66, pill.y + 14)) {
+            break;
+        }
+    }
+    check(close_box_at(app, pill.x + 66, pill.y + 14),
+          "a widget's close box is under the second number");
+    tap_screen(app, &lp, 2, 1);
+    check(app->widget_screen_pressed == 2 && app->widget_screen == 0 &&
+          !app->lens.shown && screen_fill(app, 2) == TIKU_C_SELECT &&
+          screen_fill(app, 1) == TIKU_C_PANEL,
+          "a held number is filled before its screen shows");
+    app->dirty = 0;
+    tap_screen(app, &lp, 2, 0);
+    check(app->widget_screen == 1 && one->hidden && !two->hidden &&
+          program->hidden && app->widget_screen_pressed == 0,
+          "its release shows the second screen alone");
+    (void)tiku_trk_builtin_shell_snapshot(&snap);
+    check(snap.win_count >= 3 && snap.widget_screen == 1 &&
+          snapshot_flags(one, 1, 1) && snapshot_flags(two, 0, 1),
+          "the snapshot follows");
+    for (int i = 0; i < snap.win_count; i++) {
+        if (snap.wins[i].id == first || snap.wins[i].id == second) {
+            check(snap.wins[i].screen == (snap.wins[i].id == second),
+                  "the snapshot has each widget's screen");
+        }
+    }
+
+    /* The number of the shown screen leads to the next, around the end. */
+    tap_screen(app, &lp, 2, 1);
+    tap_screen(app, &lp, 2, 0);
+    check(app->widget_screen == 0 && !one->hidden && two->hidden,
+          "a tap on the shown number shows the next screen");
+    tap_screen(app, &lp, 2, 1);
+    {
+        tiku_event_t ev = { .type = TIKU_EVENT_POINTER_MOVE,
+                            .x = pill.x + 40, .y = pill.y - 60 };
+
+        (void)app->widget_screen_responder.move(app, &ev, &damage);
+        check(app->widget_screen_pressed == 0 && damage.w == pill.w + 8,
+              "a number is let go when the pointer leaves the pill");
+        ev.type = TIKU_EVENT_POINTER_UP;
+        ev.button = 1;
+        desktop_pointer_up(app, &ev, &lp);
+    }
+    check(app->widget_screen == 0 && !one->hidden, "and no screen changes");
+
+    /* A widget opened on the second screen stays on it. */
+    desktop_show_widget_screen(app, 1);
+    opened = tiku_workspace_open(app->desk, "Stocks",
+                                 (tiku_rect_t){ 300, 120, 180, 120 },
+                                 NULL, NULL, NULL);
+    opened->auto_hide_tab = 1;
+    check(desktop_widget_screens(app) == 2, "a new widget adds no screen");
+    desktop_show_widget_screen(app, 0);
+    check(opened->hidden && opened->widget_screen == 1 && !one->hidden,
+          "a new widget belongs to the screen it was opened on");
+    check(tiku_trk_builtin_shell_show_widget_screen(2) == 0 &&
+          tiku_trk_builtin_shell_show_widget_screen(-1) == 0 &&
+          app->widget_screen == 0 && !one->hidden,
+          "a screen without widgets is not shown");
+
+    /* Moving the focused widget to another screen takes the focus away. */
+    desktop_show_widget_screen(app, 1);
+    tiku_workspace_activate(app->desk, opened);
+    desktop_show_widget_screen(app, 0);
+    check(tiku_workspace_focused(app->desk) != opened,
+          "a hidden widget has no focus after a change of screen");
+    tiku_workspace_activate(app->desk, one);
+    (void)tiku_trk_builtin_shell_widget_screen(first, 1);
+    check(one->hidden && tiku_workspace_focused(app->desk) != one,
+          "nor after it is given another screen");
+    (void)tiku_trk_builtin_shell_widget_screen(first, 0);
+    check(!one->hidden, "a widget given the shown screen shows");
+
+    /* The Desktop and a second entry. */
+    check(tiku_trk_builtin_shell_show_widget_screen(1) == 1 && one->hidden,
+          "the shell call changes the screen");
+    (void)tiku_trk_builtin_shell_set_widget_mode(0);
+    check(!one->hidden && !two->hidden && !opened->hidden && !program->hidden,
+          "the Desktop shows the widgets of every screen again");
+    check(tiku_trk_builtin_shell_show_widget_screen(0) == 0 &&
+          tiku_trk_builtin_shell_show_widget_screen(1) == 0 &&
+          app->widget_screen == 1, "and has no other to show");
+    (void)tiku_trk_builtin_shell_set_widget_mode(1);
+    check(app->widget_screen == 1 && one->hidden && !two->hidden,
+          "Widgets mode comes back to the screen it was left on");
+
+    /* The last screen goes with its last widget, and the pill with it. */
+    tiku_workspace_close(app->desk, two);
+    tiku_workspace_close(app->desk, opened);
+    check(app->widget_enter_responder.tick(app, 5000, &damage) == 1 &&
+          app->widget_screen == 0 && !one->hidden,
+          "without a widget on it the last screen gives way to the one before");
+    pill = desktop_widget_screens_rect(app);
+    check(pill.w == 0 && !app->widget_screen_responder.hit(
+                              app, pill.x + 2, pill.y + 14) &&
+          app->widget_enter_responder.tick(app, 6000, &damage) == 0,
+          "one screen has no pill");
+    check(desktop_widget_pills_rect(app).w ==
+              desktop_widget_snap_rect(app).x +
+              desktop_widget_snap_rect(app).w - 12,
+          "the space of the pills ends with Snap");
+
+    (void)tiku_trk_builtin_shell_set_widget_mode(0);
+    tiku_workspace_close(app->desk, one);
+    tiku_workspace_close(app->desk, program);
+    desktop_offer_builtins(NULL);
+    app->lens.used = saved_lens;
+}
+
 /** @brief Whether the surface's pixel at (@p x, @p y) is @p colour. */
 static int
 px_is(desktop_t *app, int x, int y, tiku_rgb_t colour)
@@ -2299,6 +2521,7 @@ main(void)
     desktop_context_menu(app, a);
     deskbar_autohide_tap(app);
     widget_mode_cycle(app);
+    widget_screens_cycle(app);
     for (i = 0; i <= 2; i++) {
         widget_pills_light(app, i);
     }

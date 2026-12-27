@@ -168,6 +168,8 @@
 #define DESK_PILL_MODE 1
 #define DESK_PILL_SNAP 2
 #define DESK_PILL_THEME 3
+/** Width of one number of the screen pill, in pixels. */
+#define DESK_SCREEN_PILL_W 44
 /** How long a pill stays lit after the last full frame presented with it,
  *  in microseconds. */
 #define DESK_PILL_LIT_US 200000
@@ -752,6 +754,8 @@ typedef struct desktop {
     int                  widget_enter_pressed; /**< 1 while pointer is held on the desktop's mode pill */
     int                  widget_return_pressed; /**< 1 while pointer is held on the return pill */
     int                  widget_snap_pressed; /**< 1 while pointer is held on the snap pill */
+    int                  widget_screen; /**< the screen of widgets that Widgets mode shows, from 0 */
+    int                  widget_screen_pressed; /**< the number, from 1, that a release of the screen pill shows; 0 while it is not held */
     int                  theme_pill_pressed; /**< 1 while pointer is held on the lower-right theme pill */
     int                  widget_pill_lit; /**< DESK_PILL_*: the pill drawn lit after its action */
     int                  widget_pill_flipped; /**< 1 while the mode pill is drawn with its switch and label at the mode asked for */
@@ -954,6 +958,7 @@ typedef struct desktop {
     tiku_trk_responder_t  widget_enter_responder; /**< lower-left mode pill on the desktop */
     tiku_trk_responder_t  widget_return_responder; /**< return pill in widget mode */
     tiku_trk_responder_t  widget_snap_responder; /**< snap pill in widget mode */
+    tiku_trk_responder_t  widget_screen_responder; /**< screen pill in widget mode */
     tiku_trk_responder_t  theme_pill_responder; /**< lower-right theme pill, in both modes */
     desktop_bar_t         bar;          /**< the Deskbar responder's state
                                          *   between events */
@@ -1515,6 +1520,14 @@ void desktop_save_theme(desktop_t *app);
 void desktop_apply_theme_now(desktop_t *app, int mode);
 /** @brief Show widgets alone when @p enable is nonzero. Both views share the selected theme. */
 void desktop_set_widget_mode(desktop_t *app, int enable);
+/**
+ * @brief Show screen @p screen of the widgets, from 0, in Widgets mode and
+ *        hide the widgets of the others.  A widget opened since the last
+ *        change belongs to the screen it was opened on.
+ */
+void desktop_show_widget_screen(desktop_t *app, int screen);
+/** @brief How many screens the open widgets are on in Widgets mode, 1 or more. */
+int desktop_widget_screens(const desktop_t *app);
 /** @brief Snap open widgets into non-overlapping placement on screen. */
 void desktop_arrange_widgets(desktop_t *app);
 /**
@@ -1540,7 +1553,12 @@ void desktop_draw_widget_enter(desktop_t *app);
 tiku_rect_t desktop_widget_return_rect(const desktop_t *app);
 /** @brief Floating Snap-layout pill rectangle in widgets-only mode. */
 tiku_rect_t desktop_widget_snap_rect(const desktop_t *app);
-/** @brief Paint the floating Desktop return and Snap pills in widgets-only mode. */
+/** @brief The screen pill right of the Snap pill, a number for each screen
+ *         of widgets; of no width while there is one screen. */
+tiku_rect_t desktop_widget_screens_rect(const desktop_t *app);
+/** @brief The lower-left rectangle around every pill of Widgets mode there. */
+tiku_rect_t desktop_widget_pills_rect(const desktop_t *app);
+/** @brief Paint the floating Desktop return, Snap and screen pills in widgets-only mode. */
 void desktop_draw_widget_return(desktop_t *app);
 /**
  * @brief The theme pill's rectangle: the lower-right corner of the screen,
