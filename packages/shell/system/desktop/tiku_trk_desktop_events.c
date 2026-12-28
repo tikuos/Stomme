@@ -931,7 +931,7 @@ desktop_widget_tab_tick(desktop_t *app, int64_t now)
     app->widget_tab_win = NULL;
     app->widget_tab_gen = 0u;
     app->widget_tab_touched = 0;
-    desktop_damage(app, focused->frame);
+    desktop_damage(app, tiku_window_focus_area(focused));
     if (!app->widget_mode) {
         desktop_damage_later(app, tiku_trk_deskbar_frame(app->deskbar));
         if (app->gbar_on == 1) {

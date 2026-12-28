@@ -1772,13 +1772,19 @@ typedef struct {
     const tiku_app_services_t *svc;
     uint32_t                   win_id;
     int                        events;
+    int                        paints; /**< paint calls since damage_clear() */
+    tiku_rect_t                clip;   /**< the last paint call's clip */
 } test_embed_scroll_t;
 
 static test_embed_scroll_t g_embed_scroll;
 
 static void test_embed_scroll_paint(void *app, uint32_t id, tiku_surface_t *s)
 {
-    (void)app; (void)id;
+    test_embed_scroll_t *st = app;
+
+    (void)id;
+    st->clip = s->clip;
+    st->paints++;
     tiku_fill(s, (tiku_rect_t){ 0, 0, s->w, s->h }, TIKU_C_DOC);
 }
 
@@ -1825,6 +1831,86 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
     return g_offer_embed_builtin ? list : NULL;
 }
 
+/** @brief Whether the desktop is asked for exactly @p rect in one bounded frame. */
+static int
+damage_is(const desktop_t *app, tiku_rect_t rect)
+{
+    return app->dirty == 2 && app->damage.x == rect.x &&
+           app->damage.y == rect.y && app->damage.w == rect.w &&
+           app->damage.h == rect.h && app->damage_next.w == 0;
+}
+
+/** @brief Clear the damage asked for and the clip the fixture last painted. */
+static void
+damage_clear(desktop_t *app)
+{
+    app->dirty = 0;
+    app->damage = app->damage_next = (tiku_rect_t){ 0, 0, 0, 0 };
+    g_embed_scroll.clip = (tiku_rect_t){ 0, 0, 0, 0 };
+    g_embed_scroll.paints = 0;
+}
+
+/** @brief A drawn window's redraw covers its content, and a part only itself. */
+static void
+embed_redraw_bounded(desktop_t *app, tiku_window_t *w)
+{
+    const tiku_app_services_t *svc = g_embed_scroll.svc;
+    uint32_t id = g_embed_scroll.win_id;
+    tiku_rect_t content = tiku_window_content(w);
+    tiku_rect_t part = { 40, 30, 52, 44 };
+
+    draw_all(app);
+    damage_clear(app);
+    svc->redraw(svc->ctx, id);
+    check(damage_is(app, content), "redraw() damages the window's content");
+    draw_all(app);
+    check(g_embed_scroll.paints == 1 && g_embed_scroll.clip.w == content.w &&
+          g_embed_scroll.clip.h == content.h,
+          "redraw() paints the whole content once");
+
+    check(svc->redraw_part != NULL, "the services offer redraw_part()");
+    if (svc->redraw_part == NULL) return;
+    damage_clear(app);
+    svc->redraw_part(svc->ctx, id, part);
+    check(damage_is(app, (tiku_rect_t){ content.x + 40, content.y + 30, 52, 44 }),
+          "redraw_part() damages the part");
+    draw_all(app);
+    check(g_embed_scroll.paints == 1 && g_embed_scroll.clip.x == part.x &&
+          g_embed_scroll.clip.y == part.y && g_embed_scroll.clip.w == part.w &&
+          g_embed_scroll.clip.h == part.h,
+          "redraw_part() paints with the part as the clip");
+
+    damage_clear(app);
+    svc->redraw_part(svc->ctx, id,
+                     (tiku_rect_t){ -10, content.h - 6, content.w + 90, 40 });
+    check(damage_is(app, (tiku_rect_t){ content.x, content.y + content.h - 6,
+                                        content.w, 6 }),
+          "a part past the content is cut to it");
+
+    damage_clear(app);
+    svc->redraw_part(svc->ctx, id, (tiku_rect_t){ content.w, 0, 20, 20 });
+    svc->redraw_part(svc->ctx, id, (tiku_rect_t){ 10, 10, 0, 20 });
+    svc->redraw_part(svc->ctx, id + 1u, part);
+    check(app->dirty == 0, "a part outside, an empty one or another window draws nothing");
+    tiku_workspace_cache_mode(app->desk, TIKU_CACHE_REFRESH);
+    tiku_workspace_draw(app->desk);
+    g_embed_scroll.paints = 0;
+    svc->redraw_part(svc->ctx, id, (tiku_rect_t){ content.w, 0, 20, 20 });
+    tiku_workspace_cache_mode(app->desk, TIKU_CACHE_REUSE);
+    tiku_workspace_draw(app->desk);
+    check(g_embed_scroll.paints == 0, "and the window's kept content stays valid");
+
+    /* A hidden window draws nothing, and its new content once it shows. */
+    w->hidden = 1;
+    svc->redraw_part(svc->ctx, id, part);
+    svc->redraw(svc->ctx, id);
+    check(app->dirty == 0, "a hidden window's redraw asks for no frame");
+    w->hidden = 0;
+    tiku_workspace_cache_mode(app->desk, TIKU_CACHE_REUSE);
+    tiku_workspace_draw(app->desk);
+    check(g_embed_scroll.paints == 1, "the window paints again when it shows");
+}
+
 /** @brief Embedded apps stay opaque with bounded content damage during drags and scrolls. */
 static void
 embed_scroll_damage_bounded(desktop_t *app)
@@ -1849,15 +1935,7 @@ embed_scroll_damage_bounded(desktop_t *app)
     content = tiku_window_content(w);
     check(w->opaque == 1, "embedded window is marked opaque");
 
-    /* services->redraw() stays bounded to the window frame (dirty == 2). */
-    app->dirty = 0;
-    app->damage = (tiku_rect_t){ 0, 0, 0, 0 };
-    g_embed_scroll.svc->redraw(g_embed_scroll.svc->ctx, g_embed_scroll.win_id);
-    check(app->dirty == 2 &&
-          app->damage.x <= w->frame.x && app->damage.y <= w->frame.y &&
-          app->damage.x + app->damage.w >= w->frame.x + w->frame.w &&
-          app->damage.y + app->damage.h >= w->frame.y + w->frame.h,
-          "embed_svc_redraw damages window frame without full-screen refresh");
+    embed_redraw_bounded(app, w);
 
     /* Press, drag-move, release, wheel, and key on focused embedded window must
      * not force full-screen tiku_trk_damage_all() / TIKU_CACHE_REFRESH. */
@@ -1983,8 +2061,8 @@ widget_cache_and_focus_bounded(desktop_t *app)
     check(windows_press(app, &ev, &dmg) == 0, "background tap passes through");
     check(!tiku_trk_damage_is_all(dmg) &&
           dmg.x == w->frame.x && dmg.y == w->frame.y &&
-          dmg.w == w->frame.w && dmg.h == w->frame.h,
-          "unfocusing floating widget bounds damage to widget frame");
+          dmg.w > 0 && dmg.y + dmg.h <= tiku_window_content(w).y,
+          "unfocusing floating widget bounds damage to its tab");
     check(app->damage_next.w > 0, "unfocusing defers Deskbar repaint");
 #else
     tiku_workspace_deactivate(app->desk, w);
@@ -2091,8 +2169,10 @@ widget_enter_persistent_and_tab_timeout(desktop_t *app)
     desktop_widget_tab_tick(app, t0 + DESKTOP_WIDGET_TAB_IDLE_US * 3);
     check(tiku_workspace_focused(app->desk) == NULL,
           "floating widget deactivates after idle timeout to hide its tab");
-    check(app->dirty == 2 && app->damage.w > 0 && app->damage.w < app->surf->w,
-          "widget tab auto-hide uses bounded partial damage");
+    check(app->dirty == 2 && app->damage.w > 0 &&
+          app->damage.y + app->damage.h <=
+              tiku_window_content(w).y + TIKU_WINDOW_SHADOW,
+          "widget tab auto-hide repaints the tab and not the widget");
     check(app->damage_next.w > 0,
           "widget tab auto-hide defers Deskbar repaint");
 
@@ -2110,6 +2190,211 @@ widget_enter_persistent_and_tab_timeout(desktop_t *app)
         tiku_workspace_close(app->desk, normal);
     }
     tiku_workspace_close(app->desk, w);
+}
+
+/** @brief Check that a partial repaint covers a complete window frame. */
+static int
+covers_frame(tiku_rect_t damage, tiku_rect_t frame)
+{
+    return !tiku_trk_damage_is_all(damage) &&
+           damage.x <= frame.x && damage.y <= frame.y &&
+           damage.x + damage.w >= frame.x + frame.w &&
+           damage.y + damage.h >= frame.y + frame.h;
+}
+
+/** @brief A content that tells its window's part of the screen from others'. */
+static void
+test_pattern_draw(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r, void *ctx)
+{
+    const tiku_rgb_t *color = ctx;
+
+    (void)w;
+    tiku_fill(s, r, *color);
+    for (int y = r.y; y < r.y + r.h; y += 7) {
+        tiku_hline(s, r.x, y, r.w, TIKU_RGB(0x20, 0x60, 0xa0));
+    }
+}
+
+/**
+ * @brief Draw the frames asked for, then a full one.
+ * @return the pixels outside the Deskbar that the full frame changes, or -1
+ *         when the frames asked for are full ones or none.
+ */
+static long
+bounded_differs(desktop_t *app)
+{
+    tiku_surface_t *s = app->surf;
+    size_t n = (size_t)tiku_surface_stride(s) * s->h, i;
+    tiku_rect_t bar = tiku_trk_deskbar_frame(app->deskbar);
+    tiku_rgb_t *was = malloc(n * sizeof *was);
+    long differ = app->dirty == 2 && was != NULL ? 0 : -1;
+
+    for (int turns = 0; app->dirty == 2 && turns < 4; turns++) {
+        draw_all(app);
+    }
+    if (differ < 0 || app->dirty) {
+        free(was);
+        return -1;
+    }
+    memcpy(was, s->px, n * sizeof *was);
+    desktop_damage_all(app);
+    draw_all(app);
+    for (i = 0; i < n; i++) {
+        if (was[i] != s->px[i] &&
+            !tiku_rect_contains(bar, (int)(i % (size_t)tiku_surface_stride(s)),
+                                (int)(i / (size_t)tiku_surface_stride(s)))) {
+            differ++;
+        }
+    }
+    free(was);
+    return differ;
+}
+
+/** @brief Press at @p x, @p y and take the damage as the desktop does. */
+static tiku_rect_t
+press_at(desktop_t *app, int x, int y)
+{
+    tiku_event_t ev = { .type = TIKU_EVENT_POINTER_DOWN, .button = 1,
+                        .x = x, .y = y };
+    tiku_rect_t dmg;
+
+    app->dirty = 0;
+    app->damage = app->damage_next = (tiku_rect_t){ 0, 0, 0, 0 };
+    (void)windows_press(app, &ev, &dmg);
+    desktop_take_damage(app, dmg);
+    app->prefs_track = NULL;
+    return dmg;
+}
+
+/** @brief Open a window with a plain handler and a content of @p color. */
+static tiku_window_t *
+open_pattern(desktop_t *app, const char *title, tiku_rect_t frame,
+             tiku_rgb_t *color, int widget)
+{
+    tiku_window_t *w = tiku_workspace_open(app->desk, title, frame,
+                                           test_pattern_draw, color, NULL);
+
+    if (w != NULL) {
+        tiku_window_set_tab_auto_hide(w, widget);
+        tiku_window_set_opaque(w, 1);
+        tiku_window_set_handlers(w, test_widget_noop_event, NULL, NULL);
+    }
+    return w;
+}
+
+/**
+ * @brief A widget's focus repaints its tab, a widget brought to the front
+ *        what it overlaps, and every bounded frame equals a full one.
+ */
+static void
+widget_focus_repaints_tab(desktop_t *app)
+{
+    static tiku_rgb_t red = TIKU_RGB(0xc0, 0x40, 0x40);
+    static tiku_rgb_t green = TIKU_RGB(0x40, 0xa0, 0x40);
+    static tiku_rgb_t sand = TIKU_RGB(0xd0, 0xc0, 0x90);
+    tiku_window_t *left, *right, *over, *one, *two, *three;
+    tiku_rect_t dmg, content;
+    int64_t t0 = 50000000LL;
+
+    printf("A widget's focus repaints its tab and not its content\n");
+    left = open_pattern(app, "Left", (tiku_rect_t){ 40, 90, 200, 160 }, &red, 1);
+    right = open_pattern(app, "Right", (tiku_rect_t){ 300, 90, 200, 160 }, &green, 1);
+    check(left != NULL && right != NULL, "opened two widgets side by side");
+    if (left == NULL || right == NULL) return;
+    tiku_workspace_deactivate(app->desk, right);
+    app->widget_mode = 1;   /* no Deskbar to repaint beside the widgets */
+    desktop_damage_all(app);
+    draw_all(app);
+
+    content = tiku_window_content(right);
+    dmg = press_at(app, content.x + 20, content.y + 60);
+    check(tiku_workspace_focused(app->desk) == right, "a press focuses a widget");
+    check(dmg.w > 0 && dmg.y == right->frame.y && dmg.y + dmg.h <= content.y,
+          "the press repaints the widget's tab");
+    check(bounded_differs(app) == 0, "the tab's frame equals a full frame");
+
+    dmg = press_at(app, content.x + 20, content.y + 60);
+    check(tiku_trk_damage_is_none(dmg) && app->dirty == 0,
+          "a press on the focused widget repaints nothing");
+
+    /* Left is below right in the stack and apart from it on the screen. */
+    content = tiku_window_content(left);
+    dmg = press_at(app, content.x + 20, content.y + 60);
+    check(tiku_workspace_focused(app->desk) == left, "a press moves the focus");
+    check(dmg.w > 0 && dmg.y + dmg.h <= content.y &&
+          app->damage_next.y + app->damage_next.h <=
+              content.y + TIKU_WINDOW_SHADOW,
+          "raising a widget apart from the others repaints the two tabs");
+    check(bounded_differs(app) == 0, "both tabs' frames equal a full frame");
+
+    app->widget_tab_win = NULL;
+    desktop_widget_tab_tick(app, t0);
+    app->dirty = 0;
+    desktop_widget_tab_tick(app, t0 + DESKTOP_WIDGET_TAB_IDLE_US);
+    check(tiku_workspace_focused(app->desk) == NULL, "the widget's tab hides");
+    check(bounded_differs(app) == 0, "hiding the tab equals a full frame");
+
+    /* A hidden widget above does not count as overlapped. */
+    over = open_pattern(app, "Over", (tiku_rect_t){ 150, 130, 220, 160 }, &sand, 1);
+    check(over != NULL, "opened a widget over both");
+    if (over == NULL) return;
+    tiku_workspace_deactivate(app->desk, over);
+    over->hidden = 1;
+    dmg = press_at(app, content.x + 20, content.y + 60);
+    check(dmg.w > 0 && dmg.y + dmg.h <= content.y,
+          "raising a widget over a hidden one repaints its tab");
+    tiku_workspace_deactivate(app->desk, left);
+    tiku_workspace_activate(app->desk, over);
+    tiku_workspace_deactivate(app->desk, over);
+    over->hidden = 0;
+    desktop_damage_all(app);
+    draw_all(app);
+
+    /* Raised from under another, a widget shows where they overlap. */
+    dmg = press_at(app, content.x + 10, content.y + 60);
+    check(tiku_workspace_focused(app->desk) == left &&
+          tiku_peek(app->surf, 200, 180) != red, "the overlapped widget is raised");
+    check(dmg.x + dmg.w >= left->frame.x + left->frame.w &&
+          dmg.y + dmg.h >= left->frame.y + left->frame.h,
+          "raising it repaints the overlap");
+    check(bounded_differs(app) == 0, "the raised widget's frames equal a full frame");
+    check(tiku_peek(app->surf, 200, 180) == red, "the raised widget covers the other");
+
+    /* Left and Over keep their order while Right is raised over Over. */
+    content = tiku_window_content(right);
+    dmg = press_at(app, content.x + content.w - 20, content.y + 60);
+    check(dmg.x >= right->frame.x - TIKU_WINDOW_SHADOW &&
+          (app->damage_next.w == 0 ||
+           app->damage_next.y + app->damage_next.h <=
+               content.y + TIKU_WINDOW_SHADOW),
+          "windows that keep their order repaint nothing where they overlap");
+    check(bounded_differs(app) == 0, "and the frames equal a full frame");
+    tiku_workspace_close(app->desk, over);
+    tiku_workspace_close(app->desk, left);
+    tiku_workspace_close(app->desk, right);
+
+    /* Program windows keep their tabs; the focus changes tab and shadow. */
+    app->widget_mode = 0;
+    one = open_pattern(app, "One", (tiku_rect_t){ 40, 130, 200, 160 }, &red, 0);
+    two = open_pattern(app, "Two", (tiku_rect_t){ 160, 90, 200, 160 }, &green, 0);
+    three = open_pattern(app, "Three", (tiku_rect_t){ 300, 130, 180, 160 }, &sand, 0);
+    check(one != NULL && two != NULL && three != NULL, "opened three program windows");
+    if (one == NULL || two == NULL || three == NULL) return;
+    desktop_damage_all(app);
+    draw_all(app);
+    for (int turn = 0; turn < 2; turn++) {
+        tiku_window_t *raised = turn ? two : one;
+
+        dmg = press_at(app, raised->frame.x + 30,
+                       raised->frame.y + tiku_window_tab_h() + 1);
+        check(tiku_workspace_focused(app->desk) == raised &&
+              covers_frame(dmg, raised->frame),
+              "a press on a program window's border repaints the window");
+        check(bounded_differs(app) == 0, "its frames equal a full frame");
+    }
+    tiku_workspace_close(app->desk, three);
+    tiku_workspace_close(app->desk, two);
+    tiku_workspace_close(app->desk, one);
 }
 
 /** @brief Check the guide pixels against a uniform window and background. */
@@ -2133,16 +2418,6 @@ check_widget_guides(desktop_t *app, tiku_window_t *w, int vertical)
     }
     check(!inside, "alignment guides leave the moving window intact");
     check(visible > 0, "alignment marks appear outside the moving window");
-}
-
-/** @brief Check that a partial repaint covers a complete window frame. */
-static int
-covers_frame(tiku_rect_t damage, tiku_rect_t frame)
-{
-    return !tiku_trk_damage_is_all(damage) &&
-           damage.x <= frame.x && damage.y <= frame.y &&
-           damage.x + damage.w >= frame.x + frame.w &&
-           damage.y + damage.h >= frame.y + frame.h;
 }
 
 /** @brief Widget tabs and bodies follow the pointer until a nearby drop. */
@@ -2532,6 +2807,7 @@ main(void)
     embed_scroll_damage_bounded(app);
     widget_cache_and_focus_bounded(app);
     widget_enter_persistent_and_tab_timeout(app);
+    widget_focus_repaints_tab(app);
     widget_magnetic_drag_snap(app);
     for (i = 0; i < app->folder_count; i++) {
         tiku_trk_poseview_free(app->folders[i].view);

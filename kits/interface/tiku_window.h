@@ -289,6 +289,13 @@ int tiku_window_send(tiku_window_t *window,
  */
 tiku_rect_t tiku_window_content(const tiku_window_t *window);
 
+/**
+ * @brief What a change of the focus alters of @p window: the frame, or for
+ *        one that hides its tab the tab and the corner beneath it.
+ * @note The shadow of a frame reaches TIKU_WINDOW_SHADOW past it.
+ */
+tiku_rect_t tiku_window_focus_area(const tiku_window_t *window);
+
 /** @brief Publish (or clear, with NULL) the window's menu description. */
 void tiku_window_publish_menus(struct tiku_window *window,
                                     const tiku_menuset_t *menus,

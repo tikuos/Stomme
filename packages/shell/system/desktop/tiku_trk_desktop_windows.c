@@ -784,7 +784,7 @@ windows_press(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
         tiku_window_t *focused = tiku_workspace_focused(app->desk);
         if (ev->button == 1 && focused && focused->auto_hide_tab) {
             tiku_workspace_deactivate(app->desk, focused);
-            *damage = focused->frame;
+            *damage = tiku_window_focus_area(focused);
             if (!app->widget_mode) {
                 desktop_damage_later(app, tiku_trk_deskbar_frame(app->deskbar));
                 if (app->gbar_on == 1) {

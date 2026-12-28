@@ -308,6 +308,12 @@ typedef struct tiku_app_services {
                            void *app);
     /** @brief Have a window from open_drawn() drawn again. */
     void (*redraw)(void *ctx, uint32_t id);
+    /**
+     * @brief Have @p part of such a window drawn again, in the content's own
+     *        coordinates: @p draw is then called with a clip inside it.
+     * @note May be NULL: redraw() then covers the part.
+     */
+    void (*redraw_part)(void *ctx, uint32_t id, tiku_rect_t part);
 } tiku_app_services_t;
 
 /** @brief Which question pick() asks. */

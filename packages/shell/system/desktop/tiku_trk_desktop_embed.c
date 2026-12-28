@@ -839,6 +839,30 @@ tiku_trk_builtin_shell_embed_raise(const char *descriptor_id)
     return 0;
 }
 
+/**
+ * @brief Forget @p window's cached content and damage @p part of it, in the
+ *        content's own coordinates.
+ * @return 1, or 0 when no pixel of the part is on the screen.
+ */
+static int
+embed_damage(desktop_t *app, tiku_window_t *window, tiku_rect_t part)
+{
+    tiku_rect_t content = tiku_window_content(window);
+
+    part.x += content.x;
+    part.y += content.y;
+    part = tiku_rect_intersect(content, part);
+    if (part.w <= 0 || part.h <= 0) {
+        return 0;
+    }
+    tiku_workspace_cache_forget(app->desk, window);
+    if (!window->open || window->minimized || window->hidden) {
+        return 0;
+    }
+    desktop_damage_rect(app, part);
+    return 1;
+}
+
 int
 tiku_trk_builtin_shell_embed_damage(const char *descriptor_id,
                                     uint32_t win_id, tiku_rect_t rect)
@@ -860,25 +884,11 @@ tiku_trk_builtin_shell_embed_damage(const char *descriptor_id,
         }
         for (int j = 0; j < TIKU_TRK_EMBED_WINDOWS; j++) {
             struct embed_win *ew = &slot->win[j];
-            tiku_rect_t c, r;
 
             if (ew->window == NULL || ew->id != win_id) {
                 continue;
             }
-            if (!ew->window->open || ew->window->minimized ||
-                ew->window->hidden) {
-                return 0;
-            }
-            c = tiku_window_content(ew->window);
-            r = tiku_rect_intersect(c, (tiku_rect_t){
-                c.x + rect.x, c.y + rect.y, rect.w, rect.h
-            });
-            if (r.w <= 0 || r.h <= 0) {
-                return 0;
-            }
-            tiku_workspace_cache_forget(app->desk, ew->window);
-            desktop_damage_rect(app, r);
-            return 1;
+            return embed_damage(app, ew->window, rect);
         }
         return 0;
     }
@@ -1324,16 +1334,29 @@ embed_svc_open_drawn(void *ctx, const char *title, int w, int h,
     return draw != NULL ? embed_open_window(ctx, title, w, h, draw, app) : 0;
 }
 
-/** @brief Draw window @p id again: its cached content forgotten and its
- *         frame damaged. */
+/** @brief Draw a part of window @p id's content again. */
 static void
-embed_svc_redraw(void *ctx, uint32_t id)
+embed_svc_redraw_part(void *ctx, uint32_t id, tiku_rect_t part)
 {
     struct desktop_embed *slot = ctx;
     struct embed_win *ew = embed_win_of_id(slot, id);
 
     if (ew != NULL && ew->window != NULL) {
-        desktop_damage_window(slot->app, ew->window);
+        (void)embed_damage(slot->app, ew->window, part);
+    }
+}
+
+/** @brief Draw window @p id's content again. */
+static void
+embed_svc_redraw(void *ctx, uint32_t id)
+{
+    struct embed_win *ew = embed_win_of_id(ctx, id);
+
+    if (ew != NULL && ew->window != NULL) {
+        tiku_rect_t content = tiku_window_content(ew->window);
+
+        embed_svc_redraw_part(ctx, id,
+                              (tiku_rect_t){ 0, 0, content.w, content.h });
     }
 }
 
@@ -1966,6 +1989,7 @@ embed_start_document(desktop_t *app, const tiku_app_descriptor_t *descriptor, co
     slot->services.open = embed_svc_open;
     slot->services.open_drawn = embed_svc_open_drawn;
     slot->services.redraw = embed_svc_redraw;
+    slot->services.redraw_part = embed_svc_redraw_part;
     slot->services.frame = embed_svc_frame;
     slot->services.menus = embed_svc_menus;
     slot->services.close = embed_svc_close;

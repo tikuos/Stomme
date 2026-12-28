@@ -351,12 +351,44 @@ scope_add_rect(desktop_t *app, tiku_rect_t damage, tiku_rect_t rect)
     return joined;
 }
 
+/** @brief Whether @p window has pixels on the screen. */
+static int
+scope_shown(const tiku_window_t *window)
+{
+    return window->open && !window->minimized && !window->hidden;
+}
+
+/**
+ * @brief Add where two windows that swapped their order overlap, shadows
+ *        included; @p was holds each window's earlier place in the stack.
+ */
+static tiku_rect_t
+scope_add_restacked(desktop_t *app, tiku_rect_t damage,
+                    const desktop_scope_t *now, const int *was)
+{
+    for (int i = 0; i < now->count; i++) {
+        const tiku_window_t *low = now->at[i].window;
+
+        if (!scope_shown(low)) continue;
+        for (int j = i + 1; j < now->count; j++) {
+            const tiku_window_t *high = now->at[j].window;
+
+            if (was[i] < was[j] || !scope_shown(high)) continue;
+            damage = scope_add_rect(app, damage,
+                tiku_rect_intersect(shadow_reach(low->frame),
+                                    shadow_reach(high->frame)));
+        }
+    }
+    return damage;
+}
+
 tiku_rect_t
 desktop_scope_bound(desktop_t *app, const desktop_scope_t *before,
                     tiku_window_t *own, tiku_rect_t also, int menus)
 {
     desktop_scope_t now;
     tiku_rect_t damage = also;
+    int was[TIKU_WINDOW_MAX];
     int i, j;
 
     desktop_scope_begin(app, &now);
@@ -395,17 +427,20 @@ desktop_scope_bound(desktop_t *app, const desktop_scope_t *before,
                    sizeof now.at[i].frame) != 0) {
             return tiku_trk_damage_all();
         }
-        if (j != i || before->at[j].pressed != now.at[i].pressed ||
+        was[i] = j;
+        if (before->at[j].pressed != now.at[i].pressed ||
             before->at[j].title != now.at[i].title) {
             damage = tiku_trk_damage_union(damage, now.at[i].frame);
         }
     }
     if (now.focused != before->focused) {
         if (now.focused != NULL) {
-            damage = scope_add_rect(app, damage, now.focused->frame);
+            damage = scope_add_rect(app, damage,
+                                    tiku_window_focus_area(now.focused));
         }
         if (before->focused != NULL) {
-            damage = scope_add_rect(app, damage, before->focused->frame);
+            damage = scope_add_rect(app, damage,
+                                    tiku_window_focus_area(before->focused));
         }
         if (!app->widget_mode) {
             damage = scope_add_rect(app, damage,
@@ -415,6 +450,7 @@ desktop_scope_bound(desktop_t *app, const desktop_scope_t *before,
             }
         }
     }
+    damage = scope_add_restacked(app, damage, &now, was);
     if (own != NULL) {
         tiku_workspace_cache_forget(app->desk, own);
         damage = tiku_trk_damage_union(damage, own->frame);

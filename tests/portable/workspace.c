@@ -59,6 +59,43 @@ static tiku_surface_t *client_cache(void *context, int width, int height,
     return &client;
 }
 
+/**
+ * @brief Draw a window with the focus and without, and check that the pixels
+ *        that change lie in its focus area, shadow included.  A program's
+ *        shadow changes, a widget's does not.
+ * @return the pixels that change, or -1 when one lies outside.
+ */
+static long focus_changes(tiku_surface_t *s, int widget, int plain)
+{
+    static tiku_rgb_t red = 0xc04040;
+    tiku_rect_t frame = { 60, 50, 180, 130 }, area;
+    long changed = 0, cast = 0;
+    tiku_workspace_t *ws = tiku_workspace_init(storage.bytes, sizeof storage.bytes, s, NULL);
+    tiku_window_t *w = tiku_workspace_open(ws, "Clock", frame, paint, &red, NULL);
+
+    if (!w) return -1;
+    tiku_window_set_tab_auto_hide(w, widget);
+    tiku_window_set_plain(w, plain);
+    area = tiku_window_focus_area(w);
+    if (!widget || plain) {
+        if (memcmp(&area, &frame, sizeof area)) return -1;
+        area = (tiku_rect_t){ area.x - TIKU_WINDOW_SHADOW, area.y - TIKU_WINDOW_SHADOW,
+                              area.w + 2 * TIKU_WINDOW_SHADOW, area.h + 2 * TIKU_WINDOW_SHADOW };
+    }
+    tiku_workspace_activate(ws, w);
+    tiku_workspace_draw(ws);
+    memcpy(reference, pixels, sizeof pixels);
+    tiku_workspace_deactivate(ws, w);
+    tiku_workspace_draw(ws);
+    for (int i = 0; i < 320 * 240; i++) {
+        if (pixels[i] == reference[i]) continue;
+        if (!tiku_rect_contains(area, i % 320, i / 320)) return -1;
+        cast += !tiku_rect_contains(frame, i % 320, i / 320);
+        changed++;
+    }
+    tiku_workspace_deinit(ws);
+    return plain || (cast == 0) == widget ? changed : -1;
+}
 /** @brief Program windows cover widgets in the frame and in pointer dispatch. */
 static int widget_layers(tiku_surface_t *s)
 {
@@ -239,6 +276,8 @@ int main(void)
     CHECK(tiku_workspace_animating(ws) && pixels[96 * 320 + 112] == blue);
     tiku_workspace_deinit(ws);
     CHECK(widget_layers(&s) == 0);
+    CHECK(focus_changes(&s, 0, 0) > 0 && focus_changes(&s, 1, 0) > 0);
+    CHECK(focus_changes(&s, 1, 1) >= 0);
     ws=tiku_workspace_init(storage.bytes,sizeof storage.bytes,&s,NULL);
     for(int i=0;i<TIKU_WINDOW_MAX;++i)CHECK(tiku_workspace_open(ws,"Window",(tiku_rect_t){0,0,180,90},NULL,NULL,NULL));
     CHECK(!tiku_workspace_open(ws,"Full",(tiku_rect_t){0},NULL,NULL,NULL));

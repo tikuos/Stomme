@@ -560,6 +560,17 @@ tiku_window_content(const tiku_window_t *window)
     return content;
 }
 
+tiku_rect_t
+tiku_window_focus_area(const tiku_window_t *window)
+{
+    tiku_rect_t area;
+
+    if (window->plain || !window->auto_hide_tab) { return window->frame; }
+    area = tab_rect(window);
+    area.h += TIKU_WINDOW_RADIUS;
+    return area;
+}
+
 void
 tiku_window_set_size_controls(tiku_window_t *window,
                                    int resizable, int zoomable)
@@ -914,9 +925,11 @@ draw_window_at(tiku_workspace_t *workspace, tiku_window_t *window,
         draw_content(workspace, window, content, active);
         return;
     }
-    /* The shadow is the body's; the tab stands in the band above it. */
+    /* The shadow is the body's; the tab stands in the band above it.  A
+     * window that hides its tab casts the same shadow with the focus and
+     * without: tiku_window_focus_area() leaves the shadow out. */
     tiku_shadow(surface, body, TIKU_WINDOW_SHADOW_RADIUS, radius,
-                (active ? 0.45f : 0.30f) * lift);
+                (active && !window->auto_hide_tab ? 0.45f : 0.30f) * lift);
     unsigned corners = show_tab ? TIKU_CORNER_ALL & ~TIKU_CORNER_TL : TIKU_CORNER_ALL;
     int covered = cached_client(workspace, window, content, active);
 #if TIKU_WINDOW_OPAQUE_BANDS

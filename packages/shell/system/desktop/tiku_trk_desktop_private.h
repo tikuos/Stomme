@@ -1431,8 +1431,9 @@ void desktop_scope_begin(desktop_t *app, desktop_scope_t *scope);
  * All, when the handler asked for a full frame, when a window opened,
  * closed, moved, resized, hid or showed, or when an overlay changed.
  * Otherwise @p own's frame and @p also, with the frames of the windows that
- * were restacked or redressed and, when the focus moved, of the windows that
- * lost and gained it, the Deskbar and the global bar.
+ * were redressed, the overlaps of those that were restacked and, when the
+ * focus moved, what it alters of the windows that lost and gained it, the
+ * Deskbar and the global bar.
  * @note With @p menus nonzero the menus may have opened, closed or changed:
  * the area they covered before and cover now is added, and the cached
  * content of a folder window whose menu bar held a menu before or holds one
