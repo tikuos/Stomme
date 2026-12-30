@@ -50,6 +50,9 @@ struct tiku_workspace {
     struct {
         tiku_surface_t *pixels;
         int valid, active;
+        int changed;            /* forgotten since the content was drawn whole */
+        int used;               /* a frame was drawn from the copy */
+        int64_t whole_at;       /* the clock when it was drawn whole, or 0 */
     } cache[TIKU_WINDOW_MAX];
     int64_t now;                /* the clock, 0 when unset             */
     int animating;              /* the last draw left motion behind    */
@@ -65,6 +68,7 @@ struct tiku_workspace {
         int64_t length;         /* how long it takes, microseconds     */
     } ghost[4];
     int cache_mode;
+    int64_t cache_now;          /* the clock of the frame, 0 when not told */
     size_t cache_bytes;
     const tiku_theme_t *cache_theme;
     unsigned cache_font_gen;
@@ -88,7 +92,10 @@ void tiku_workspace_cache_forget(tiku_workspace_t *ws, tiku_window_t *w)
 {
     if (!ws) return;
     for (int i = 0; i < TIKU_WINDOW_MAX; i++)
-        if (!w || w == &ws->windows[i]) ws->cache[i].valid = 0;
+        if (!w || w == &ws->windows[i]) {
+            ws->cache[i].valid = 0;
+            ws->cache[i].changed = 1;
+        }
 }
 
 void tiku_workspace_cache_mode(tiku_workspace_t *ws, int mode)
@@ -105,6 +112,11 @@ void tiku_workspace_cache_mode(tiku_workspace_t *ws, int mode)
         tiku_workspace_cache_forget(ws, NULL);
         for (int i = 0; i < TIKU_WINDOW_MAX; i++) cache_free(ws, i);
     }
+}
+
+void tiku_workspace_cache_clock(tiku_workspace_t *ws, int64_t now_us)
+{
+    if (ws) ws->cache_now = now_us;
 }
 
 void tiku_workspace_cache_stats(tiku_workspace_t *ws,
@@ -772,9 +784,35 @@ draw_button(tiku_surface_t *surface, int x, int y, int zoom, int active,
 #define TIKU_WINDOW_CACHE_BYTES (64u * 1024u * 1024u)
 #endif
 
+/* A content drawn whole again this soon after the last time, changed in
+ * between and with no frame drawn from its copy, is changing with the
+ * frames: a video's, or a page following its window's corner. */
+#define CACHE_STEADY_US 250000
+
+/**
+ * @brief Whether the content of slot @p slot, drawn whole in this frame,
+ *        is left uncopied: its window is being resized, or it is changing
+ *        with the frames.  Without the frame's clock only a resize leaves
+ *        it uncopied.
+ */
+static int cache_passed(tiku_workspace_t *ws, int slot)
+{
+    int64_t since = ws->cache_now - ws->cache[slot].whole_at;
+    int changing = ws->cache_now != 0 && ws->cache[slot].whole_at != 0 &&
+        ws->cache[slot].changed && !ws->cache[slot].used &&
+        since >= 0 && since < CACHE_STEADY_US;
+
+    ws->cache[slot].whole_at = ws->cache_now;
+    ws->cache[slot].changed = 0;
+    ws->cache[slot].used = 0;
+    return changing || (ws->track_window == slot &&
+                        ws->track_what == TIKU_HIT_RESIZE);
+}
+
 /**
  * @brief Copy the content just drawn in @p r into slot @p slot's cache,
- *        when all of @p r is inside the clip and the caches stay within
+ *        when all of @p r is inside the clip, cache_passed() does not
+ *        leave it uncopied and the caches stay within
  *        TIKU_WINDOW_CACHE_BYTES.
  */
 static void cache_capture(tiku_workspace_t *ws, int slot, tiku_rect_t r,
@@ -787,8 +825,12 @@ static void cache_capture(tiku_workspace_t *ws, int slot, tiku_rect_t r,
     if (r.x < s->clip.x || r.y < s->clip.y ||
         r.x+r.w > s->clip.x+s->clip.w ||
         r.y+r.h > s->clip.y+s->clip.h) return;
+    if (cache_passed(ws, slot)) return;
     if (p && (p->w != r.w || p->h != r.h || p->scale != sc)) {
+        int64_t whole_at = ws->cache[slot].whole_at;
+
         cache_free(ws, slot); p = NULL;
+        ws->cache[slot].whole_at = whole_at;
     }
     if (!p) {
         if (!ws->surfaces.create) return;
@@ -864,6 +906,7 @@ static void draw_content(tiku_workspace_t *ws, tiku_window_t *w,
     if (s->clip.w <= 0 || s->clip.h <= 0) { tiku_clip_reset(s); return; }
     if (cached_client(ws, w, r, active)) {
         tiku_blit(s, r.x, r.y, p); ws->cache_hits++;
+        ws->cache[slot].used = 1;
     } else {
         int bounded = s->damage_active;
         tiku_rect_t region = s->damage, inside = s->clip;

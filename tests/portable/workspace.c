@@ -259,6 +259,71 @@ int main(void)
     tiku_workspace_draw(ws);
     CHECK(!memcmp(reference, pixels, sizeof pixels));
     tiku_workspace_deinit(ws);
+    /* A content that changes between whole frames less than a quarter of a
+     * second apart is drawn each time and not copied; one that stays the
+     * same, changes slowly or is drawn without a clock is copied. */
+    uint64_t drawn, drawn_now, used, used_now;
+    ops = (tiku_workspace_surfaces_t){ .create = client_cache, .release = release };
+    ws = tiku_workspace_init(storage.bytes, sizeof storage.bytes, &s, &ops);
+    a = tiku_workspace_open(ws, "Film", (tiku_rect_t){ 40, 40, 200, 120 }, paint, &red, NULL);
+    CHECK(a);
+    tiku_clip_damage(&s, NULL);
+    tiku_workspace_cache_mode(ws, TIKU_CACHE_REUSE);
+    tiku_workspace_cache_clock(ws, 1000000); tiku_workspace_draw(ws);
+    tiku_workspace_cache_stats(ws, &drawn, &used, NULL);
+    tiku_workspace_cache_clock(ws, 1050000); tiku_workspace_draw(ws);
+    tiku_workspace_cache_stats(ws, &drawn_now, &used_now, NULL);
+    CHECK(drawn_now == drawn && used_now == used + 1);
+    /* Changed after a frame was drawn from its copy: copied again. */
+    tiku_workspace_cache_forget(ws, a);
+    tiku_workspace_cache_clock(ws, 1100000); tiku_workspace_draw(ws);
+    tiku_workspace_cache_clock(ws, 1120000); tiku_workspace_draw(ws);
+    tiku_workspace_cache_stats(ws, &drawn_now, &used_now, NULL);
+    CHECK(drawn_now == drawn + 1 && used_now == used + 2);
+    /* Changed twice with no frame drawn from the copy between. */
+    tiku_workspace_cache_forget(ws, a);
+    tiku_workspace_cache_clock(ws, 1150000); tiku_workspace_draw(ws);
+    tiku_workspace_cache_forget(ws, a);
+    tiku_workspace_cache_clock(ws, 1200000); tiku_workspace_draw(ws);
+    tiku_workspace_cache_clock(ws, 1250000); tiku_workspace_draw(ws);
+    tiku_workspace_cache_stats(ws, &drawn_now, &used_now, NULL);
+    CHECK(drawn_now == drawn + 4 && used_now == used + 2);
+    tiku_workspace_cache_clock(ws, 1300000); tiku_workspace_draw(ws);
+    tiku_workspace_cache_stats(ws, &drawn_now, &used_now, NULL);
+    CHECK(drawn_now == drawn + 4 && used_now == used + 3);
+    tiku_workspace_cache_forget(ws, a);
+    tiku_workspace_cache_clock(ws, 1650000); tiku_workspace_draw(ws);
+    tiku_workspace_cache_forget(ws, a);
+    tiku_workspace_cache_clock(ws, 2050000); tiku_workspace_draw(ws);
+    tiku_workspace_cache_clock(ws, 2100000); tiku_workspace_draw(ws);
+    tiku_workspace_cache_stats(ws, &drawn_now, &used_now, NULL);
+    CHECK(drawn_now == drawn + 6 && used_now == used + 4);
+    tiku_workspace_cache_clock(ws, 0);
+    tiku_workspace_cache_forget(ws, a); tiku_workspace_draw(ws);
+    tiku_workspace_cache_forget(ws, a); tiku_workspace_draw(ws);
+    tiku_workspace_draw(ws);
+    tiku_workspace_cache_stats(ws, &drawn_now, &used_now, NULL);
+    CHECK(drawn_now == drawn + 8 && used_now == used + 5);
+    /* A window is not copied while its corner is dragged. */
+    tiku_workspace_begin_track(ws, a, TIKU_HIT_RESIZE, 240, 160);
+    CHECK(tiku_workspace_track(ws, 230, 150)); tiku_workspace_draw(ws);
+    tiku_workspace_end_track(ws); tiku_workspace_draw(ws);
+    tiku_workspace_cache_stats(ws, &drawn_now, &used_now, NULL);
+    CHECK(drawn_now == drawn + 10 && used_now == used + 5);
+    tiku_workspace_draw(ws);
+    tiku_workspace_cache_stats(ws, &drawn_now, &used_now, NULL);
+    CHECK(drawn_now == drawn + 10 && used_now == used + 6);
+    /* A content copied at a new size and changed again within the quarter
+     * of a second is not copied the second time. */
+    a->frame.w -= 10;
+    tiku_workspace_cache_forget(ws, a);
+    tiku_workspace_cache_clock(ws, 3000000); tiku_workspace_draw(ws);
+    tiku_workspace_cache_forget(ws, a);
+    tiku_workspace_cache_clock(ws, 3050000); tiku_workspace_draw(ws);
+    tiku_workspace_cache_clock(ws, 3100000); tiku_workspace_draw(ws);
+    tiku_workspace_cache_stats(ws, &drawn_now, &used_now, NULL);
+    CHECK(drawn_now == drawn + 13 && used_now == used + 6);
+    tiku_workspace_deinit(ws);
     /* The shrinking image of a closed widget stays under a program. */
     ops = (tiku_workspace_surfaces_t){ .capture = capture, .release = release };
     ws = tiku_workspace_init(storage.bytes, sizeof storage.bytes, &s, &ops);

@@ -473,6 +473,9 @@ draw_frame(desktop_t *app, const tiku_rect_t *damage, int64_t started)
     app->frame_damage = app->surf->clip;
     tiku_workspace_cache_mode(app->desk,
         partial ? TIKU_CACHE_REUSE : TIKU_CACHE_REFRESH);
+    /* With a display the caches get the clock; a scripted run's frames
+     * copy every content drawn whole. */
+    tiku_workspace_cache_clock(app->desk, app->host != NULL ? started : 0);
     app->frame_pixels += (uint64_t)app->surf->clip.w*app->surf->clip.h;
     if (partial) app->partial_frames++;
     else app->full_frames++;

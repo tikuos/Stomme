@@ -364,6 +364,13 @@ enum { TIKU_CACHE_OFF, TIKU_CACHE_REFRESH, TIKU_CACHE_REUSE };
  *       input gesture, so coordinates kept by controllers are current.
  */
 void tiku_workspace_cache_mode(tiku_workspace_t *workspace, int mode);
+/**
+ * @brief Tell the workspace the clock, in microseconds, of the frame it
+ *        draws next.  With a clock, a content that changes from one frame
+ *        to the next is drawn each time and not copied; at 0, the state
+ *        at init, every content drawn whole is copied.
+ */
+void tiku_workspace_cache_clock(tiku_workspace_t *workspace, int64_t now_us);
 /** @brief Invalidate one window (NULL invalidates all). */
 void tiku_workspace_cache_forget(tiku_workspace_t *workspace,
                                   tiku_window_t *window);
