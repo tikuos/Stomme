@@ -1033,7 +1033,9 @@ windows_move(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
     }
     if (tiku_workspace_tracking(app->desk)) {
         tiku_window_t *moving = tiku_workspace_moving(app->desk);
-        tiku_rect_t before = moving ? moving->frame : (tiku_rect_t){0};
+        /* The window whose frame follows the pointer: moved, or resized. */
+        tiku_window_t *tracked = moving ? moving : app->resize_track;
+        tiku_rect_t before = tracked ? tracked->frame : (tiku_rect_t){0};
 
         if (tiku_workspace_track(app->desk, ev->x, ev->y)) {
             if (app->resize_track != NULL) {
@@ -1044,8 +1046,8 @@ windows_move(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
             if (moving != NULL && moving->auto_hide_tab) {
                 *damage = desktop_widget_snap_move(app, moving, before);
             } else {
-                *damage = moving ? tiku_rect_union(before, moving->frame)
-                                 : tiku_trk_damage_all();
+                *damage = tracked ? tiku_rect_union(before, tracked->frame)
+                                  : tiku_trk_damage_all();
             }
         }
     }

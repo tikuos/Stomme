@@ -2420,6 +2420,55 @@ check_widget_guides(desktop_t *app, tiku_window_t *w, int vertical)
     check(visible > 0, "alignment marks appear outside the moving window");
 }
 
+/** @brief Each step of a corner drag repaints the frame before and after. */
+static void
+resize_repaints_the_window(desktop_t *app)
+{
+    tiku_window_t *w;
+    tiku_rect_t dmg, before, want;
+    tiku_event_t ev;
+    int bounded = 1;
+
+    printf("A corner drag repaints the window it resizes\n");
+    w = tiku_workspace_open(app->desk, "Sized",
+                            (tiku_rect_t){ 120, 90, 240, 180 },
+                            NULL, NULL, NULL);
+    check(w != NULL, "opened a window to resize");
+    if (w == NULL) return;
+    tiku_window_set_size_controls(w, 1, 0);
+    tiku_workspace_activate(app->desk, w);
+    ev = (tiku_event_t){
+        .type = TIKU_EVENT_POINTER_DOWN, .button = 1,
+        .x = w->frame.x + w->frame.w - 4, .y = w->frame.y + w->frame.h - 4
+    };
+    check(windows_press(app, &ev, &dmg) == 1 && app->resize_track == w &&
+          tiku_workspace_tracking(app->desk),
+          "a press on the corner starts a resize");
+    /* Twelve steps larger, then twelve smaller. */
+    for (int i = 0; i < 24; i++) {
+        int dx = i < 12 ? 3 : -3, dy = i < 12 ? 2 : -2;
+
+        before = w->frame;
+        ev = (tiku_event_t){
+            .type = TIKU_EVENT_POINTER_MOVE, .x = ev.x + dx, .y = ev.y + dy
+        };
+        (void)windows_move(app, &ev, &dmg);
+        want = tiku_rect_union(before, w->frame);
+        if (w->frame.w != before.w + dx || w->frame.h != before.h + dy ||
+            tiku_trk_damage_is_all(dmg) ||
+            dmg.x != want.x || dmg.y != want.y ||
+            dmg.w != want.w || dmg.h != want.h)
+            bounded = 0;
+    }
+    check(bounded, "a resize step repaints the frame before and the frame after");
+    ev.type = TIKU_EVENT_POINTER_UP;
+    ev.button = 1;
+    (void)windows_release(app, &ev, &dmg);
+    check(app->resize_track == NULL && !tiku_workspace_tracking(app->desk),
+          "the release ends the resize");
+    tiku_workspace_close(app->desk, w);
+}
+
 /** @brief Widget tabs and bodies follow the pointer until a nearby drop. */
 static void
 widget_magnetic_drag_snap(desktop_t *app)
@@ -2808,6 +2857,7 @@ main(void)
     widget_cache_and_focus_bounded(app);
     widget_enter_persistent_and_tab_timeout(app);
     widget_focus_repaints_tab(app);
+    resize_repaints_the_window(app);
     widget_magnetic_drag_snap(app);
     for (i = 0; i < app->folder_count; i++) {
         tiku_trk_poseview_free(app->folders[i].view);
