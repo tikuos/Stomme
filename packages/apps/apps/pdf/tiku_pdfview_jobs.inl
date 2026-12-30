@@ -224,7 +224,9 @@ static void pv_load_done(void *ctx)
     if (c->nsig) pv_sig_said(c, sigs, sizeof sigs);
     snprintf(said, sizeof said, "%d page%s%s.%s", c->npage,
              c->npage == 1 ? "" : "s", c->noutline ? ", with an outline" : "",
-             c->nsig ? sigs : " Drag across text to select it; Ctrl+F finds.");
+             c->nsig ? sigs : c->touch
+             ? " Drag to move the page; hold, then drag, to select text."
+             : " Drag across text to select it; Ctrl+F finds.");
     pv_say(c, said);
     tiku_dialog_focus(&c->dialog, PV_CANVAS);
 }

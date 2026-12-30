@@ -43,6 +43,7 @@
 #define PV_PAGE_PIXELS (16L << 20)  /* the most one page is drawn with  */
 #define PV_BAND_LEAST  16           /* rows, however wide the page is   */
 #define PV_GROUND      0x4b4e52u    /* what the pages lie on            */
+#define PV_HOLD_MS     500          /* a finger's hold before a drag selects */
 #define PV_INFLIGHT    2            /* bands asked for, not yet back    */
 #define PV_MATCHES     5000
 #define PV_SEARCH_STEP 24           /* pages one search job reads       */
@@ -199,6 +200,9 @@ struct tiku_pdfview {
     int match_case, whole_words;    /* how the query is compared         */
     pv_mark_t anchor, focus;        /* a selection runs between the two  */
     int selecting, selected, pressing, press_x, press_y;
+    int touch, dragged, panning;    /* a finger's drag moves the page    */
+    int drag_x, drag_y;
+    long press_ms;
     int link_page, link_at;         /* the link under the pointer, or -1 */
     int press_page, press_link;     /* the link a press began on         */
     struct { int page; double y; } back[PV_HISTORY];
@@ -811,6 +815,11 @@ tiku_pdfview_t *tiku_pdfview_new(tiku_workspace_t *workspace, int *dirty,
     pv_recent_read(c);
     pv_bookmarks_read(c);
     return c;
+}
+
+void tiku_pdfview_touch(tiku_pdfview_t *c, int on)
+{
+    if (c) c->touch = on != 0;
 }
 
 void tiku_pdfview_open(tiku_pdfview_t *c)

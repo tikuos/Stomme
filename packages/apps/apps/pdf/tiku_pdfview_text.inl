@@ -408,7 +408,10 @@ static void pv_copy(tiku_pdfview_t *c)
     int ok;
 
     if (!c->selected) {
-        pv_say(c, "Drag across text to select it, or choose Select Page "
+        pv_say(c, c->touch
+               ? "Hold a finger on text, then drag, or choose Select Page "
+                 "Text."
+               : "Drag across text to select it, or choose Select Page "
                   "Text.");
         return;
     }
@@ -619,8 +622,18 @@ static void pv_go_typed(tiku_pdfview_t *c)
 
 /* ------------------------------------------------------------- canvas  */
 
+/** @brief Milliseconds on a clock that is never set. */
+static long pv_ms(void)
+{
+    struct timespec t = {0};
+
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
 /** @brief The pointer on the pages: the wheel scrolls (and zooms with
- *         Ctrl), a click follows a link, a drag selects text. */
+ *         Ctrl), a click follows a link, a drag selects text or, a
+ *         finger's, moves the pages. */
 static int pv_canvas_pointer(tiku_pdfview_t *c, const tiku_event_t *ev,
                              const pv_layout_t *l)
 {
@@ -637,8 +650,10 @@ static int pv_canvas_pointer(tiku_pdfview_t *c, const tiku_event_t *ev,
     if (ev->type == TIKU_EVENT_POINTER_DOWN && ev->button == 1 && inside &&
         c->doc) {
         c->pressing = 1;
-        c->press_x = ev->x;
-        c->press_y = ev->y;
+        c->press_x = c->drag_x = ev->x;
+        c->press_y = c->drag_y = ev->y;
+        c->press_ms = pv_ms();
+        c->dragged = c->panning = 0;
         /* On a link too: a click follows it, a drag selects its text. */
         c->press_link = pv_link_at(c, l->canvas, ev->x, ev->y, &c->press_page);
         c->selecting = pv_mark_at(c, l->canvas, ev->x, ev->y, &c->anchor);
@@ -647,6 +662,16 @@ static int pv_canvas_pointer(tiku_pdfview_t *c, const tiku_event_t *ev,
     if (ev->type == TIKU_EVENT_POINTER_MOVE && c->pressing) {
         int x = ev->x, y = ev->y, moved = abs(x - c->press_x) +
                                           abs(y - c->press_y) > 3;
+        if (moved && !c->dragged) {     /* what the drag does, for good */
+            c->dragged = 1;
+            c->panning = c->touch && pv_ms() - c->press_ms < PV_HOLD_MS;
+        }
+        if (c->panning) {
+            pv_scroll(c, c->drag_x - x, c->drag_y - y);
+            c->drag_x = x;
+            c->drag_y = y;
+            return 1;
+        }
         if (y < l->canvas.y) pv_scroll(c, 0, -PV_LINE / 2);
         if (y >= l->canvas.y + l->canvas.h) pv_scroll(c, 0, PV_LINE / 2);
         if (y < l->canvas.y) y = l->canvas.y;
@@ -664,7 +689,8 @@ static int pv_canvas_pointer(tiku_pdfview_t *c, const tiku_event_t *ev,
         return 0;
     }
     if (ev->type == TIKU_EVENT_POINTER_UP && c->pressing) {
-        int moved = abs(ev->x - c->press_x) + abs(ev->y - c->press_y) > 3;
+        int moved = c->dragged || abs(ev->x - c->press_x) +
+                                  abs(ev->y - c->press_y) > 3;
         c->pressing = 0;
         if (!moved && c->press_link >= 0 &&
             pv_link_at(c, l->canvas, ev->x, ev->y, &page) == c->press_link &&

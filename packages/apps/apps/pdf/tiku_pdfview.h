@@ -17,6 +17,10 @@ typedef struct tiku_pdfview tiku_pdfview_t;
 tiku_pdfview_t *tiku_pdfview_new(tiku_workspace_t *workspace, int *dirty,
                                  void (*choose)(void *ctx, int key),
                                  void *ctx);
+/** @brief Whether the pointer is a finger: then a drag moves the page, and
+ *         one begun after half a second's hold selects text.  At first it
+ *         is not, and every drag selects. */
+void tiku_pdfview_touch(tiku_pdfview_t *c, int on);
 /** @brief Open or raise the window without loading anything. */
 void tiku_pdfview_open(tiku_pdfview_t *c);
 /** @brief Close the window and let the document go. */
