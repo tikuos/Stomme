@@ -17,6 +17,7 @@
 #include "tiku_measure.h"
 #include "tiku_model.h"
 #include "tiku_pdf.h"
+#include "tiku_rowpack.h"
 #include "tiku_scroll.h"
 #include "tiku_text_layout_paint.h"
 #include "tiku_ui.h"
@@ -30,6 +31,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/file.h>
+#include <time.h>
 #include <fcntl.h>
 #include <errno.h>
 #include <unistd.h>
@@ -38,21 +40,45 @@
 #define PV_GAP         10           /* between two pages                */
 #define PV_SIDE_W      220          /* the side column's width          */
 #define PV_BAR         15           /* a scrollbar's width              */
-#define PV_TILES       48           /* pages kept drawn                 */
-#define PV_PIXELS      (24L << 20)  /* the pixels those may hold        */
 #define PV_PAGE_PIXELS (16L << 20)  /* the most one page is drawn with  */
-#define PV_INFLIGHT    2            /* pages asked for, not yet back    */
-#define PV_TEXT_KEEP   64           /* pages whose text is kept         */
+#define PV_BAND_LEAST  16           /* rows, however wide the page is   */
+#define PV_GROUND      0x4b4e52u    /* what the pages lie on            */
+#define PV_INFLIGHT    2            /* bands asked for, not yet back    */
 #define PV_MATCHES     5000
 #define PV_SEARCH_STEP 24           /* pages one search job reads       */
 #define PV_HISTORY     32
 #define PV_LINE        40           /* what an arrow or a wheel notch scrolls */
 #define PV_THUMB_W     150          /* a thumbnail's box, in pixels     */
 #define PV_THUMB_H     190
-#define PV_THUMB_KEEP  64           /* thumbnails kept drawn            */
-#define PV_RECENT_KEEP 100          /* documents whose place is kept    */
 #define PV_RECENT_SHOWN 10          /* of those, the ones offered       */
 #define PV_BOOKMARK_KEEP 24         /* every entry fits the native menu */
+
+/* What a build for a machine with little memory sets lower. */
+#ifndef PV_STRIP
+#define PV_STRIP       64           /* rows of the canvas made at once  */
+#endif
+#ifndef PV_TILES
+#define PV_TILES       48           /* bands of pages kept drawn        */
+#endif
+#ifndef PV_BYTES
+#define PV_BYTES       (96L << 20)  /* what the bands kept drawn may take */
+#endif
+#ifndef PV_BAND_PIXELS
+#define PV_BAND_PIXELS PV_PAGE_PIXELS   /* the most drawn at once: a page
+                                       with more is drawn in bands      */
+#endif
+#ifndef PV_AHEAD
+#define PV_AHEAD       1            /* bands drawn ahead, below and above */
+#endif
+#ifndef PV_TEXT_KEEP
+#define PV_TEXT_KEEP   64           /* pages whose text is kept         */
+#endif
+#ifndef PV_THUMB_KEEP
+#define PV_THUMB_KEEP  64           /* thumbnails kept drawn            */
+#endif
+#ifndef PV_RECENT_KEEP
+#define PV_RECENT_KEEP 100          /* documents whose place is kept    */
+#endif
 
 enum { PV_OPEN = 1, PV_CLOSE, PV_COPY, PV_SELECT_ALL, PV_FIND, PV_FIND_NEXT,
        PV_FIND_PREV, PV_OUTLINE, PV_ZOOM_IN, PV_ZOOM_OUT, PV_ACTUAL,
@@ -72,19 +98,31 @@ typedef struct {
     atomic_int search;              /* the search a job still belongs to */
 } pv_doc_t;
 
-/** @brief A page drawn at one scale; pending while a worker draws it. */
+/** @brief Rows @p y to @p y + @p h of a page drawn at one scale; pending
+ *         while a worker draws them. */
 typedef struct {
-    int page, w, h, pending;
+    int page, y, w, h, pending;
+    int ph;                         /* the whole page's rows, as drawn   */
     double scale;                   /* the view's scale it was asked at  */
-    uint32_t *px;
-    unsigned long used;             /* the frame that last showed it     */
+    tiku_rowpack_t *px;
+    unsigned long used;             /* the frame that last wanted it     */
 } pv_tile_t;
+
+/** @brief How a page is drawn at the view's scale: at @p scale, @p w by
+ *         @p h pixels, @p rows of them to a band. */
+typedef struct {
+    double scale;
+    int w, h, rows;
+} pv_cut_t;
 
 /** @brief What a page says, once a worker has read it: links, text. */
 typedef struct {
     tiku_pdf_link_t *link;
     tiku_pdf_char_t *ch;
+    double again;                   /* the scale a band short of memory was
+                                     * asked for again at               */
     int nlink, text, failed;
+    int poor;                       /* shown with something missing      */
     long nch;
     unsigned long used;
 } pv_page_t;
@@ -132,7 +170,7 @@ struct tiku_pdfview {
     tiku_scroll_t vbar, hbar;
     int vdrag, hdrag;
     pv_tile_t tile[PV_TILES];
-    int inflight;
+    int inflight, reading;          /* bands, and a page's text, asked for */
     unsigned long frame;
     tiku_pdf_outline_t *outline;    /* the document's, depth first       */
     int noutline, nrows, side, follow;
@@ -165,8 +203,9 @@ struct tiku_pdfview {
     int press_page, press_link;     /* the link a press began on         */
     struct { int page; double y; } back[PV_HISTORY];
     int nback;
-    uint32_t *view;                 /* the canvas, composed each frame   */
-    int view_w, view_h;
+    tiku_rgb_t *view;               /* a strip of the canvas, and a row  */
+    int view_w, view_h, view_y;     /* its size, and where it begins     */
+    int view_cap;                   /* the pixels it has room for        */
     pv_place_t recent[PV_RECENT_KEEP]; /* most recent first              */
     int nrecent;                    /* how many of those are held        */
     pv_place_t restore;             /* where the new document was left   */
@@ -277,7 +316,8 @@ static void pv_forget(tiku_pdfview_t *c)
     c->pages = NULL; c->pw = c->ph = NULL; c->top = NULL;
     c->folded = NULL; c->rows = NULL; c->match = NULL; c->outline = NULL;
     c->npage = c->noutline = c->nrows = c->nmatch = c->ntext = 0;
-    c->inflight = c->searching = c->searched = c->want_next = 0;
+    c->inflight = c->reading = 0;
+    c->searching = c->searched = c->want_next = 0;
     c->search_limited = c->search_failed = 0;
     c->selected = c->selecting = c->pressing = c->nback = 0;
     c->restoring = 0;
@@ -356,7 +396,8 @@ static int pv_enabled(tiku_pdfview_t *c, int id)
     if (id == PV_SIGS) return c->nsig > 0;
     if (!c->doc) return 0;
     if (id == PV_RETRY) {
-        for (int p = 0; p < c->npage; p++) if (c->pages[p].failed) return 1;
+        for (int p = 0; p < c->npage; p++)
+            if (c->pages[p].failed || c->pages[p].poor) return 1;
         return 0;
     }
     if (id == PV_OUTLINE) return c->noutline > 0;
@@ -429,7 +470,7 @@ static void pv_action(tiku_pdfview_t *c, int id)
     } else if (id == PV_BOOKMARK) {
         pv_bookmark_toggle(c);
     } else if (id == PV_RETRY) {
-        for (int p = 0; p < c->npage; p++) c->pages[p].failed = 0;
+        pv_retry(c);
         pv_say(c, "Retrying failed pages as they come into view.");
     } else if (id == PV_COPY) pv_copy(c);
     else if (id == PV_SELECT_ALL) pv_select_page(c, page);

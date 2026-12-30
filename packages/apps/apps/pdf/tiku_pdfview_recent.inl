@@ -96,7 +96,7 @@ static void pv_recent_write(tiku_pdfview_t *c)
     FILE *f;
 
     if (!pv_recent_file(file, sizeof file, 1)) return;
-    snprintf(temp, sizeof temp, "%s.XXXXXX", file);
+    snprintf(temp, sizeof temp, "%s.tmp-XXXXXX", file);
     if ((fd = mkstemp(temp)) < 0) return;
     if (!(f = fdopen(fd, "w"))) {
         close(fd);

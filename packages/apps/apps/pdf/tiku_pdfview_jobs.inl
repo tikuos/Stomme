@@ -56,11 +56,15 @@ static void pv_load_run(void *ctx)
     j->pw = malloc((size_t)j->npage * sizeof *j->pw);
     j->ph = malloc((size_t)j->npage * sizeof *j->ph);
     if (!j->pw || !j->ph) {
-        j->err = TIKU_PDF_BAD;
+        j->err = TIKU_PDF_MEMORY;
         return;
     }
     for (int p = 0; p < j->npage; p++)
         pv_page_size(j->pdf, p, &j->pw[p], &j->ph[p]);
+    if (tiku_pdf_lacking(j->pdf)) {
+        j->err = TIKU_PDF_MEMORY;
+        return;
+    }
     j->noutline = tiku_pdf_outline(j->pdf, &j->outline);
     if (j->noutline < 0) j->noutline = 0;
     j->title = tiku_pdf_title(j->pdf);
@@ -71,6 +75,8 @@ static void pv_load_run(void *ctx)
 static const char *pv_load_error(tiku_pdf_err_t err)
 {
     if (err == TIKU_PDF_NOT_PDF) return "That file is not a PDF.";
+    if (err == TIKU_PDF_MEMORY)
+        return "Not enough memory to open that PDF.";
     if (err == TIKU_PDF_UNSUPPORTED)
         return TIKU_PRODUCT_PDF_ENCRYPTION_MESSAGE;
     return TIKU_PRODUCT_PDF_DAMAGE_MESSAGE;
@@ -292,29 +298,42 @@ static int pv_load(tiku_pdfview_t *c, const char *path, const char *password)
 
 /* ------------------------------------------------------------ drawing  */
 
-/** @brief Drawing one page, and reading its links and text the first
- *         time it is drawn. */
+/** @brief Drawing a band of a page, or reading the page's links and text. */
 typedef struct {
     tiku_pdfview_t *owner;
     pv_doc_t *doc;
-    int slot, page, text, nlink, failed;
+    int slot, page, nlink, failed;
+    int lacking;                    /* drawn without a part of what it shows */
     int turn;                       /* the view's turn it is drawn at   */
-    double scale;                   /* what the page is drawn at        */
+    int y;                          /* the band's first row             */
+    pv_cut_t cut;                   /* how the page is drawn            */
     long nch;
-    tiku_pdf_pixmap_t pm;
+    tiku_rowpack_t *px;
     tiku_pdf_link_t *link;
     tiku_pdf_char_t *ch;
 } pv_render_t;
 
-/** @brief On a worker: the page's pixels, then what it says. */
+/** @brief On a worker: the band's pixels, packed. */
 static void pv_render_run(void *ctx)
 {
     pv_render_t *j = ctx;
+    tiku_pdf_pixmap_t pm = {0};
+    int h = j->cut.h - j->y < j->cut.rows ? j->cut.h - j->y : j->cut.rows;
 
-    if (tiku_pdf_render(j->doc->pdf, j->page, j->scale, j->turn,
-                        &j->pm) != 0)
-        j->failed = 1;
-    if (!j->text) return;
+    if (tiku_pdf_render_rect(j->doc->pdf, j->page, j->cut.scale, j->turn, 0,
+                             j->y, j->cut.w, h, &pm) == 0) {
+        j->lacking = tiku_pdf_lacking(j->doc->pdf);
+        j->px = tiku_rowpack_new(pm.px, pm.w, pm.h);
+        tiku_pdf_pixmap_free(&pm);
+    }
+    j->failed = j->px == NULL;
+}
+
+/** @brief On a worker: what the page says. */
+static void pv_read_run(void *ctx)
+{
+    pv_render_t *j = ctx;
+
     j->nlink = tiku_pdf_links(j->doc->pdf, j->page, &j->link);
     if (j->nlink < 0) j->nlink = 0;
     j->nch = tiku_pdf_page_chars(j->doc->pdf, j->page, &j->ch);
@@ -348,23 +367,22 @@ static void pv_trim_text(tiku_pdfview_t *c)
     }
 }
 
-/** @brief Pixels @p *px, @p *w by @p *h, turned @p by degrees clockwise
- *         in their own place.  @return 0, or -1 with them let go when
- *         there is no memory for the turned copy. */
-static int pv_turn_pixels(uint32_t **px, int *w, int *h, int by)
+/**
+ * @brief Tile @p t turned @p by degrees clockwise in its own place.
+ * @return 0, or -1 with its pixels let go: there is no memory for the
+ *         turned copy, or @p t is a band, which turned would be a column.
+ */
+static int pv_turn_tile(pv_tile_t *t, int by)
 {
-    int q = (by % 360 + 360) % 360 / 90, wide = *w, high = *h;
-    uint32_t *out;
+    int q = (by % 360 + 360) % 360 / 90, wide = t->w, high = t->h;
+    uint32_t *out, *row;
 
-    if (!q || !*px) return 0;
-    out = malloc((size_t)wide * high * sizeof *out);
-    if (!out) {
-        free(*px);
-        *px = NULL;
-        return -1;
-    }
-    for (int y = 0; y < high; y++) {
-        const uint32_t *row = *px + (size_t)y * wide;
+    if (!q || !t->px) return 0;
+    out = t->h == t->ph ? malloc((size_t)wide * (high + 1) * sizeof *out)
+                        : NULL;
+    row = out ? out + (size_t)wide * high : NULL;
+    for (int y = 0; out && y < high; y++) {
+        tiku_rowpack_row(t->px, y, 0, wide, row);
         for (int x = 0; x < wide; x++) {
             size_t at = q == 1 ? (size_t)x * high + (high - 1 - y) :
                         q == 2 ? (size_t)(high - 1 - y) * wide + (wide - 1 - x)
@@ -372,17 +390,52 @@ static int pv_turn_pixels(uint32_t **px, int *w, int *h, int by)
             out[at] = row[x];
         }
     }
-    free(*px);
-    *px = out;
+    free(t->px);
     if (q % 2) {
-        *w = high;
-        *h = wide;
+        t->w = high;
+        t->h = t->ph = wide;
     }
-    return 0;
+    t->px = out ? tiku_rowpack_new(out, t->w, t->h) : NULL;
+    free(out);
+    return t->px ? 0 : -1;
+}
+
+/** @brief Every band and thumbnail not wanted now given back, for a page
+ *         there was no memory for.  @return whether there was one. */
+static int pv_shed(tiku_pdfview_t *c)
+{
+    int shed = 0;
+
+    for (int i = 0; i < PV_TILES + PV_THUMB_KEEP; i++) {
+        pv_tile_t *t = i < PV_TILES ? &c->tile[i] : &c->thumb[i - PV_TILES];
+        if (!t->px || t->used == c->frame) continue;
+        free(t->px);
+        memset(t, 0, sizeof *t);
+        t->page = -1;
+        shed = 1;
+    }
+    return shed;
+}
+
+/** @brief Every page that failed or misses something drawn afresh when it
+ *         is next in view. */
+static void pv_retry(tiku_pdfview_t *c)
+{
+    for (int i = 0; i < PV_TILES + PV_THUMB_KEEP; i++) {
+        pv_tile_t *t = i < PV_TILES ? &c->tile[i] : &c->thumb[i - PV_TILES];
+        if (!t->px || t->page < 0 || !c->pages[t->page].poor) continue;
+        free(t->px);
+        memset(t, 0, sizeof *t);
+        t->page = -1;
+    }
+    for (int p = 0; p < c->npage; p++) {
+        c->pages[p].failed = c->pages[p].poor = 0;
+        c->pages[p].again = 0;
+    }
 }
 
 /** @brief On the loop: the pixels go to their slot, turned to the view
- *         when it turned while they were drawn; the text to the page. */
+ *         when it turned while they were drawn. */
 static void pv_render_done(void *ctx)
 {
     pv_render_t *j = ctx;
@@ -390,33 +443,42 @@ static void pv_render_done(void *ctx)
     pv_tile_t *t = &c->tile[j->slot];
 
     if (!c->workspace || j->doc != c->doc) return;
-    if (t->pending && t->page == j->page) {
-        t->pending = 0;
-        if (j->failed) {
-            t->page = -1;
-            c->pages[j->page].failed = 1;
-        } else if (pv_turn_pixels(&j->pm.px, &j->pm.w, &j->pm.h,
-                                  c->turn - j->turn) != 0) {
-            t->page = -1;           /* no room to turn: asked for again */
-        } else {
-            t->px = j->pm.px;
-            t->w = j->pm.w;
-            t->h = j->pm.h;
-            j->pm.px = NULL;
-        }
-    }
-    if (j->text && !c->pages[j->page].text) {
+    if (t->pending && t->page == j->page && t->y == j->y) {
         pv_page_t *pg = &c->pages[j->page];
-        pg->link = j->link;
-        pg->nlink = j->nlink;
-        pg->ch = j->ch;
-        pg->nch = j->nch;
-        pg->text = 1;
-        pg->used = c->frame;
-        j->link = NULL;
-        j->ch = NULL;
-        c->ntext++;
-        pv_trim_text(c);
+
+        t->pending = 0;
+        if (j->lacking && !j->failed && pg->again != t->scale) {
+            pg->again = t->scale;   /* once at a scale: with more room */
+            if (pv_shed(c)) {
+                t->page = -1;
+                pv_changed(c);
+                return;
+            }
+        }
+        t->px = j->px;
+        j->px = NULL;
+        if (j->lacking && !j->failed) {
+            char said[160];
+            pg->poor = 1;
+            snprintf(said, sizeof said, "Page %d is shown without a picture "
+                     "or font there is too little memory for. View > Retry "
+                     "Failed Pages tries again.", j->page + 1);
+            pv_say(c, said);
+        }
+        if (j->failed) {
+            t->page = -1;           /* asked for again after a shed */
+            if (!pv_shed(c)) {
+                c->pages[j->page].failed = 1;
+                pv_say(c, "A page could not be drawn: there is too little "
+                          "memory for it. View > Retry Failed Pages tries "
+                          "again.");
+            }
+        } else {
+            t->w = t->px->w;
+            t->h = t->px->h;
+            if (pv_turn_tile(t, c->turn - j->turn) != 0)
+                t->page = -1;       /* asked for again */
+        }
     }
     pv_changed(c);
 }
@@ -430,18 +492,78 @@ static void pv_render_free(void *ctx)
     if (j->doc == c->doc) {
         pv_tile_t *t = &c->tile[j->slot];
         c->inflight--;
-        if (t->pending && t->page == j->page) {
+        if (t->pending && t->page == j->page && t->y == j->y) {
             t->pending = 0;
             t->page = -1;
         }
         if (c->workspace) pv_changed(c);
     }
-    tiku_pdf_pixmap_free(&j->pm);
+    free(j->px);
+    pv_doc_unref(j->doc);
+    pv_unref(c);
+    free(j);
+}
+
+/** @brief On the loop: the page's links and text are kept with it. */
+static void pv_read_done(void *ctx)
+{
+    pv_render_t *j = ctx;
+    tiku_pdfview_t *c = j->owner;
+    pv_page_t *pg;
+
+    if (!c->workspace || j->doc != c->doc) return;
+    pg = &c->pages[j->page];
+    pg->link = j->link;
+    pg->nlink = j->nlink;
+    pg->ch = j->ch;
+    pg->nch = j->nch;
+    pg->text = 1;
+    pg->used = c->frame;
+    j->link = NULL;
+    j->ch = NULL;
+    c->ntext++;
+    pv_trim_text(c);
+    pv_changed(c);
+}
+
+/** @brief After done or a cancel: another page may be read. */
+static void pv_read_free(void *ctx)
+{
+    pv_render_t *j = ctx;
+    tiku_pdfview_t *c = j->owner;
+
+    if (j->doc == c->doc) c->reading--;
     tiku_pdf_links_free(j->link, j->nlink);
     free(j->ch);
     pv_doc_unref(j->doc);
     pv_unref(c);
     free(j);
+}
+
+/** @brief Give @p j to a worker behind the document's other jobs, with a
+ *         hold on the viewer and on the document until @p let_go.
+ *  @return 1, or 0 with @p j freed when the workers are busy. */
+static int pv_post(tiku_pdfview_t *c, pv_render_t *j, void (*run)(void *),
+                   void (*done)(void *), void (*let_go)(void *))
+{
+    tiku_work_job_t work;
+
+    j->owner = c;
+    j->doc = c->doc;
+    j->turn = c->turn;
+    memset(&work, 0, sizeof work);
+    work.run = run;
+    work.done = done;
+    work.free = let_go;
+    work.ctx = j;
+    snprintf(work.key, sizeof work.key, "%s", c->doc->key);
+    c->refs++;
+    c->doc->refs++;
+    if (tiku_work_post(&work) == 0) return 1;
+    c->refs--;
+    c->doc->refs--;
+    free(j);
+    return 0;
 }
 
 /** @brief The scale page @p p is drawn at: the view's, unless that would
@@ -454,18 +576,36 @@ static double pv_draw_scale(tiku_pdfview_t *c, int p)
     return sqrt((double)PV_PAGE_PIXELS / ((double)c->pw[p] * c->ph[p]));
 }
 
-/** @brief A slot for @p pixels more, giving back the pages shown least
- *         recently, never one on screen now.  @return it, or -1. */
+/** @brief How page @p p is drawn at the view's scale and turn. */
+static pv_cut_t pv_cut(tiku_pdfview_t *c, int p)
+{
+    pv_cut_t cut = { pv_draw_scale(c, p), 1, 1, 1 };
+
+    cut.w = (int)(pv_pw(c, p) * cut.scale + 0.5);
+    cut.h = (int)(pv_ph(c, p) * cut.scale + 0.5);
+    if (cut.w < 1) cut.w = 1;
+    if (cut.h < 1) cut.h = 1;
+    cut.rows = cut.h;
+    if ((long)cut.w * cut.h > PV_BAND_PIXELS) {
+        cut.rows = (int)(PV_BAND_PIXELS / cut.w);
+        if (cut.rows < PV_BAND_LEAST) cut.rows = PV_BAND_LEAST;
+        if (cut.rows > cut.h) cut.rows = cut.h;
+    }
+    return cut;
+}
+
+/** @brief A slot for a band of @p pixels more, giving back the bands
+ *         wanted least recently, never one wanted now.  @return it, or -1. */
 static int pv_slot(tiku_pdfview_t *c, long pixels)
 {
     for (;;) {
-        long held = 0;
+        size_t held = 0, more = (size_t)pixels * 3;
         int free_slot = -1, old = -1;
 
         for (int i = 0; i < PV_TILES; i++) {
             pv_tile_t *t = &c->tile[i];
-            if (t->px) held += (long)t->w * t->h;
-            if (t->pending) held += pixels;
+            if (t->px) held += t->px->bytes;
+            if (t->pending) held += more;
             if (t->page < 0 && !t->pending) {
                 if (free_slot < 0) free_slot = i;
             } else if (!t->pending && t->used != c->frame &&
@@ -473,7 +613,8 @@ static int pv_slot(tiku_pdfview_t *c, long pixels)
                 old = i;
             }
         }
-        if (free_slot >= 0 && held + pixels <= PV_PIXELS) return free_slot;
+        if (free_slot >= 0 && held + more <= (size_t)PV_BYTES)
+            return free_slot;
         if (old < 0) return -1;
         free(c->tile[old].px);
         memset(&c->tile[old], 0, sizeof c->tile[old]);
@@ -481,52 +622,53 @@ static int pv_slot(tiku_pdfview_t *c, long pixels)
     }
 }
 
-/** @brief Ask a worker to draw page @p p at the view's scale. */
-static int pv_request(tiku_pdfview_t *c, int p)
+/** @brief Ask a worker to draw the band of page @p p from row @p y, cut as
+ *         @p cut says.  @return 1, or 0 when it has to be asked again. */
+static int pv_request(tiku_pdfview_t *c, int p, const pv_cut_t *cut, int y)
 {
     pv_render_t *j;
-    tiku_work_job_t work;
-    double scale;
+    pv_tile_t *t;
     int slot;
 
     if (!c->doc || c->inflight >= PV_INFLIGHT || c->pages[p].failed)
         return 0;
-    scale = pv_draw_scale(c, p);
-    slot = pv_slot(c, (long)(c->pw[p] * scale + 1) * (long)(c->ph[p] * scale
-                                                             + 1));
+    slot = pv_slot(c, (long)cut->w * cut->rows);
     if (slot < 0) return 0;
     j = calloc(1, sizeof *j);
     if (!j) return 0;
-    j->owner = c;
-    j->doc = c->doc;
     j->slot = slot;
     j->page = p;
-    j->scale = scale;
-    j->turn = c->turn;
-    j->text = !c->pages[p].text;
-    memset(&work, 0, sizeof work);
-    work.run = pv_render_run;
-    work.done = pv_render_done;
-    work.free = pv_render_free;
-    work.ctx = j;
-    snprintf(work.key, sizeof work.key, "%s", c->doc->key);
-    c->tile[slot].page = p;
-    c->tile[slot].scale = c->scale;
-    c->tile[slot].pending = 1;
-    c->tile[slot].used = c->frame;
-    c->refs++;
-    c->doc->refs++;
+    j->cut = *cut;
+    j->y = y;
+    t = &c->tile[slot];
+    t->page = p;
+    t->y = y;
+    t->ph = cut->h;
+    t->scale = c->scale;
+    t->pending = 1;
+    t->used = c->frame;
     c->inflight++;
-    if (tiku_work_post(&work) != 0) {
-        c->tile[slot].page = -1;
-        c->tile[slot].pending = 0;
-        c->refs--;
-        c->doc->refs--;
-        c->inflight--;
-        free(j);
-        return 0;
-    }
-    return 1;
+    if (pv_post(c, j, pv_render_run, pv_render_done, pv_render_free))
+        return 1;
+    t->page = -1;
+    t->pending = 0;
+    c->inflight--;
+    return 0;
+}
+
+/** @brief Ask a worker for page @p p's links and text, once the bands in
+ *         view wait for nothing. */
+static void pv_read(tiku_pdfview_t *c, int p)
+{
+    pv_render_t *j;
+
+    if (!c->doc || c->inflight || c->reading || c->pages[p].text) return;
+    j = calloc(1, sizeof *j);
+    if (!j) return;
+    j->page = p;
+    c->reading++;
+    if (!pv_post(c, j, pv_read_run, pv_read_done, pv_read_free))
+        c->reading--;
 }
 
 /* --------------------------------------------------------- thumbnails  */
@@ -567,10 +709,10 @@ static void pv_thumb_done(void *ctx)
             t->page = -1;
             c->pages[j->page].failed = 1;
         } else {
-            t->px = j->pm.px;
-            t->w = j->pm.w;
-            t->h = j->pm.h;
-            j->pm.px = NULL;
+            t->px = j->px;
+            t->w = t->px->w;
+            t->h = t->px->h;
+            j->px = NULL;
         }
     }
     pv_changed(c);
@@ -591,7 +733,7 @@ static void pv_thumb_free(void *ctx)
         }
         if (c->workspace) pv_changed(c);
     }
-    tiku_pdf_pixmap_free(&j->pm);
+    free(j->px);
     pv_doc_unref(j->doc);
     pv_unref(c);
     free(j);
@@ -605,7 +747,6 @@ static void pv_thumb_free(void *ctx)
 static int pv_thumb_request(tiku_pdfview_t *c, int p)
 {
     pv_render_t *j;
-    tiku_work_job_t work;
     int slot = -1;
 
     if (!c->doc || c->inflight || c->thumb_busy || c->pages[p].failed)
@@ -620,34 +761,23 @@ static int pv_thumb_request(tiku_pdfview_t *c, int p)
     if (slot < 0 || !(j = calloc(1, sizeof *j))) return 0;
     free(c->thumb[slot].px);
     memset(&c->thumb[slot], 0, sizeof c->thumb[slot]);
-    j->owner = c;
-    j->doc = c->doc;
     j->slot = slot;
     j->page = p;
-    j->scale = pv_thumb_scale(c, p);
-    j->turn = c->turn;
-    memset(&work, 0, sizeof work);
-    work.run = pv_render_run;       /* the page's pixels, no text */
-    work.done = pv_thumb_done;
-    work.free = pv_thumb_free;
-    work.ctx = j;
-    snprintf(work.key, sizeof work.key, "%s", c->doc->key);
+    j->cut.scale = pv_thumb_scale(c, p);
+    j->cut.w = (int)(pv_pw(c, p) * j->cut.scale + 0.5);
+    j->cut.h = (int)(pv_ph(c, p) * j->cut.scale + 0.5);
+    if (j->cut.w < 1) j->cut.w = 1;
+    if (j->cut.h < 1) j->cut.h = 1;
+    j->cut.rows = j->cut.h;         /* the whole page */
     c->thumb[slot].page = p;
     c->thumb[slot].pending = 1;
     c->thumb[slot].used = c->frame;
-    c->refs++;
-    c->doc->refs++;
     c->thumb_busy++;
-    if (tiku_work_post(&work) != 0) {
-        c->thumb[slot].page = -1;
-        c->thumb[slot].pending = 0;
-        c->refs--;
-        c->doc->refs--;
-        c->thumb_busy--;
-        free(j);
-        return 0;
-    }
-    return 1;
+    if (pv_post(c, j, pv_render_run, pv_thumb_done, pv_thumb_free)) return 1;
+    c->thumb[slot].page = -1;
+    c->thumb[slot].pending = 0;
+    c->thumb_busy--;
+    return 0;
 }
 
 /* ---------------------------------------------------------- searching  */

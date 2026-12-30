@@ -98,9 +98,11 @@ static void pv_relayout(tiku_pdfview_t *c, tiku_rect_t canvas)
 }
 
 /** @brief Change the fit, or the scale when the fit is none; the page
- *         in view stays in view. */
+ *         in view stays in view, and pages that could not be drawn are
+ *         tried again at the new size. */
 static void pv_set_scale(tiku_pdfview_t *c, int fit, double scale)
 {
+    for (int p = 0; p < c->npage; p++) c->pages[p].failed = 0;
     c->fit = fit;
     if (fit == PV_FIXED) c->scale = fmax(0.25, fmin(4.0, scale));
     c->laid_w = 0;                  /* lay out again at the next frame */
@@ -116,8 +118,7 @@ static void pv_turn(tiku_pdfview_t *c, int by)
     c->turn = (c->turn + by) % 360;
     for (int i = 0; i < PV_TILES; i++) {
         pv_tile_t *t = &c->tile[i];
-        if (t->px && pv_turn_pixels(&t->px, &t->w, &t->h, by) != 0)
-            t->page = -1;
+        if (t->px && pv_turn_tile(t, by) != 0) t->page = -1;
     }
     for (int i = 0; i < PV_THUMB_KEEP; i++) {
         if (c->thumb[i].pending) continue;  /* dropped when it lands */
@@ -368,25 +369,31 @@ static pv_layout_t pv_layout(tiku_pdfview_t *c, tiku_rect_t r)
 /* ------------------------------------------------------------- canvas  */
 
 /** @brief Fill @p w by @p h pixels at @p x, @p y of the canvas with
- *         @p argb, its alpha byte saying how much shows. */
+ *         @p argb, its alpha byte saying how much shows; what falls on
+ *         the strip being made is all that is drawn. */
 static void pv_tint(tiku_pdfview_t *c, int x, int y, int w, int h,
                    uint32_t argb)
 {
     unsigned a = argb >> 24, r = (argb >> 16) & 255, g = (argb >> 8) & 255;
     unsigned b = argb & 255;
 
+    y -= c->view_y;
     if (x < 0) { w += x; x = 0; }
     if (y < 0) { h += y; y = 0; }
     if (x + w > c->view_w) w = c->view_w - x;
     if (y + h > c->view_h) h = c->view_h - y;
     for (int j = 0; j < h; j++) {
         uint32_t *d = c->view + (size_t)(y + j) * c->view_w + x;
+        if (a == 255) {
+            for (int i = 0; i < w; i++) d[i] = argb & 0xffffffu;
+            continue;
+        }
         for (int i = 0; i < w; i++, d++) {
             unsigned dr = (*d >> 16) & 255, dg = (*d >> 8) & 255, db = *d & 255;
             dr = (r * a + dr * (255 - a) + 127) / 255;
             dg = (g * a + dg * (255 - a) + 127) / 255;
             db = (b * a + db * (255 - a) + 127) / 255;
-            *d = 0xff000000u | dr << 16 | dg << 8 | db;
+            *d = dr << 16 | dg << 8 | db;
         }
     }
 }
@@ -421,100 +428,239 @@ static void pv_tint_box(tiku_pdfview_t *c, int p, int px, int py,
             py + (int)ceil(r[3] * c->scale) - y0, argb);
 }
 
-/** @brief Page @p p's drawn tile at the scale shown; without @p exact,
- *         the one nearest that scale when none is at it.  NULL for none. */
-static pv_tile_t *pv_tile(tiku_pdfview_t *c, int p, int exact)
+/** @brief Page @p p's band from row @p y at the scale shown: drawn, or on
+ *         its way.  NULL for neither. */
+static pv_tile_t *pv_tile(tiku_pdfview_t *c, int p, int y)
 {
-    pv_tile_t *best = NULL;
+    for (int i = 0; i < PV_TILES; i++) {
+        pv_tile_t *t = &c->tile[i];
+        if (t->page == p && t->y == y && (t->px || t->pending) &&
+            fabs(t->scale - c->scale) < 1e-9) return t;
+    }
+    return NULL;
+}
+
+/** @brief Whether the band from row @p y of a page cut as @p cut and shown
+ *         @p h rows high crosses its rows @p top to @p top + @p high, as
+ *         shown. */
+static int pv_crosses(const pv_cut_t *cut, int y, int h, long top, int high)
+{
+    return (y + (long long)cut->rows) * h > (long long)top * cut->h &&
+           (long long)y * h < ((long long)top + high) * cut->h;
+}
+
+/** @brief The scale nearest the one shown that page @p p is still drawn
+ *         at, for its bands to stand in; 0 for none. */
+static double pv_stand_in(tiku_pdfview_t *c, int p)
+{
+    double best = 0;
 
     for (int i = 0; i < PV_TILES; i++) {
         pv_tile_t *t = &c->tile[i];
-        if (t->page != p || t->pending || !t->px) continue;
-        if (fabs(t->scale - c->scale) < 1e-9) return t;
-        if (!exact && (!best || fabs(t->scale - c->scale) <
-                                fabs(best->scale - c->scale)))
-            best = t;
+        if (t->page != p || !t->px || fabs(t->scale - c->scale) < 1e-9)
+            continue;
+        if (best == 0 || fabs(t->scale - c->scale) < fabs(best - c->scale))
+            best = t->scale;
     }
     return best;
 }
 
-/** @brief Whether page @p p is being drawn at the scale shown. */
-static int pv_pending(tiku_pdfview_t *c, int p)
-{
-    for (int i = 0; i < PV_TILES; i++)
-        if (c->tile[i].page == p && c->tile[i].pending &&
-            fabs(c->tile[i].scale - c->scale) < 1e-9) return 1;
-    return 0;
-}
-
-/** @brief Tile @p t over the page's @p w by @p h pixels at @p x, @p y of
- *         the canvas: copied, or stretched while a sharper one is drawn. */
+/** @brief Tile @p t where it falls on the strip, its page @p w by @p h
+ *         pixels at @p x, @p y of the canvas: copied, or stretched when it
+ *         was drawn at another size. */
 static void pv_blit(tiku_pdfview_t *c, const pv_tile_t *t, int x, int y,
                     int w, int h)
 {
-    int y0 = y < 0 ? 0 : y, y1 = y + h < c->view_h ? y + h : c->view_h;
+    int top = y + (int)((long long)t->y * h / t->ph) - c->view_y;
+    int end = y + (int)(((long long)(t->y + t->h) * h + t->ph - 1) / t->ph) -
+              c->view_y;
     int x0 = x < 0 ? 0 : x, x1 = x + w < c->view_w ? x + w : c->view_w;
+    int exact = t->w == w && t->ph == h, had = -1;
+    uint32_t *line = c->view + (size_t)c->view_w * c->view_h;
 
-    for (int j = y0; j < y1; j++) {
+    if (top < 0) top = 0;
+    if (end > c->view_h) end = c->view_h;
+    for (int j = top; j < end && x1 > x0; j++) {
         uint32_t *d = c->view + (size_t)j * c->view_w;
-        if (t->w == w && t->h == h) {
-            memcpy(d + x0, t->px + (size_t)(j - y) * t->w + (x0 - x),
-                   (size_t)(x1 - x0) * sizeof *d);
+        int from = (int)((long long)(j + c->view_y - y) * t->ph / h) - t->y;
+
+        if (from < 0 || from >= t->h) continue;
+        if (exact) {
+            tiku_rowpack_row(t->px, from, x0 - x, x1 - x0, d + x0);
             continue;
         }
-        const uint32_t *row = t->px + (size_t)((long)(j - y) * t->h / h) *
-                                      t->w;
+        if (from != had) tiku_rowpack_row(t->px, from, 0, t->w, line);
+        had = from;
         for (int i = x0; i < x1; i++)
-            d[i] = row[(long)(i - x) * t->w / w];
+            d[i] = line[(long long)(i - x) * t->w / w];
     }
 }
 
-/** @brief Page @p p onto the canvas: its pixels or what stands for them
+/** @brief Page @p p onto the strip: its bands or what stands for them
  *         while they are drawn, then what is marked on it. */
 static void pv_compose_page(tiku_pdfview_t *c, tiku_rect_t canvas, int p)
 {
-    int w = pv_page_w(c, p), h = pv_page_h(c, p);
-    int x = pv_page_x(c, canvas, p) - canvas.x;
+    int w = pv_page_w(c, p), h = pv_page_h(c, p), missing = 0;
+    int x = pv_page_x(c, canvas, p) - canvas.x;     /* in the canvas */
     int y = (int)(c->top[p] - c->vbar.value);
-    pv_tile_t *t = pv_tile(c, p, 0);
+    pv_cut_t cut = pv_cut(c, p);
 
-    pv_tint(c, x - 1, y - 1, w + 2, h + 2, 0xff202225u);
+    /* A line around it; a band covers what is inside. */
+    pv_tint(c, x - 1, y - 1, w + 2, 1, 0xff202225u);
+    pv_tint(c, x - 1, y + h, w + 2, 1, 0xff202225u);
+    pv_tint(c, x - 1, y, 1, h, 0xff202225u);
+    pv_tint(c, x + w, y, 1, h, 0xff202225u);
     pv_tint(c, x + 2, y + h + 1, w, 2, 0x60000000u);
-    if (t) {
-        t->used = c->frame;
-        pv_blit(c, t, x, y, w, h);
-    } else {
-        pv_tint(c, x, y, w, h, 0xffffffffu);
+    for (int at = 0; at < cut.h; at += cut.rows) {
+        pv_tile_t *t = pv_tile(c, p, at);
+        missing |= (!t || !t->px) &&
+                   pv_crosses(&cut, at, h, c->view_y - y, c->view_h);
     }
-    if (!pv_tile(c, p, 1) && !pv_pending(c, p)) (void)pv_request(c, p);
-    c->pages[p].used = c->frame;
+    if (missing || cut.w != w || cut.h != h) pv_tint(c, x, y, w, h, 0xffffffffu);
+    for (int exact = !missing; exact < 2; exact++) {
+        double scale = exact ? c->scale : pv_stand_in(c, p);
+        for (int i = 0; scale > 0 && i < PV_TILES; i++) {
+            pv_tile_t *t = &c->tile[i];
+            if (t->page == p && t->px && fabs(t->scale - scale) < 1e-9)
+                pv_blit(c, t, x, y, w, h);
+        }
+    }
     pv_marks(c, p, x, y);
 }
 
-/** @brief The canvas: the pages across it, drawn or waiting to be. */
-static void pv_compose(tiku_pdfview_t *c, tiku_rect_t canvas)
+/** @brief Room for a strip @p w pixels wide and a row of any tile. */
+static int pv_view_room(tiku_pdfview_t *c, int w, int h)
 {
-    int first, last;
+    int need, row = 0;
 
-    if (c->view_w != canvas.w || c->view_h != canvas.h) {
+    for (int i = 0; i < PV_TILES; i++)
+        if (c->tile[i].px && c->tile[i].w > row) row = c->tile[i].w;
+    need = w * h + row;
+    if (need > c->view_cap) {
         free(c->view);
-        c->view = malloc((size_t)canvas.w * canvas.h * sizeof *c->view);
-        c->view_w = c->view ? canvas.w : 0;
-        c->view_h = c->view ? canvas.h : 0;
+        c->view = malloc((size_t)need * sizeof *c->view);
+        c->view_cap = c->view ? need : 0;
     }
-    if (!c->view) return;
+    c->view_w = c->view ? w : 0;
+    c->view_h = c->view ? h : 0;
+    return c->view != NULL;
+}
+
+/** @brief The band of page @p p from row @p y is wanted: kept while it is
+ *         there, asked for when it is not.  @return whether it is drawn, or
+ *         its page cannot be. */
+static int pv_want(tiku_pdfview_t *c, int p, const pv_cut_t *cut, int y)
+{
+    pv_tile_t *t = pv_tile(c, p, y);
+
+    if (t) t->used = c->frame;
+    else (void)pv_request(c, p, cut, y);
+    return (t && t->px) || c->pages[p].failed;
+}
+
+/** @brief The band @p by before (-1) or after (1) the one of page @p *p
+ *         from row @p *y, on the next page when it is past this one's.
+ *  @return 0 when there is none. */
+static int pv_step(tiku_pdfview_t *c, int *p, int *y, int by)
+{
+    pv_cut_t cut = pv_cut(c, *p);
+
+    *y += by * cut.rows;
+    if (*y >= 0 && *y < cut.h) return 1;
+    *p += by;
+    if (*p < 0 || *p >= c->npage) return 0;
+    cut = pv_cut(c, *p);
+    *y = by > 0 ? 0 : (cut.h - 1) / cut.rows * cut.rows;
+    return 1;
+}
+
+/** @brief Ask for what @p high rows of canvas show: the bands in view, and
+ *         once those are drawn what their pages say and PV_AHEAD bands
+ *         either side, so scrolling on finds them drawn. */
+static void pv_want_all(tiku_pdfview_t *c, int high)
+{
+    int first = pv_page_at(c, c->vbar.value);
+    int last = pv_page_at(c, c->vbar.value + high - 1);
+    int p0 = -1, y0 = 0, p1 = 0, y1 = 0, drawn = 1, up = 1, down = 1;
+    pv_cut_t cut;
+
+    for (int p = first; p <= last; p++) {
+        int h = pv_page_h(c, p);
+
+        cut = pv_cut(c, p);
+        c->pages[p].used = c->frame;
+        for (int y = 0; y < cut.h; y += cut.rows) {
+            if (!pv_crosses(&cut, y, h, c->vbar.value - c->top[p], high))
+                continue;
+            if (p0 < 0) { p0 = p; y0 = y; }
+            p1 = p;
+            y1 = y;
+            drawn &= pv_want(c, p, &cut, y);
+        }
+    }
+    if (!drawn || p0 < 0) return;
+    for (int p = first; p <= last; p++) pv_read(c, p);
+    for (int n = 0; n < PV_AHEAD; n++) {
+        if (down && (down = pv_step(c, &p1, &y1, 1)) != 0) {
+            cut = pv_cut(c, p1);
+            (void)pv_want(c, p1, &cut, y1);
+        }
+        if (up && (up = pv_step(c, &p0, &y0, -1)) != 0) {
+            cut = pv_cut(c, p0);
+            (void)pv_want(c, p0, &cut, y0);
+        }
+    }
+}
+
+/** @brief The strip's @p rows rows, on which pages @p first to @p last
+ *         fall, in the ground's colour but where one page covers them all. */
+static void pv_ground(tiku_pdfview_t *c, tiku_rect_t canvas, int first,
+                      int last, int rows)
+{
+    int x0 = c->view_w, x1 = c->view_w;
+
+    if (first == last) {
+        int y = (int)(c->top[first] - c->vbar.value) - c->view_y;
+        if (y <= 0 && y + pv_page_h(c, first) >= rows) {
+            x0 = pv_page_x(c, canvas, first) - canvas.x;
+            x1 = x0 + pv_page_w(c, first);
+            if (x0 < 0) x0 = 0;
+            if (x1 < x0) x1 = x0;
+            if (x1 > c->view_w) x1 = c->view_w;
+        }
+    }
+    for (int j = 0; j < rows; j++) {
+        uint32_t *d = c->view + (size_t)j * c->view_w;
+        for (int i = 0; i < x0; i++) d[i] = PV_GROUND;
+        for (int i = x1; i < c->view_w; i++) d[i] = PV_GROUND;
+    }
+}
+/** @brief The canvas, made and put on @p s a strip at a time: the pages
+ *         across it, drawn or waiting to be. */
+static void pv_compose(tiku_pdfview_t *c, tiku_surface_t *s,
+                       tiku_rect_t canvas)
+{
+    if (!pv_view_room(c, canvas.w, PV_STRIP)) {
+        tiku_fill(s, canvas, PV_GROUND);
+        return;
+    }
     c->frame++;
-    for (long i = 0; i < (long)c->view_w * c->view_h; i++)
-        c->view[i] = 0xff4b4e52u;
-    if (!c->npage) return;
-    first = pv_page_at(c, c->vbar.value);
-    last = pv_page_at(c, c->vbar.value + canvas.h - 1);
-    for (int p = first; p <= last; p++) pv_compose_page(c, canvas, p);
-    /* The pages either side next, so paging on finds them drawn. */
-    if (last + 1 < c->npage && !pv_tile(c, last + 1, 1) &&
-        !pv_pending(c, last + 1)) (void)pv_request(c, last + 1);
-    if (first > 0 && !pv_tile(c, first - 1, 1) && !pv_pending(c, first - 1))
-        (void)pv_request(c, first - 1);
+    pv_want_all(c, canvas.h);
+    for (int y = 0; y < canvas.h; y += PV_STRIP) {
+        int h = canvas.h - y < PV_STRIP ? canvas.h - y : PV_STRIP;
+        int first = pv_page_at(c, c->vbar.value + y);
+        /* A page's edge is a row above it: the next strip's page too. */
+        int last = pv_page_at(c, c->vbar.value + y + h);
+        tiku_surface_t strip = { .px = c->view, .w = c->view_w, .h = h,
+                                 .clip = {0, 0, c->view_w, h} };
+
+        if (canvas.y + y + h <= s->clip.y ||
+            canvas.y + y >= s->clip.y + s->clip.h) continue;
+        c->view_y = y;
+        pv_ground(c, canvas, first, last, h);
+        for (int p = first; p <= last; p++) pv_compose_page(c, canvas, p);
+        tiku_blit(s, canvas.x, canvas.y + y, &strip);
+    }
 }
 
 /* --------------------------------------------------------- thumbnails  */
@@ -523,6 +669,24 @@ static void pv_compose(tiku_pdfview_t *c, tiku_rect_t canvas)
 static int pv_thumb_row(void)
 {
     return PV_THUMB_H + tiku_measure_row_h() + 10;
+}
+
+/** @brief Picture @p px at @p x, @p y, a strip at a time; nothing without
+ *         memory for the strip. */
+static void pv_picture(tiku_pdfview_t *c, tiku_surface_t *s, int x, int y,
+                       const tiku_rowpack_t *px)
+{
+    if (!pv_view_room(c, px->w, PV_STRIP)) return;
+    for (int at = 0; at < px->h; at += PV_STRIP) {
+        int h = px->h - at < PV_STRIP ? px->h - at : PV_STRIP;
+        tiku_surface_t strip = { .px = c->view, .w = px->w, .h = h,
+                                 .clip = {0, 0, px->w, h} };
+
+        for (int j = 0; j < h; j++)
+            tiku_rowpack_row(px, at + j, 0, px->w,
+                             c->view + (size_t)j * px->w);
+        tiku_blit(s, x, y + at, &strip);
+    }
 }
 
 /** @brief Thumbnail @p p in its row of column @p r, asked for when not
@@ -544,7 +708,7 @@ static void pv_thumb_draw(tiku_pdfview_t *c, tiku_surface_t *s,
                   TIKU_C_SELECT);
     if (drawn) {
         t->used = c->frame;
-        tiku_picture(s, x, y, w, h, t->px);
+        pv_picture(c, s, x, y, t->px);
     } else {
         tiku_fill(s, (tiku_rect_t){x, y, w, h}, 0xffffffu);
     }
@@ -792,14 +956,8 @@ static void pv_draw(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
         pv_field(c, s, l.password, PV_PASS_FIELD, "Password");
     }
     if (l.side.w) pv_side_draw(c, s, l.side);
-    if (c->npage) {
-        pv_compose(c, l.canvas);
-        if (c->view)
-            tiku_picture(s, l.canvas.x, l.canvas.y, c->view_w, c->view_h,
-                         c->view);
-    } else {
-        tiku_fill(s, l.canvas, TIKU_C_DOC);     /* no document: blank */
-    }
+    if (c->npage) pv_compose(c, s, l.canvas);
+    else tiku_fill(s, l.canvas, TIKU_C_DOC);    /* no document: blank */
     tiku_frame(s, l.canvas, tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_4));
     pv_bars(c, s, &l);
     pv_status(c, s, l.status);

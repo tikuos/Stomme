@@ -48,7 +48,7 @@ static int pv_bookmarks_read(tiku_pdfview_t *c)
 static int pv_bookmarks_write(tiku_pdfview_t *c, const char *path)
 {
     char temp[TIKU_PATH_MAX + 16], zoom[16];
-    snprintf(temp, sizeof temp, "%s.XXXXXX", path);
+    snprintf(temp, sizeof temp, "%s.tmp-XXXXXX", path);
     int fd = mkstemp(temp);
     if (fd < 0) return 0;
     FILE *f = fdopen(fd, "w");
