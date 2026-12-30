@@ -291,10 +291,27 @@ void tiku_pdf_pixmap_free(tiku_pdf_pixmap_t *p);
  *        embed: a folder of TrueType files, such as the desktop's fonts
  *        folder.
  *
- * When it gives no face, faces at fixed macOS and Linux paths are tried;
- * without any, such text is not drawn.
+ * When it gives no face, tiku_pdf_faces() and then faces at fixed macOS
+ * and Linux paths are tried; without any, such text is not drawn.
  */
 void tiku_pdf_fonts(tiku_pdf_t *doc, const char *dir);
+
+/** @brief A TrueType file in memory: @p n bytes at @p data. */
+typedef struct {
+    const unsigned char *data;
+    size_t               n;
+} tiku_pdf_face_t;
+
+/**
+ * @brief The program's own faces to stand in, for every document: sans,
+ *        sans bold, serif, serif bold, fixed and fixed bold.
+ *
+ * They are tried after a document's fonts folder and before the faces at
+ * fixed paths; NULL, or one of no bytes, is none.
+ * @note Six faces are read at @p faces.  They and their bytes are borrowed
+ *       until others take their place; do that while no document is open.
+ */
+void tiku_pdf_faces(const tiku_pdf_face_t *faces);
 
 /**
  * @brief Where to find CMaps a file names without carrying (Chinese,

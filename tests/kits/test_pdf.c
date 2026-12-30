@@ -228,6 +228,73 @@ packed_file(void)
     return b;
 }
 
+/** @brief @p n bytes of a big-endian number at @p p. */
+static void
+be(unsigned char *p, int n, long v)
+{
+    while (n-- > 0) {
+        p[n] = (unsigned char)v;
+        v >>= 8;
+    }
+}
+
+/** @brief A TrueType face of two glyphs, the second, for "A", a square
+ *         as large as the em.  @return its bytes, in @p font. */
+static size_t
+square_face(unsigned char font[600])
+{
+    static const struct { const char *tag; int n; } table[] = {
+        {"cmap", 44}, {"glyf", 34}, {"head", 54}, {"hhea", 36},
+        {"hmtx", 8}, {"loca", 12}, {"maxp", 32} };
+    unsigned char *t[7];
+    int i, at = 12 + 16 * 7;
+
+    memset(font, 0, 600);
+    be(font, 4, 0x10000);
+    be(font + 4, 2, 7);
+    for (i = 0; i < 7; i++) {
+        memcpy(font + 12 + 16 * i, table[i].tag, 4);
+        be(font + 20 + 16 * i, 4, at);
+        be(font + 24 + 16 * i, 4, table[i].n);
+        t[i] = font + at;
+        at += (table[i].n + 3) & ~3;
+    }
+    be(t[0] + 2, 2, 1);             /* cmap: Windows, format 4, A to 1 */
+    be(t[0] + 4, 2, 3);
+    be(t[0] + 6, 2, 1);
+    be(t[0] + 8, 4, 12);
+    be(t[0] + 12, 2, 4);
+    be(t[0] + 14, 2, 32);
+    be(t[0] + 18, 2, 4);
+    be(t[0] + 26, 2, 'A');
+    be(t[0] + 28, 2, 0xffff);
+    be(t[0] + 32, 2, 'A');
+    be(t[0] + 34, 2, 0xffff);
+    be(t[0] + 36, 2, 1 - 'A');
+    be(t[0] + 38, 2, 1);
+    be(t[1], 2, 1);                 /* glyf: one contour, four corners */
+    be(t[1] + 6, 2, 1000);
+    be(t[1] + 8, 2, 1000);
+    be(t[1] + 10, 2, 3);
+    memset(t[1] + 14, 1, 4);
+    be(t[1] + 20, 2, 1000);         /* across: 0, 1000, 1000, 0 */
+    be(t[1] + 24, 2, -1000);
+    be(t[1] + 30, 2, 1000);         /* up: 0, 0, 1000, 1000 */
+    be(t[2], 4, 0x10000);
+    be(t[2] + 12, 4, 0x5f0f3cf5);
+    be(t[2] + 18, 2, 1000);         /* units to the em */
+    be(t[2] + 50, 2, 1);
+    be(t[3], 4, 0x10000);
+    be(t[3] + 4, 2, 1000);
+    be(t[3] + 34, 2, 2);
+    be(t[4], 2, 1000);
+    be(t[4] + 4, 2, 1000);
+    be(t[5] + 8, 4, 34);            /* loca: nothing, then the square */
+    be(t[6], 4, 0x10000);
+    be(t[6] + 4, 2, 2);
+    return (size_t)at;
+}
+
 /* ------------------------------------------------------------- checks */
 
 static tiku_pdf_t *
@@ -490,6 +557,59 @@ png_out(const tiku_pdf_pixmap_t *pm, const char *path)
     rc = tiku_surface_png(s, path);
     tiku_surface_free(s);
     return rc;
+}
+
+/** @brief Whether the "A" an 80-point @p font draws is a solid square. */
+static int
+draws_square(const char *font)
+{
+    static const char words[] = "BT /F1 80 Tf 10 10 Td (A) Tj ET";
+    pdfw_t b = {0};
+    char dict[160];
+    tiku_pdf_pixmap_t pm;
+    tiku_pdf_err_t err;
+    tiku_pdf_t *doc;
+    int dark = 0;
+
+    ws(&b, "%PDF-1.4\n");
+    obj(&b, 1, "<< /Type /Catalog /Pages 2 0 R >>");
+    obj(&b, 2, "<< /Type /Pages /Kids [3 0 R] /Count 1 "
+               "/MediaBox [0 0 100 100] >>");
+    obj(&b, 3, "<< /Type /Page /Parent 2 0 R /Contents 5 0 R "
+               "/Resources << /Font << /F1 4 0 R >> >> >>");
+    snprintf(dict, sizeof dict, "<< /Type /Font /Subtype /Type1 /BaseFont "
+             "/%s >>", font);
+    obj(&b, 4, dict);
+    stream(&b, 5, "", words, (long)strlen(words));
+    xref(&b, 1, 0);
+    doc = open_bytes(&b, &err);
+    if (doc != NULL && tiku_pdf_render(doc, 0, 1, 0, &pm) == 0) {
+        /* Near the square's top left, where no letter A has ink. */
+        dark = pixel(&pm, 14, 14) == 0 && pixel(&pm, 14, 86) == 0 &&
+               pixel(&pm, 50, 50) == 0;
+        tiku_pdf_pixmap_free(&pm);
+    }
+    tiku_pdf_close(doc);
+    free(b.p);
+    return dark;
+}
+
+static void
+faces_test(void)
+{
+    static unsigned char font[600];
+    tiku_pdf_face_t faces[6] = {{0}};
+
+    faces[2].data = faces[5].data = font;       /* serif, fixed bold */
+    faces[2].n = faces[5].n = square_face(font);
+    check(!draws_square("Times-Roman"), "a letter A is no square");
+    tiku_pdf_faces(faces);
+    check(draws_square("Times-Roman") && draws_square("Courier-Bold"),
+          "the program's own faces stand in for fonts not embedded");
+    check(!draws_square("Helvetica") && !draws_square("Courier"),
+          "and only for the kinds it gives");
+    tiku_pdf_faces(NULL);
+    check(!draws_square("Times-Roman"), "and not once taken back");
 }
 
 /**
@@ -1764,6 +1884,7 @@ main(void)
     not_pdf_test();
     filter_test();
     glyph_test();
+    faces_test();
     render_test();
     shade_test();
     cs_keep_test();

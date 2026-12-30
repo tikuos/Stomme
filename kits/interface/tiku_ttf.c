@@ -27,7 +27,8 @@
 #define TTF_MAX_SIZE 512 /* a glyph bigger than this is not drawn */
 
 struct tiku_ttf {
-    unsigned char *data;
+    const unsigned char *data;
+    unsigned char *own;             /* data, when it goes with the face  */
     size_t len;
     size_t glyf, loca, hmtx, cmap_sub;
     size_t glyf_len, loca_len, hmtx_len;
@@ -924,9 +925,9 @@ tiku_ttf_open_face(const char *path, unsigned face)
         (void)fclose(f);
         return NULL;
     }
-    t->data = malloc((size_t)size);
-    if (t->data == NULL ||
-        fread(t->data, 1u, (size_t)size, f) != (size_t)size) {
+    t->data = t->own = malloc((size_t)size);
+    if (t->own == NULL ||
+        fread(t->own, 1u, (size_t)size, f) != (size_t)size) {
         (void)fclose(f);
         tiku_ttf_close(t);
         return NULL;
@@ -954,14 +955,27 @@ tiku_ttf_open_mem_face(const unsigned char *data, size_t len, unsigned face)
     if (t == NULL) {
         return NULL;
     }
-    t->data = malloc(len);
-    if (t->data == NULL) {
+    t->data = t->own = malloc(len);
+    if (t->own == NULL) {
         tiku_ttf_close(t);
         return NULL;
     }
-    memcpy(t->data, data, len);
+    memcpy(t->own, data, len);
     t->len = len;
     return open_tables(t, NULL, face);
+}
+
+tiku_ttf_t *
+tiku_ttf_open_held(const unsigned char *data, size_t len)
+{
+    tiku_ttf_t *t;
+
+    if (data == NULL || len == 0u || (t = calloc(1u, sizeof *t)) == NULL) {
+        return NULL;
+    }
+    t->data = data;
+    t->len = len;
+    return open_tables(t, NULL, 0u);
 }
 
 const unsigned char *
@@ -1029,7 +1043,7 @@ tiku_ttf_close(tiku_ttf_t *ttf)
 {
     if (ttf != NULL) {
         tiku_cff_close(ttf->cff);
-        free(ttf->data);
+        free(ttf->own);
         free(ttf);
     }
 }

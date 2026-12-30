@@ -35,6 +35,9 @@ tiku_ttf_t *tiku_ttf_open_face(const char *path, unsigned face);
 /** @brief Open the first face held in @p len bytes at @p data, which are
  *         copied. */
 tiku_ttf_t *tiku_ttf_open_mem(const unsigned char *data, size_t len);
+/** @brief Open the first face held in @p len bytes at @p data, read where
+ *         they are: they stay as they are until the face is closed. */
+tiku_ttf_t *tiku_ttf_open_held(const unsigned char *data, size_t len);
 /** @brief Open a selected collection face from copied memory. */
 tiku_ttf_t *tiku_ttf_open_mem_face(const unsigned char *data, size_t len,
                                  unsigned face);

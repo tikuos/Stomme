@@ -82,6 +82,17 @@ static const char *const cjk_fallback[][2] = {
 };
 #undef NOTO
 
+/* tiku_pdf_faces()'s, one for each kind subst_kind() tells apart; what a
+ * document's pick says for one is GIVEN and its place here. */
+static const tiku_pdf_face_t *given;
+#define GIVEN "given:"
+
+void
+tiku_pdf_faces(const tiku_pdf_face_t *faces)
+{
+    given = faces;
+}
+
 void
 tiku_pdf_fonts(tiku_pdf_t *doc, const char *dir)
 {
@@ -129,8 +140,14 @@ subst_open(tiku_pdf_t *doc, const char *path)
     if (doc->nsubst == PDF_SUBST_MAX) {
         return NULL;
     }
-    face = subst_face(path, file, sizeof file);
-    doc->subst[doc->nsubst] = tiku_ttf_open_face(file, face);
+    if (strncmp(path, GIVEN, sizeof GIVEN - 1) == 0) {
+        const tiku_pdf_face_t *own = &given[atoi(path + sizeof GIVEN - 1)];
+
+        doc->subst[doc->nsubst] = tiku_ttf_open_held(own->data, own->n);
+    } else {
+        face = subst_face(path, file, sizeof file);
+        doc->subst[doc->nsubst] = tiku_ttf_open_face(file, face);
+    }
     if (doc->subst[doc->nsubst] == NULL) {
         return NULL;
     }
@@ -233,6 +250,9 @@ subst_file(tiku_pdf_t *doc, int k)
     pick[0] = '\0';
     if (doc->fontdir[0] != '\0') {
         folder_pick(doc->fontdir, k, pick, sizeof doc->subst_pick[k]);
+    }
+    if (pick[0] == '\0' && given != NULL && given[k].n > 0) {
+        snprintf(pick, sizeof doc->subst_pick[k], GIVEN "%d", k);
     }
     /* The kind asked for, then for bold its regular face. */
     for (pass = 0; pass < 2 && pick[0] == '\0'; pass++) {
