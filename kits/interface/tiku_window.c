@@ -114,6 +114,19 @@ void tiku_workspace_cache_mode(tiku_workspace_t *ws, int mode)
     }
 }
 
+size_t tiku_workspace_cache_release(tiku_workspace_t *ws)
+{
+    size_t bytes = ws ? ws->cache_bytes : 0;
+
+    for (int i = 0; ws && i < TIKU_WINDOW_MAX; i++) {
+        int64_t whole_at = ws->cache[i].whole_at;
+
+        cache_free(ws, i);
+        ws->cache[i].whole_at = whole_at;
+    }
+    return bytes;
+}
+
 void tiku_workspace_cache_clock(tiku_workspace_t *ws, int64_t now_us)
 {
     if (ws) ws->cache_now = now_us;

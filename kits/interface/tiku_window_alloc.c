@@ -8,7 +8,29 @@
 #include "tiku_dl.h"
 #include <stdlib.h>
 
-/** @brief Allocate a native owned surface at the requested logical scale. */
+/* A window's content is cached only when malloc() can still give a block of
+ * this many bytes after it, for what programs allocate.  0 does not ask. */
+#ifndef TIKU_WINDOW_CACHE_RESERVE
+#define TIKU_WINDOW_CACHE_RESERVE 0
+#endif
+
+/** @brief Whether a block of TIKU_WINDOW_CACHE_RESERVE bytes is free. */
+static int reserve_free(void)
+{
+#if TIKU_WINDOW_CACHE_RESERVE > 0
+    /* volatile: a compiler may leave out a malloc() that is only freed. */
+    void *volatile block = malloc(TIKU_WINDOW_CACHE_RESERVE);
+    int there = block != NULL;
+
+    free(block);
+    return there;
+#else
+    return 1;
+#endif
+}
+
+/** @brief Allocate a native owned surface at the requested logical scale,
+ *         when that leaves the reserve free. */
 static tiku_surface_t *create_surface(void *context, int w, int h, int scale, tiku_rgb_t bg)
 {
     (void)context;
@@ -17,6 +39,7 @@ static tiku_surface_t *create_surface(void *context, int w, int h, int scale, ti
     if (scale > 1 && tiku_surface_rescale(surface, scale, bg)) {
         tiku_surface_free(surface); return NULL;
     }
+    if (!reserve_free()) { tiku_surface_free(surface); return NULL; }
     surface->scale = scale;
     return surface;
 }

@@ -72,6 +72,8 @@ A build may define smaller values for the sizes the shell and kits allocate:
 `TIKU_TRK_NATIVE_ENTRIES_MAX` (1800), `TIKU_TRK_RESOURCE_PROVIDERS` (512),
 `TIKU_TRK_KEPT_PIXELS_BYTES` (folder windows' kept rows, unbounded),
 `TIKU_WINDOW_CACHE_BYTES` (window content caches, 64 MiB),
+`TIKU_WINDOW_CACHE_RESERVE` (a block that must still be free for a window's
+content to be cached, 0),
 `TIKU_EVENTS_MAX` (notices per batch, 128), `TIKU_REMOTE_SESSIONS` (8) and
 `TIKU_STATE_UPDATE_BYTES` (4 MiB). `TIKU_SHELL_POLL_SCALE` multiplies the
 settings providers' poll intervals and the resource discovery's refresh.

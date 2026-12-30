@@ -374,6 +374,10 @@ void tiku_workspace_cache_clock(tiku_workspace_t *workspace, int64_t now_us);
 /** @brief Invalidate one window (NULL invalidates all). */
 void tiku_workspace_cache_forget(tiku_workspace_t *workspace,
                                   tiku_window_t *window);
+/** @brief Free every window's cached content, for a program that is short
+ *         of memory; one is made again when its window is drawn whole.
+ *  @return the bytes freed. */
+size_t tiku_workspace_cache_release(tiku_workspace_t *workspace);
 /** @brief Cumulative content callback/cache-hit counts and current bytes. */
 void tiku_workspace_cache_stats(tiku_workspace_t *workspace,
     uint64_t *draws, uint64_t *hits, size_t *bytes);
