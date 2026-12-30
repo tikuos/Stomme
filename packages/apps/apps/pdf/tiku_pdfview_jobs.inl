@@ -308,6 +308,7 @@ typedef struct {
     int lacking;                    /* drawn without a part of what it shows */
     int turn;                       /* the view's turn it is drawn at   */
     int y;                          /* the band's first row             */
+    unsigned room;                  /* the view's count when asked for  */
     pv_cut_t cut;                   /* how the page is drawn            */
     long nch;
     tiku_rowpack_t *px;
@@ -315,12 +316,18 @@ typedef struct {
     tiku_pdf_char_t *ch;
 } pv_render_t;
 
+/** @brief The rows of the band from row @p y of a page cut as @p cut. */
+static int pv_band_rows(const pv_cut_t *cut, int y)
+{
+    return cut->h - y < cut->rows ? cut->h - y : cut->rows;
+}
+
 /** @brief On a worker: the band's pixels, packed. */
 static void pv_render_run(void *ctx)
 {
     pv_render_t *j = ctx;
     tiku_pdf_pixmap_t pm = {0};
-    int h = j->cut.h - j->y < j->cut.rows ? j->cut.h - j->y : j->cut.rows;
+    int h = pv_band_rows(&j->cut, j->y);
 
     if (tiku_pdf_render_rect(j->doc->pdf, j->page, j->cut.scale, j->turn, 0,
                              j->y, j->cut.w, h, &pm) == 0) {
@@ -402,11 +409,12 @@ static int pv_turn_tile(pv_tile_t *t, int by)
     return t->px ? 0 : -1;
 }
 
-/** @brief Every band and thumbnail not wanted now given back, for a page
- *         there was no memory for.  @return whether there was one. */
+/** @brief Every band and thumbnail not wanted now given back, and the
+ *         copies the workspace keeps of windows, for a page there was no
+ *         memory for.  @return whether there was one. */
 static int pv_shed(tiku_pdfview_t *c)
 {
-    int shed = 0;
+    int shed = tiku_workspace_cache_release(c->workspace) > 0;
 
     for (int i = 0; i < PV_TILES + PV_THUMB_KEEP; i++) {
         pv_tile_t *t = i < PV_TILES ? &c->tile[i] : &c->thumb[i - PV_TILES];
@@ -417,6 +425,28 @@ static int pv_shed(tiku_pdfview_t *c)
         shed = 1;
     }
     return shed;
+}
+
+/** @brief Page @p pg, at scale @p scale, had too little memory for the band
+ *         of @p j: what can be given back is, once, and then bands are cut
+ *         smaller when there was no memory for the band itself.
+ *  @return whether it is worth drawing again. */
+static int pv_make_room(tiku_pdfview_t *c, pv_page_t *pg, double scale,
+                        const pv_render_t *j)
+{
+    int more = 0;
+
+    if (j->room != c->room) return 1;   /* there is more since it began */
+    if (pg->again != scale) {
+        pg->again = scale;
+        more = pv_shed(c);
+    }
+    if (!more && j->failed && c->band > PV_BAND_FLOOR) {
+        c->band /= 2;
+        more = 1;
+    }
+    c->room += (unsigned)more;
+    return more;
 }
 
 /** @brief Every page that failed or misses something drawn afresh when it
@@ -434,6 +464,7 @@ static void pv_retry(tiku_pdfview_t *c)
         c->pages[p].failed = c->pages[p].poor = 0;
         c->pages[p].again = 0;
     }
+    c->band = PV_BAND_PIXELS;
 }
 
 /** @brief On the loop: the pixels go to their slot, turned to the view
@@ -449,13 +480,11 @@ static void pv_render_done(void *ctx)
         pv_page_t *pg = &c->pages[j->page];
 
         t->pending = 0;
-        if (j->lacking && !j->failed && pg->again != t->scale) {
-            pg->again = t->scale;   /* once at a scale: with more room */
-            if (pv_shed(c)) {
-                t->page = -1;
-                pv_changed(c);
-                return;
-            }
+        if ((j->lacking || j->failed) &&
+            pv_make_room(c, pg, t->scale, j)) {
+            t->page = -1;           /* asked for again, with more room */
+            pv_changed(c);
+            return;
         }
         t->px = j->px;
         j->px = NULL;
@@ -468,13 +497,11 @@ static void pv_render_done(void *ctx)
             pv_say(c, said);
         }
         if (j->failed) {
-            t->page = -1;           /* asked for again after a shed */
-            if (!pv_shed(c)) {
-                c->pages[j->page].failed = 1;
-                pv_say(c, "A page could not be drawn: there is too little "
-                          "memory for it. View > Retry Failed Pages tries "
-                          "again.");
-            }
+            t->page = -1;
+            pg->failed = 1;
+            pv_say(c, "A page could not be drawn: there is too little "
+                      "memory for it. View > Retry Failed Pages tries "
+                      "again.");
         } else {
             t->w = t->px->w;
             t->h = t->px->h;
@@ -582,15 +609,19 @@ static double pv_draw_scale(tiku_pdfview_t *c, int p)
 static pv_cut_t pv_cut(tiku_pdfview_t *c, int p)
 {
     pv_cut_t cut = { pv_draw_scale(c, p), 1, 1, 1 };
+    int least;
 
     cut.w = (int)(pv_pw(c, p) * cut.scale + 0.5);
     cut.h = (int)(pv_ph(c, p) * cut.scale + 0.5);
     if (cut.w < 1) cut.w = 1;
     if (cut.h < 1) cut.h = 1;
     cut.rows = cut.h;
-    if ((long)cut.w * cut.h > PV_BAND_PIXELS) {
-        cut.rows = (int)(PV_BAND_PIXELS / cut.w);
-        if (cut.rows < PV_BAND_LEAST) cut.rows = PV_BAND_LEAST;
+    if ((long)cut.w * cut.h > c->band) {
+        cut.rows = (int)(c->band / cut.w);
+        /* Few enough for PV_TILES of them to fill the view. */
+        least = (c->laid_h / (PV_TILES - 4) / PV_BAND_LEAST + 1) *
+                PV_BAND_LEAST;
+        if (cut.rows < least) cut.rows = least;
         if (cut.rows > cut.h) cut.rows = cut.h;
     }
     return cut;
@@ -642,9 +673,11 @@ static int pv_request(tiku_pdfview_t *c, int p, const pv_cut_t *cut, int y)
     j->page = p;
     j->cut = *cut;
     j->y = y;
+    j->room = c->room;
     t = &c->tile[slot];
     t->page = p;
     t->y = y;
+    t->h = pv_band_rows(cut, y);
     t->ph = cut->h;
     t->scale = c->scale;
     t->pending = 1;

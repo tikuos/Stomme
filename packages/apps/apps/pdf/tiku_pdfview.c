@@ -41,7 +41,9 @@
 #define PV_SIDE_W      220          /* the side column's width          */
 #define PV_BAR         15           /* a scrollbar's width              */
 #define PV_PAGE_PIXELS (16L << 20)  /* the most one page is drawn with  */
-#define PV_BAND_LEAST  16           /* rows, however wide the page is   */
+#define PV_BAND_LEAST  16           /* a band's fewest rows are a multiple
+                                     * of this                          */
+#define PV_BAND_FLOOR  16384        /* pixels a band is not cut below   */
 #define PV_GROUND      0x4b4e52u    /* what the pages lie on            */
 #define PV_HOLD_MS     500          /* a finger's hold before a drag selects */
 #define PV_INFLIGHT    2            /* bands asked for, not yet back    */
@@ -120,8 +122,9 @@ typedef struct {
 typedef struct {
     tiku_pdf_link_t *link;
     tiku_pdf_char_t *ch;
-    double again;                   /* the scale a band short of memory was
-                                     * asked for again at               */
+    double again;                   /* the scale a band short of memory had
+                                     * room made for it at, since the
+                                     * page came into view              */
     int nlink, text, failed;
     int poor;                       /* shown with something missing      */
     long nch;
@@ -171,6 +174,9 @@ struct tiku_pdfview {
     tiku_scroll_t vbar, hbar;
     int vdrag, hdrag;
     pv_tile_t tile[PV_TILES];
+    long band;                      /* the most pixels drawn at once: fewer
+                                     * once memory was short            */
+    unsigned room;                  /* counts what was done for more memory */
     int inflight, reading;          /* bands, and a page's text, asked for */
     unsigned long frame;
     tiku_pdf_outline_t *outline;    /* the document's, depth first       */
@@ -321,6 +327,7 @@ static void pv_forget(tiku_pdfview_t *c)
     c->folded = NULL; c->rows = NULL; c->match = NULL; c->outline = NULL;
     c->npage = c->noutline = c->nrows = c->nmatch = c->ntext = 0;
     c->inflight = c->reading = 0;
+    c->band = PV_BAND_PIXELS;
     c->searching = c->searched = c->want_next = 0;
     c->search_limited = c->search_failed = 0;
     c->selected = c->selecting = c->pressing = c->nback = 0;

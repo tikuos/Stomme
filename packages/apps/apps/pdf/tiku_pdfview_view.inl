@@ -103,6 +103,7 @@ static void pv_relayout(tiku_pdfview_t *c, tiku_rect_t canvas)
 static void pv_set_scale(tiku_pdfview_t *c, int fit, double scale)
 {
     for (int p = 0; p < c->npage; p++) c->pages[p].failed = 0;
+    c->band = PV_BAND_PIXELS;
     c->fit = fit;
     if (fit == PV_FIXED) c->scale = fmax(0.25, fmin(4.0, scale));
     c->laid_w = 0;                  /* lay out again at the next frame */
@@ -428,14 +429,16 @@ static void pv_tint_box(tiku_pdfview_t *c, int p, int px, int py,
             py + (int)ceil(r[3] * c->scale) - y0, argb);
 }
 
-/** @brief Page @p p's band from row @p y at the scale shown: drawn, or on
- *         its way.  NULL for neither. */
-static pv_tile_t *pv_tile(tiku_pdfview_t *c, int p, int y)
+/** @brief Page @p p's band from row @p y at the scale shown, with every row
+ *         @p cut gives it: drawn, or on its way.  NULL for neither. */
+static pv_tile_t *pv_tile(tiku_pdfview_t *c, int p, const pv_cut_t *cut,
+                          int y)
 {
     for (int i = 0; i < PV_TILES; i++) {
         pv_tile_t *t = &c->tile[i];
         if (t->page == p && t->y == y && (t->px || t->pending) &&
-            fabs(t->scale - c->scale) < 1e-9) return t;
+            fabs(t->scale - c->scale) < 1e-9 &&
+            t->h >= pv_band_rows(cut, y)) return t;
     }
     return NULL;
 }
@@ -512,7 +515,7 @@ static void pv_compose_page(tiku_pdfview_t *c, tiku_rect_t canvas, int p)
     pv_tint(c, x + w, y, 1, h, 0xff202225u);
     pv_tint(c, x + 2, y + h + 1, w, 2, 0x60000000u);
     for (int at = 0; at < cut.h; at += cut.rows) {
-        pv_tile_t *t = pv_tile(c, p, at);
+        pv_tile_t *t = pv_tile(c, p, &cut, at);
         missing |= (!t || !t->px) &&
                    pv_crosses(&cut, at, h, c->view_y - y, c->view_h);
     }
@@ -551,7 +554,7 @@ static int pv_view_room(tiku_pdfview_t *c, int w, int h)
  *         its page cannot be. */
 static int pv_want(tiku_pdfview_t *c, int p, const pv_cut_t *cut, int y)
 {
-    pv_tile_t *t = pv_tile(c, p, y);
+    pv_tile_t *t = pv_tile(c, p, cut, y);
 
     if (t) t->used = c->frame;
     else (void)pv_request(c, p, cut, y);
@@ -588,6 +591,7 @@ static void pv_want_all(tiku_pdfview_t *c, int high)
         int h = pv_page_h(c, p);
 
         cut = pv_cut(c, p);
+        if (c->pages[p].used + 1 != c->frame) c->pages[p].again = 0;
         c->pages[p].used = c->frame;
         for (int y = 0; y < cut.h; y += cut.rows) {
             if (!pv_crosses(&cut, y, h, c->vbar.value - c->top[p], high))
