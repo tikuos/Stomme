@@ -346,7 +346,7 @@ func_load(tiku_pdf_t *doc, pdf_obj_t *spec, int depth)
          spec->kind != PDF_ARRAY)) {
         return NULL;
     }
-    f = calloc(1, sizeof *f);
+    f = pdf_zeroed(doc, sizeof *f);
     if (f == NULL) {
         return NULL;
     }
@@ -454,9 +454,9 @@ func_load(tiku_pdf_t *doc, pdf_obj_t *spec, int depth)
     } else if (f->type == 4 && spec->kind == PDF_STREAM) {
         unsigned char *data = NULL;
         long n = 0;
-        pdf_cur_t c;
+        pdf_cur_t c = {0};
 
-        f->code = calloc(PS_MAX_CODE, sizeof *f->code);
+        f->code = pdf_zeroed(doc, PS_MAX_CODE * sizeof *f->code);
         if (f->code == NULL ||
             pdf_stream_data(doc, spec, &data, &n, NULL) != 0) {
             pdf_func_free(f);
@@ -680,9 +680,9 @@ rgb(double r, double g, double b)
 /** @brief A space by its family name: the device families, and the
  *         ones read as them (CalGray, CalRGB, Lab, Pattern). */
 static pdf_cs_t *
-device_space(const char *name)
+device_space(tiku_pdf_t *doc, const char *name)
 {
-    pdf_cs_t *cs = calloc(1, sizeof *cs);
+    pdf_cs_t *cs = pdf_zeroed(doc, sizeof *cs);
 
     if (cs == NULL) {
         return NULL;
@@ -713,9 +713,9 @@ device_space(const char *name)
 }
 
 pdf_cs_t *
-pdf_cs_device(int n)
+pdf_cs_device(tiku_pdf_t *doc, int n)
 {
-    return device_space(n == 4 ? "DeviceCMYK" : n == 3 ? "DeviceRGB"
+    return device_space(doc, n == 4 ? "DeviceCMYK" : n == 3 ? "DeviceRGB"
                                                        : "DeviceGray");
 }
 
@@ -733,7 +733,7 @@ pdf_cs_load(tiku_pdf_t *doc, pdf_obj_t *spec, pdf_obj_t *res)
     if (spec->kind == PDF_NAME) {
         pdf_obj_t *named;
 
-        cs = device_space((const char *)spec->u.s.p);
+        cs = device_space(doc, (const char *)spec->u.s.p);
         if (cs != NULL) {
             return cs;
         }
@@ -752,7 +752,7 @@ pdf_cs_load(tiku_pdf_t *doc, pdf_obj_t *spec, pdf_obj_t *res)
     }
     name = (const char *)fam->u.s.p;
     if (spec->u.a.n == 1) {
-        return device_space(name);
+        return device_space(doc, name);
     }
     if (!strcmp(name, "ICCBased")) {
         pdf_obj_t *st = pdf_resolve(doc, spec->u.a.item[1]);
@@ -762,12 +762,12 @@ pdf_cs_load(tiku_pdf_t *doc, pdf_obj_t *spec, pdf_obj_t *res)
         if (alt != NULL && (cs = pdf_cs_load(doc, alt, res)) != NULL) {
             return cs;
         }
-        return device_space(n == 4 ? "DeviceCMYK" : n == 1 ? "DeviceGray"
+        return device_space(doc, n == 4 ? "DeviceCMYK" : n == 1 ? "DeviceGray"
                             : "DeviceRGB");
     }
     if (!strcmp(name, "CalRGB") || !strcmp(name, "CalGray") ||
         !strcmp(name, "Lab")) {
-        return device_space(name);
+        return device_space(doc, name);
     }
     if (!strcmp(name, "Indexed") || !strcmp(name, "I")) {
         pdf_obj_t *lookup;
@@ -775,7 +775,7 @@ pdf_cs_load(tiku_pdf_t *doc, pdf_obj_t *spec, pdf_obj_t *res)
         if (spec->u.a.n < 4) {
             return NULL;
         }
-        cs = calloc(1, sizeof *cs);
+        cs = pdf_zeroed(doc, sizeof *cs);
         if (cs == NULL) {
             return NULL;
         }
@@ -788,8 +788,8 @@ pdf_cs_load(tiku_pdf_t *doc, pdf_obj_t *spec, pdf_obj_t *res)
             pdf_cs_free(cs);
             return NULL;
         }
-        cs->lookup = calloc((size_t)(cs->hival + 1) * (size_t)cs->base->n,
-                            1);
+        cs->lookup = pdf_zeroed(doc, (size_t)(cs->hival + 1) *
+                                     (size_t)cs->base->n);
         if (cs->lookup == NULL) {
             pdf_cs_free(cs);
             return NULL;
@@ -816,7 +816,7 @@ pdf_cs_load(tiku_pdf_t *doc, pdf_obj_t *spec, pdf_obj_t *res)
         pdf_obj_t *names = pdf_resolve(doc, spec->u.a.item[1]);
         int k;
 
-        cs = calloc(1, sizeof *cs);
+        cs = pdf_zeroed(doc, sizeof *cs);
         if (cs == NULL) {
             return NULL;
         }
@@ -842,7 +842,7 @@ pdf_cs_load(tiku_pdf_t *doc, pdf_obj_t *spec, pdf_obj_t *res)
     }
     if (!strcmp(name, "Pattern")) {
         /* [/Pattern base]: an uncoloured pattern's colour is in base. */
-        cs = device_space("Pattern");
+        cs = device_space(doc, "Pattern");
         if (cs != NULL) {
             cs->base = pdf_cs_load(doc, spec->u.a.item[1], res);
             cs->n = cs->base != NULL ? cs->base->n : 1;

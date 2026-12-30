@@ -44,6 +44,7 @@ struct pdf_shade {
     int         nc;                 /* a mesh vertex's colour values      */
     float      *tri;                /* its triangles: 3 x (x, y, NC)      */
     long        ntri, captri;
+    int         poor;               /* memory ran out for more of them    */
 };
 
 /** @brief A mesh vertex: where, and its colour values. */
@@ -169,6 +170,7 @@ keep_tri(pdf_shade_t *s, const vtx_t *a, const vtx_t *b, const vtx_t *c)
 
         t = realloc(s->tri, (size_t)cap * 3 * (2 + NC) * sizeof *t);
         if (t == NULL) {
+            s->poor = 1;
             return;
         }
         s->tri = t;
@@ -233,6 +235,7 @@ lattice(pdf_shade_t *s, mesh_t *m, int per)
     }
     row[0] = malloc((size_t)per * sizeof **row);
     row[1] = malloc((size_t)per * sizeof **row);
+    s->poor |= row[0] == NULL || row[1] == NULL;
     while (row[0] != NULL && row[1] != NULL) {
         vtx_t *now = row[r & 1], *last = row[(r + 1) & 1];
 
@@ -462,7 +465,7 @@ pdf_shade_load(tiku_pdf_t *doc, pdf_obj_t *dict, pdf_obj_t *res)
     if (dict == NULL || (dict->kind != PDF_DICT && dict->kind != PDF_STREAM)) {
         return NULL;
     }
-    s = calloc(1, sizeof *s);
+    s = pdf_zeroed(doc, sizeof *s);
     if (s == NULL) {
         return NULL;
     }
@@ -497,6 +500,7 @@ pdf_shade_load(tiku_pdf_t *doc, pdf_obj_t *dict, pdf_obj_t *res)
      * function half way, else grey, so what it fills keeps its place. */
     if (s->type >= 4 && s->type <= 7) {
         mesh_load(doc, dict, s);
+        doc->lacking |= s->poor;
     }
     s->flat = 0xffc8c8c8u;
     if (s->has_bg) {

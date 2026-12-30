@@ -46,6 +46,8 @@ set_state(tiku_pdf_t *doc, pdf_obj_t *g, int on)
         if (grown != NULL) {
             doc->oc_off = grown;
             doc->oc_off[doc->noc_off++] = g;
+        } else {
+            doc->lacking = 1;
         }
     }
 }
@@ -96,6 +98,28 @@ view_states(tiku_pdf_t *doc, pdf_obj_t *d)
     }
 }
 
+/** @brief Read which groups the default configuration has off.  One read
+ *         while memory was short is read again at the next ask. */
+static void
+read_states(tiku_pdf_t *doc)
+{
+    int was = doc->lacking;
+    pdf_obj_t *props, *d;
+
+    doc->lacking = 0;
+    doc->noc_off = 0;
+    props = pdf_get(doc, pdf_root(doc), "OCProperties");
+    d = pdf_get(doc, props, "D");
+    if (pdf_is_name(pdf_get(doc, d, "BaseState"), "OFF")) {
+        set_all(doc, pdf_get(doc, props, "OCGs"), 0);
+    }
+    set_all(doc, pdf_get(doc, d, "ON"), 1);
+    set_all(doc, pdf_get(doc, d, "OFF"), 0);
+    view_states(doc, d);
+    doc->oc_read = !doc->lacking;
+    doc->lacking |= was;
+}
+
 /** @brief Whether group @p g is on, the configuration read at first ask. */
 static int
 group_on(tiku_pdf_t *doc, pdf_obj_t *g)
@@ -103,16 +127,7 @@ group_on(tiku_pdf_t *doc, pdf_obj_t *g)
     int i;
 
     if (!doc->oc_read) {
-        pdf_obj_t *props = pdf_get(doc, pdf_root(doc), "OCProperties");
-        pdf_obj_t *d = pdf_get(doc, props, "D");
-
-        doc->oc_read = 1;
-        if (pdf_is_name(pdf_get(doc, d, "BaseState"), "OFF")) {
-            set_all(doc, pdf_get(doc, props, "OCGs"), 0);
-        }
-        set_all(doc, pdf_get(doc, d, "ON"), 1);
-        set_all(doc, pdf_get(doc, d, "OFF"), 0);
-        view_states(doc, d);
+        read_states(doc);
     }
     for (i = 0; i < doc->noc_off; i++) {
         if (doc->oc_off[i] == g) {

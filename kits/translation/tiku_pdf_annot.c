@@ -915,7 +915,7 @@ pdf_obj_t *
 pdf_annot_resources(tiku_pdf_t *doc)
 {
     char src[3000];
-    pdf_cur_t c;
+    pdf_cur_t c = {0};
     int k, at;
 
     if (doc->annot_res != NULL) {

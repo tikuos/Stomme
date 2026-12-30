@@ -97,6 +97,8 @@ static const char *vw_load_error(const vw_load_t *j)
     if (j->why[0]) return j->why;
     switch (j->err) {
     case TIKU_PDF_NOT_PDF: return "That file is not a PDF.";
+    case TIKU_PDF_MEMORY:
+        return "Not enough memory to open that PDF.";
     case TIKU_PDF_UNSUPPORTED:
         return "That PDF is encrypted in a way that is not read here.";
     case TIKU_PDF_PASSWORD:

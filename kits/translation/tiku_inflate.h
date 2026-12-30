@@ -50,8 +50,8 @@ long tiku_inflate_zlib(const unsigned char *src, long slen,
  * @param omax  The most @p out may grow to; decoding stops there.
  * @param zlib  Nonzero when a zlib header may lead; it is skipped when
  *              there and not required.
- * @return Bytes written to @p out, which the caller frees; -1 with @p out
- *         untouched when nothing decoded.
+ * @return Bytes written to @p out, which the caller frees; with @p out
+ *         untouched, -1 when nothing decoded, or -2 when memory ran out.
  */
 long tiku_inflate_alloc(const unsigned char *src, long slen,
                         unsigned char **out, long omax, int zlib);

@@ -75,8 +75,13 @@ typedef struct {
     int                  sums[8][8];    /* with a shift: cs summed over the
                                          * 2^shift samples each kept one
                                          * covers, n = 8 >> shift of them */
-    uint32_t            *out;       /* a one-scan decode's output pixels  */
+    uint32_t            *out;       /* a one-scan decode's output pixels,
+                                     * or one row of them for row_fn      */
     int                  row;       /* its next output row to convert     */
+    tiku_jpeg_row_t      row_fn;    /* takes each row, or NULL            */
+    void                *row_ctx;
+    int                  first, last;   /* the rows it takes: last not in */
+    int                  stopped;   /* it has them, or wants no more      */
     int                  kept;      /* coefficients kept for a last IDCT  */
     int                  scans;     /* scans read to their end            */
     int                  ss, se, ah, al;    /* the scan's band and bits  */
@@ -408,6 +413,14 @@ read_sos(jdec_t *d, long i, int len, int *which)
     return ns;
 }
 
+/** @brief Whether the planes hold the whole picture, not one row of MCUs:
+ *         kept coefficients drawn at the end into one allocation. */
+static int
+whole_planes(const jdec_t *d)
+{
+    return d->kept && d->row_fn == NULL;
+}
+
 /** @brief The plane each component is drawn into, and with d->kept its
  *         coefficients, sized in whole MCUs: the blocks of an MCU that
  *         runs past the picture's edge are decoded into it too.
@@ -443,7 +456,7 @@ planes(jdec_t *d)
         k->ow = (d->w * k->h + d->hmax * 8 - 1) / (d->hmax * 8);
         k->oh = (d->h * k->v + d->vmax * 8 - 1) / (d->vmax * 8);
         k->pix = calloc((size_t)(k->bw * 8 >> d->shift) *
-                        (size_t)((d->kept ? k->bh : k->v) * 8 >> d->shift), 1u);
+                        (size_t)((whole_planes(d) ? k->bh : k->v) * 8 >> d->shift), 1u);
         if (k->pix == NULL) {
             d->short_memory = 1;
             return -1;
@@ -457,8 +470,9 @@ planes(jdec_t *d)
             }
         }
     }
-    if (!d->kept) {
-        d->out = malloc((size_t)d->fw * (size_t)d->fh * sizeof *d->out);
+    if (!whole_planes(d)) {
+        d->out = malloc((size_t)d->fw * (size_t)(d->row_fn != NULL ? 1 : d->fh) *
+                        sizeof *d->out);
         if (d->out == NULL) {
             d->short_memory = 1;
             return -1;
@@ -478,8 +492,7 @@ put_block(const jdec_t *d, jcomp_t *c, const int *blk, int row, int col)
 {
     int n = 8 >> d->shift, stride = c->bw * 8 >> d->shift;
     int tmp[64], rows[8], nrows = 0, k, u, x, y;
-    /* A one-scan decode keeps the current row of MCUs only. */
-    unsigned char *at = c->pix + (long)(d->kept ? row : row % c->v) * n * stride +
+    unsigned char *at = c->pix + (long)(whole_planes(d) ? row : row % c->v) * n * stride +
                         (long)col * n;
 
     if (d->shift == 0) {
@@ -686,6 +699,15 @@ ac_refine(jdec_t *d, jcomp_t *c, short *co)
     return d->bits.bad ? -1 : 0;
 }
 
+/** @brief Whether the rows asked for need row @p r of MCUs. */
+static int
+mcu_row_wanted(const jdec_t *d, int r)
+{
+    int mh = d->vmax * 8;
+
+    return d->row_fn == NULL || ((r + 1) * mh > d->first && r * mh < d->last);
+}
+
 /** @brief The block of @p c at block row @p row and column @p col, read
  *         as the scan says: drawn at once, or into its coefficients. */
 static int
@@ -697,6 +719,9 @@ block(jdec_t *d, jcomp_t *c, int row, int col)
     if (!d->kept) {
         if (seq_block(d, c, blk) != 0) {
             return -1;
+        }
+        if (!mcu_row_wanted(d, row / c->v)) {
+            return 0;
         }
         for (k = 0; k < 64; k++) {
             blk[zigzag[k]] *= d->qt[c->tq][k];
@@ -775,6 +800,9 @@ scan(jdec_t *d, int ns, const int *which)
             if (!d->kept && mx == across - 1 &&
                 (my % one->v == one->v - 1 || my == one->oh - 1)) {
                 band(d, my / one->v);
+                if (d->stopped) {
+                    return 0;
+                }
             }
             continue;
         }
@@ -791,6 +819,9 @@ scan(jdec_t *d, int ns, const int *which)
         }
         if (!d->kept && mx == across - 1) {
             band(d, my);
+            if (d->stopped) {
+                return 0;
+            }
         }
     }
     return 0;
@@ -811,16 +842,17 @@ after_scan(const jdec_t *d)
     return p + 1 < d->n ? p : d->n;
 }
 
-/** @brief Every kept block dequantised and drawn into its plane. */
+/** @brief The kept blocks of rows @p from to @p to of MCUs, the last not
+ *         in, dequantised and drawn into their planes. */
 static void
-draw_kept(jdec_t *d)
+draw_kept(jdec_t *d, int from, int to)
 {
     int c, row, col, k;
 
     for (c = 0; c < d->ncomp; c++) {
         jcomp_t *m = &d->comp[c];
 
-        for (row = 0; row < m->bh; row++) {
+        for (row = from * m->v; row < to * m->v; row++) {
             for (col = 0; col < m->bw; col++) {
                 const short *co = m->coef + ((long)row * m->bw + col) * 64;
                 int blk[64];
@@ -845,8 +877,8 @@ sample(const jdec_t *d, int c, int x, int y)
                   (x * k->h / d->hmax)];
 }
 
-/** @brief Convert output row @p y of @p px from the component planes, whose
- *         first row is row @p top of the shifted image, using Adobe's
+/** @brief Convert output row @p y into @p px from the component planes,
+ *         whose first row is row @p top of the shifted image, using Adobe's
  *         declared transform: each pixel the sample under it. */
 static void
 convert_row(const jdec_t *d, uint32_t *px, int y, int top)
@@ -856,7 +888,7 @@ convert_row(const jdec_t *d, uint32_t *px, int y, int top)
     int sy = (int)((long long)y * sh / d->fh) - top, x;
 
     for (x = 0; x < d->fw; x++) {
-        int sx = (int)((long long)x * sw / d->fw);
+        int sx = sw == d->fw ? x : (int)((long long)x * sw / d->fw);
         int Y = sample(d, 0, sx, sy), cb = 128, cr = 128, r, g, bl;
 
         if (d->ncomp >= 3) {
@@ -887,7 +919,7 @@ convert_row(const jdec_t *d, uint32_t *px, int y, int top)
                 bl = (255 - ye) * (255 - k) / 255;
             }
         }
-        px[(long)y * d->fw + x] = 0xff000000u |
+        px[x] = 0xff000000u |
             ((uint32_t)clamp8(r) << 16) | ((uint32_t)clamp8(g) << 8) |
             (uint32_t)clamp8(bl);
     }
@@ -901,13 +933,13 @@ to_rgb(const jdec_t *d)
     uint32_t *px = malloc((size_t)d->fw * (size_t)d->fh * sizeof *px);
 
     for (int y = 0; px != NULL && y < d->fh; y++) {
-        convert_row(d, px, y, 0);
+        convert_row(d, px + (size_t)y * (size_t)d->fw, y, 0);
     }
     return px;
 }
 
-/** @brief In a one-scan decode, once row @p r of MCUs is in the planes:
- *         convert the output rows whose samples it holds. */
+/** @brief Once row @p r of MCUs is all the planes hold: convert the output
+ *         rows whose samples it has, into the picture or for row_fn. */
 static void
 band(jdec_t *d, int r)
 {
@@ -916,8 +948,17 @@ band(jdec_t *d, int r)
 
     while (d->row < d->fh &&
            (long long)d->row * sh / d->fh < (long long)(r + 1) * mh) {
-        convert_row(d, d->out, d->row, r * mh);
+        if (d->row_fn == NULL) {
+            convert_row(d, d->out + (size_t)d->row * (size_t)d->fw, d->row, r * mh);
+        } else if (d->row >= d->first && d->row < d->last) {
+            convert_row(d, d->out, d->row, r * mh);
+            d->stopped |= d->row_fn(d->row_ctx, d->row, d->out, d->fw) != 0;
+        }
         d->row++;
+        d->stopped |= d->row_fn != NULL && d->row >= d->last;
+        if (d->stopped) {
+            return;
+        }
     }
 }
 
@@ -953,6 +994,10 @@ sos(jdec_t *d, long i, int len, int *rc)
         /* One scan and nothing after it but the end. */
         long p = d->bits.pos;
 
+        if (d->stopped) {
+            *rc = 0;
+            return -1;
+        }
         while (p + 1 < d->n && d->src[p] == 0xff && d->src[p + 1] == 0xff) {
             p++;
         }
@@ -965,24 +1010,16 @@ sos(jdec_t *d, long i, int len, int *rc)
     return d->bits.bad ? d->n : after_scan(d);
 }
 
-int
-tiku_jpeg_decode(const unsigned char *src, long n, int *ow, int *oh,
-                     uint32_t **out)
-{
-    return tiku_jpeg_decode_fit(src, n, 0, 0, ow, oh, out);
-}
-
-int
-tiku_jpeg_decode_fit(const unsigned char *src, long n, int max_w, int max_h,
-                     int *ow, int *oh, uint32_t **out)
+/** @brief A decoder for the JPEG at @p src.  @return 0, -1 when it is not
+ *         one at all, or -2 out of memory. */
+static int
+open_jpeg(const unsigned char *src, long n, jdec_t **out)
 {
     jdec_t *d;
-    long i = 2;
-    int rc = -1, c;
 
     if (src == NULL || n < 4 || (unsigned long)n > TIKU_IMAGE_BYTES_MAX ||
         src[0] != 0xff || src[1] != 0xd8) {
-        return -1;                  /* not a JPEG at all */
+        return -1;
     }
     d = calloc(1, sizeof *d);
     if (d == NULL) {
@@ -990,10 +1027,22 @@ tiku_jpeg_decode_fit(const unsigned char *src, long n, int max_w, int max_h,
     }
     d->src = src;
     d->n = n;
-    d->max_w = max_w;
-    d->max_h = max_h;
     d->hmax = d->vmax = 1;
     d->transform = -1;
+    *out = d;
+    return 0;
+}
+
+/** @brief Read the markers from the first, and the scans; or up to the frame
+ *         when @p frame_only.  @return 0 with the picture drawn, 1 for a
+ *         kind not read, -1 when malformed or cut short. */
+static int
+markers(jdec_t *d, int frame_only)
+{
+    const unsigned char *src = d->src;
+    long i = 2, n = d->n;
+    int rc = -1;
+
     while (i + 4 <= n && rc < 0) {
         int marker, len, r = 0;
 
@@ -1025,6 +1074,9 @@ tiku_jpeg_decode_fit(const unsigned char *src, long n, int max_w, int max_h,
         } else if (marker == 0xc0 || marker == 0xc1 || marker == 0xc2) {
             d->progressive = marker == 0xc2;
             r = read_sof(d, i, len);
+            if (r == 0 && frame_only) {
+                return 0;
+            }
         } else if (marker == 0xee && len >= 14 &&
                    memcmp(src + i + 2, "Adobe", 5) == 0) {
             d->transform = src[i + 13];
@@ -1041,15 +1093,60 @@ tiku_jpeg_decode_fit(const unsigned char *src, long n, int max_w, int max_h,
             continue;
         }
         if (r != 0) {
-            rc = r > 0 ? 1 : -1;
-            goto done;
+            return r > 0 ? 1 : -1;
         }
         i += len;
     }
     if (d->kept && d->scans > 0 && rc < 0 && !d->short_memory) {
-        draw_kept(d);               /* the scans that came */
+        /* The scans that came. */
+        if (whole_planes(d)) {
+            draw_kept(d, 0, d->mcuy);
+        }
+        for (int r = 0; d->row_fn != NULL && r < d->mcuy && !d->stopped; r++) {
+            if (mcu_row_wanted(d, r)) {
+                draw_kept(d, r, r + 1);
+            }
+            band(d, r);
+        }
         rc = 0;
     }
+    return rc;
+}
+
+/** @brief Free @p d and all it holds. */
+static void
+close_jpeg(jdec_t *d)
+{
+    int c;
+
+    for (c = 0; c < MAXCOMP; c++) {
+        free(d->comp[c].pix);
+        free(d->comp[c].coef);
+    }
+    free(d->out);
+    free(d);
+}
+
+int
+tiku_jpeg_decode(const unsigned char *src, long n, int *ow, int *oh,
+                     uint32_t **out)
+{
+    return tiku_jpeg_decode_fit(src, n, 0, 0, ow, oh, out);
+}
+
+int
+tiku_jpeg_decode_fit(const unsigned char *src, long n, int max_w, int max_h,
+                     int *ow, int *oh, uint32_t **out)
+{
+    jdec_t *d;
+    int rc = open_jpeg(src, n, &d);
+
+    if (rc != 0) {
+        return rc;
+    }
+    d->max_w = max_w;
+    d->max_h = max_h;
+    rc = markers(d, 0);
     if (rc == 0) {
         *out = d->kept ? to_rgb(d) : d->out;
         d->out = NULL;
@@ -1057,14 +1154,48 @@ tiku_jpeg_decode_fit(const unsigned char *src, long n, int max_w, int max_h,
         *oh = d->fh;
         rc = *out != NULL ? 0 : -2;
     }
-done:
-    if (d->short_memory)
+    if (d->short_memory) {
         rc = -2;
-    for (c = 0; c < MAXCOMP; c++) {
-        free(d->comp[c].pix);
-        free(d->comp[c].coef);
     }
-    free(d->out);
-    free(d);
+    close_jpeg(d);
+    return rc;
+}
+
+int
+tiku_jpeg_size(const unsigned char *src, long n, int *w, int *h, int *parts)
+{
+    jdec_t *d;
+    int rc = open_jpeg(src, n, &d);
+
+    if (rc != 0) {
+        return rc;
+    }
+    rc = markers(d, 1);
+    *w = d->w;
+    *h = d->h;
+    *parts = d->ncomp;
+    close_jpeg(d);
+    return rc;
+}
+
+int
+tiku_jpeg_rows(const unsigned char *src, long n, int first, int last,
+               tiku_jpeg_row_t row, void *ctx)
+{
+    jdec_t *d;
+    int rc = open_jpeg(src, n, &d);
+
+    if (rc != 0) {
+        return rc;
+    }
+    d->row_fn = row;
+    d->row_ctx = ctx;
+    d->first = first;
+    d->last = last;
+    rc = markers(d, 0);
+    if (d->short_memory) {
+        rc = -2;
+    }
+    close_jpeg(d);
     return rc;
 }

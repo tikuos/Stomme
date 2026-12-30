@@ -31,7 +31,8 @@ typedef enum {
     TIKU_PDF_PASSWORD,          /* encrypted: the password does not open it */
     TIKU_PDF_CERTIFICATE,       /* sealed to certificates: the key given,
                                    if any, is none of theirs           */
-    TIKU_PDF_KEY_FILE           /* the key file is not one this reads   */
+    TIKU_PDF_KEY_FILE,          /* the key file is not one this reads   */
+    TIKU_PDF_MEMORY             /* memory ran out while it was read     */
 } tiku_pdf_err_t;
 
 /** @brief Whether @p path holds a PDF, by its first bytes. */
@@ -42,10 +43,21 @@ int tiku_pdf_is_pdf(const char *path);
  *
  * A cross-reference table that lies is rebuilt by reading the whole
  * file, so a damaged document opens as far as its objects allow.
+ * @note A file that is not held in memory (tiku_pdf_hold_max()) stays
+ *       open and must not change until the document is closed.
  *
  * @return TIKU_PDF_OK with @p out set; @p out is untouched otherwise.
  */
 tiku_pdf_err_t tiku_pdf_open(const char *path, tiku_pdf_t **out);
+
+/**
+ * @brief Files longer than @p bytes, opened from here on, are read a part
+ *        at a time; shorter ones are held in memory whole.
+ *
+ * Until it is called every file is held.  One there is no memory for is
+ * read a part at a time whatever its length.
+ */
+void tiku_pdf_hold_max(long bytes);
 
 /** @brief Open from bytes, which are copied. */
 tiku_pdf_err_t tiku_pdf_decode(const void *bytes, size_t len,
@@ -260,6 +272,10 @@ int tiku_pdf_render(tiku_pdf_t *doc, int page, double scale, int rotate,
 int tiku_pdf_render_rect(tiku_pdf_t *doc, int page, double scale,
                          int rotate, int x0, int y0, int w, int h,
                          tiku_pdf_pixmap_t *out);
+
+/** @brief Whether the page drawn last lacks a picture, a font or another
+ *         part of what it shows because memory ran out. */
+int tiku_pdf_lacking(const tiku_pdf_t *doc);
 
 /** @brief @p page drawn as tiku_pdf_render() draws it unturned, on paper
  *         of colour @p paper (0xAARRGGBB) in place of white: drawn on

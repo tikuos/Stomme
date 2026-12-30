@@ -40,4 +40,25 @@ int tiku_jpeg_decode(const unsigned char *src, long n, int *w, int *h,
 int tiku_jpeg_decode_fit(const unsigned char *src, long n, int max_w,
                          int max_h, int *w, int *h, uint32_t **out);
 
+/** @brief The size a JPEG's frame gives and how many components, 1 for a
+ *         grey one, nothing decoded.  @return as tiku_jpeg_decode(). */
+int tiku_jpeg_size(const unsigned char *src, long n, int *w, int *h,
+                   int *parts);
+
+/** @brief Takes row @p y of a picture, @p w pixels good until it returns.
+ *  @return nonzero to have no more. */
+typedef int (*tiku_jpeg_row_t)(void *ctx, int y, const uint32_t *px, int w);
+
+/**
+ * @brief Decode as tiku_jpeg_decode() does and hand rows @p first to
+ *        @p last, the last not in, to @p row in order.
+ *
+ * A JPEG in one sequential scan is held a row of blocks at a time and read
+ * no further than the rows need; another keeps all its coefficients.
+ * @return as tiku_jpeg_decode(), or -2 out of memory; rows may have been
+ *         handed out before an error was met.
+ */
+int tiku_jpeg_rows(const unsigned char *src, long n, int first, int last,
+                   tiku_jpeg_row_t row, void *ctx);
+
 #endif /* TIKU_JPEG_H_ */

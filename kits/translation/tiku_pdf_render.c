@@ -31,8 +31,8 @@
 #define TILES_KEEP  8               /* pattern cells drawn per page     */
 #define TILE_MAX    512             /* a cell's pixels, each way        */
 #define NEST_MAX    4               /* cells, groups and masks in them  */
-#define GLYPHS_KEPT 4096            /* glyphs a page keeps, drawn       */
-#define GLYPH_BYTES (8L << 20)      /* and the coverage they may hold   */
+#define GLYPH_REACH 4               /* ems from its origin a glyph's ink */
+#define GLYPH_ROOM  65536           /* bytes a glyph's outline may take  */
 
 /** @brief A clip shared by the states that inherited it. */
 typedef struct { pdf_mask_t m; int refs; } clip_t;
@@ -60,17 +60,6 @@ typedef struct {
     int          tmode;
 } gs_t;
 
-/** @brief A glyph drawn once for its page: which, at what size and in
- *         which quarter of a pixel, and its coverage from there. */
-typedef struct {
-    const pdf_gfont_t *font;        /* NULL for a slot not used         */
-    long               code;        /* the glyph's code in its font     */
-    float              m[4];        /* the matrix's scale and slant     */
-    int                q;           /* quarter pixels right and down    */
-    int                ink;         /* 0: it has none                   */
-    pdf_mask_t         cov;         /* its coverage, from its pixel     */
-} memo_t;
-
 /** @brief A tiling pattern's cell drawn at the device's resolution: its
  *         colours and coverage, and how it repeats in pattern space. */
 typedef struct {
@@ -96,9 +85,6 @@ typedef struct {
     pdf_mat_t   tm, tlm;
     pdf_cs_t   *cs_keep[CS_KEEP];
     int         ncs;
-    memo_t     *memo;               /* glyphs drawn, GLYPHS_KEPT slots  */
-    int         nmemo;
-    long        memo_bytes;
     long        ops;
     int         failed;
     int         t3depth;            /* Type 3 glyphs drawing glyphs      */
@@ -149,9 +135,9 @@ clip_unref(clip_t *c)
 
 /** @brief A clip over @p m, which it owns; NULL when there is no room. */
 static clip_t *
-clip_new(pdf_mask_t m)
+clip_new(tiku_pdf_t *doc, pdf_mask_t m)
 {
-    clip_t *c = calloc(1, sizeof *c);
+    clip_t *c = pdf_zeroed(doc, sizeof *c);
 
     if (c == NULL) {
         pdf_mask_free(&m);
@@ -165,7 +151,7 @@ clip_new(pdf_mask_t m)
 /** @brief The clip paints use, again: the path's clip, narrowed by the
  *         soft mask when there is one. */
 static void
-clip_settle(gs_t *g)
+clip_settle(rs_t *r, gs_t *g)
 {
     clip_unref(g->clip);
     if (g->smask == NULL || g->pclip == NULL) {
@@ -175,12 +161,12 @@ clip_settle(gs_t *g)
     {
         pdf_mask_t m = g->smask->m;
 
-        m.a = malloc((size_t)m.w * (size_t)m.h + 1);
+        m.a = pdf_room(r->doc, (size_t)m.w * (size_t)m.h + 1);
         if (m.a != NULL) {
             memcpy(m.a, g->smask->m.a, (size_t)m.w * (size_t)m.h);
             pdf_mask_intersect(&m, &g->pclip->m);
         }
-        g->clip = m.a != NULL ? clip_new(m) : clip_ref(g->pclip);
+        g->clip = m.a != NULL ? clip_new(r->doc, m) : clip_ref(g->pclip);
     }
 }
 
@@ -194,13 +180,13 @@ clip_with(rs_t *r, pdf_mask_t mask)
     if (g->pclip != NULL) {
         pdf_mask_intersect(&mask, &g->pclip->m);
     }
-    c = clip_new(mask);
+    c = clip_new(r->doc, mask);
     if (c == NULL) {
         return;
     }
     clip_unref(g->pclip);
     g->pclip = c;
-    clip_settle(g);
+    clip_settle(r, g);
 }
 
 /* --------------------------------------------------------------- state  */
@@ -368,6 +354,26 @@ curveto(rs_t *r, double x1, double y1, double x2, double y2, double x3,
     r->uy = y3;
 }
 
+/** @brief pdf_path_bounds() on the page's pixels; a path there was no
+ *         memory for is noted. */
+static int
+on_page(rs_t *r, const pdf_path_t *p, int *x0, int *y0, int *w, int *h)
+{
+    r->doc->lacking |= p->failed == TIKU_VECTOR_NOMEM;
+    return pdf_path_bounds(p, r->pix.w, r->pix.h, x0, y0, w, h);
+}
+
+/** @brief pdf_path_fill() of a box on_page() gave; one there was no memory
+ *         for is noted. */
+static pdf_mask_t
+cover(rs_t *r, const pdf_path_t *p, int evenodd, int x0, int y0, int w, int h)
+{
+    pdf_mask_t m = pdf_path_fill(p, evenodd, x0, y0, w, h);
+
+    r->doc->lacking |= m.a == NULL && !p->failed;
+    return m;
+}
+
 /** @brief Fill the current path through the clip with the fill colour. */
 static void
 fill_path(rs_t *r, int evenodd)
@@ -375,10 +381,10 @@ fill_path(rs_t *r, int evenodd)
     pdf_mask_t m;
     int x0, y0, w, h;
 
-    if (!pdf_path_bounds(&r->path, r->pix.w, r->pix.h, &x0, &y0, &w, &h)) {
+    if (!on_page(r, &r->path, &x0, &y0, &w, &h)) {
         return;
     }
-    m = pdf_path_fill(&r->path, evenodd, x0, y0, w, h);
+    m = cover(r, &r->path, evenodd, x0, y0, w, h);
     paint(r, &m, 0);
     pdf_mask_free(&m);
 }
@@ -408,10 +414,10 @@ stroke_path(rs_t *r)
 
     pdf_path_stroke(&r->path, g->lw * scale, g->cap, g->join, g->miter,
                     ndash ? dash : NULL, ndash, g->phase * scale, &r->tmp);
-    if (!pdf_path_bounds(&r->tmp, r->pix.w, r->pix.h, &x0, &y0, &w, &h)) {
+    if (!on_page(r, &r->tmp, &x0, &y0, &w, &h)) {
         return;
     }
-    m = pdf_path_fill(&r->tmp, 0, x0, y0, w, h);
+    m = cover(r, &r->tmp, 0, x0, y0, w, h);
     paint(r, &m, 1);
     pdf_mask_free(&m);
 }
@@ -425,12 +431,12 @@ end_path(rs_t *r)
         int x0, y0, w, h;
         pdf_mask_t m;
 
-        if (pdf_path_bounds(&r->path, r->pix.w, r->pix.h, &x0, &y0, &w, &h)) {
-            m = pdf_path_fill(&r->path, r->pending_clip == 2, x0, y0, w, h);
+        if (on_page(r, &r->path, &x0, &y0, &w, &h)) {
+            m = cover(r, &r->path, r->pending_clip == 2, x0, y0, w, h);
         } else {
             m = pdf_path_fill(&r->path, 0, 0, 0, 0, 0);
             m.w = m.h = 0;
-            m.a = calloc(1, 1);         /* a clip of nothing */
+            m.a = pdf_zeroed(r->doc, 1);         /* a clip of nothing */
         }
         clip_with(r, m);
         r->pending_clip = 0;
@@ -579,7 +585,7 @@ coverage(rs_t *r, pdf_obj_t *xo, uint32_t **rgb)
     uint32_t *white = offscreen(r, xo, 0xffffffffu);
     uint32_t *black = white != NULL ? offscreen(r, xo, 0xff000000u) : NULL;
     long n = (long)r->pix.w * r->pix.h, i;
-    unsigned char *a = black != NULL ? malloc((size_t)n) : NULL;
+    unsigned char *a = black != NULL ? pdf_room(r->doc, (size_t)n) : NULL;
 
     for (i = 0; a != NULL && i < n; i++) {
         int k, d = 0, al;
@@ -641,7 +647,7 @@ soft_mask(rs_t *r, pdf_obj_t *sm)
         if (nv > 0) ground = pdf_cs_colour(cs, v, nv);
         pdf_cs_free(cs);
         px = offscreen(r, grp, ground);
-        a = px != NULL ? malloc((size_t)n) : NULL;
+        a = px != NULL ? pdf_room(r->doc, (size_t)n) : NULL;
         for (i = 0; a != NULL && i < n; i++) {
             a[i] = (unsigned char)((((px[i] >> 16) & 255) * 30 +
                                     ((px[i] >> 8) & 255) * 59 +
@@ -663,7 +669,7 @@ soft_mask(rs_t *r, pdf_obj_t *sm)
     m.w = r->pix.w;
     m.h = r->pix.h;
     m.a = a;
-    return clip_new(m);
+    return clip_new(r->doc, m);
 }
 
 /**
@@ -735,7 +741,7 @@ op_gs(rs_t *r, pdf_obj_t *name, pdf_obj_t *res)
     if (v != NULL) {
         clip_unref(g->smask);
         g->smask = v->kind == PDF_DICT ? soft_mask(r, v) : NULL;
-        clip_settle(g);
+        clip_settle(r, g);
     }
     v = pdf_get(r->doc, ext, "Font");
     if (v != NULL && v->kind == PDF_ARRAY && v->u.a.n == 2) {
@@ -864,7 +870,7 @@ tile_make(rs_t *r, pdf_obj_t *pat, const pdf_mat_t *to)
     tile_t *t;
     long i;
 
-    if (r->nest >= NEST_MAX || (t = calloc(1, sizeof *t)) == NULL) {
+    if (r->nest >= NEST_MAX || (t = pdf_zeroed(r->doc, sizeof *t)) == NULL) {
         return NULL;
     }
     for (i = 0; box != NULL && box->kind == PDF_ARRAY && box->u.a.n == 4 &&
@@ -890,8 +896,8 @@ tile_make(rs_t *r, pdf_obj_t *pat, const pdf_mat_t *to)
     t->sy = t->h / t->ystep;
     white = tile_draw(r, pat, t, bb, 0xffffffffu);
     black = white != NULL ? tile_draw(r, pat, t, bb, 0xff000000u) : NULL;
-    t->rgb = malloc((size_t)t->w * t->h * sizeof *t->rgb);
-    t->a = malloc((size_t)t->w * t->h);
+    t->rgb = pdf_room(r->doc, (size_t)t->w * t->h * sizeof *t->rgb);
+    t->a = pdf_room(r->doc, (size_t)t->w * t->h);
     for (i = 0; black != NULL && t->rgb != NULL && t->a != NULL &&
                 i < (long)t->w * t->h; i++) {
         int k, a, c[3];
@@ -1069,26 +1075,40 @@ op_sh(rs_t *r, pdf_obj_t *name, pdf_obj_t *res)
 
 /* ---------------------------------------------------------------- text  */
 
-/** @brief Every glyph the page kept let go: a full table starts again. */
-static void
-memo_clear(rs_t *r)
+void
+pdf_glyphs_free(tiku_pdf_t *doc)
 {
     int i;
 
-    for (i = 0; r->memo != NULL && i < GLYPHS_KEPT; i++) {
-        if (r->memo[i].font != NULL) {
-            pdf_mask_free(&r->memo[i].cov);
-            r->memo[i].font = NULL;
+    for (i = 0; doc->memo != NULL && i < PDF_GLYPHS_KEPT; i++) {
+        if (doc->memo[i].font != NULL) {
+            pdf_mask_free(&doc->memo[i].cov);
         }
     }
-    r->nmemo = 0;
-    r->memo_bytes = 0;
+    free(doc->memo);
+    doc->memo = NULL;
+    doc->nmemo = 0;
+    doc->memo_bytes = 0;
+}
+
+/** @brief An empty table for drawn glyphs.  @return 0 when out of memory. */
+static int
+memo_new(tiku_pdf_t *doc)
+{
+    size_t n = PDF_GLYPHS_KEPT * sizeof *doc->memo;
+
+    doc->memo = pdf_room(doc, n);
+    if (doc->memo == NULL) {
+        return 0;
+    }
+    memset(doc->memo, 0, n);
+    return 1;
 }
 
 /** @brief Where glyph @p code of @p gf at size @p m and quarter place
  *         @p q is kept, or the empty slot it would take. */
-static memo_t *
-memo_slot(rs_t *r, const pdf_gfont_t *gf, long code, const float *m, int q)
+static struct pdf_memo *
+memo_slot(const tiku_pdf_t *doc, const pdf_gfont_t *gf, long code, const float *m, int q)
 {
     uint32_t h = 2166136261u, v[7];
     int i;
@@ -1100,20 +1120,20 @@ memo_slot(rs_t *r, const pdf_gfont_t *gf, long code, const float *m, int q)
     for (i = 0; i < 7; i++) {
         h = (h ^ v[i]) * 16777619u;         /* FNV-1a, by words */
     }
-    for (i = (int)(h & (GLYPHS_KEPT - 1)); r->memo[i].font != NULL;
-         i = (i + 1) & (GLYPHS_KEPT - 1)) {
-        if (r->memo[i].font == gf && r->memo[i].code == code &&
-            r->memo[i].q == q && memcmp(r->memo[i].m, m, 4 * sizeof *m) == 0) {
+    for (i = (int)(h & (PDF_GLYPHS_KEPT - 1)); doc->memo[i].font != NULL;
+         i = (i + 1) & (PDF_GLYPHS_KEPT - 1)) {
+        if (doc->memo[i].font == gf && doc->memo[i].code == code &&
+            doc->memo[i].q == q && memcmp(doc->memo[i].m, m, 4 * sizeof *m) == 0) {
             break;
         }
     }
-    return &r->memo[i];
+    return &doc->memo[i];
 }
 
 /**
- * @brief Glyph @p code's coverage through @p trm: drawn once a page for
- *        each size and quarter-pixel place, then moved by whole pixels.
- * @return 1 with @p out, which the page keeps, or 0 for no ink.
+ * @brief Glyph @p code's coverage through @p trm: drawn once for each size
+ *        and quarter-pixel place, then moved by whole pixels.
+ * @return 1 with @p out, which the document keeps, or 0 for no ink.
  */
 static int
 glyph_cov(rs_t *r, const pdf_gfont_t *gf, long code, const pdf_mat_t *trm,
@@ -1121,13 +1141,18 @@ glyph_cov(rs_t *r, const pdf_gfont_t *gf, long code, const pdf_mat_t *trm,
 {
     float m[4];
     double fx = floor(trm->e), fy = floor(trm->f);
-    int qx = (int)((trm->e - fx) * 4 + 0.5);
-    int qy = (int)((trm->f - fy) * 4 + 0.5);
-    memo_t *s;
+    /* A hair more than half: a glyph midway between two quarters is at the
+     * further one in every part of the page. */
+    int qx = (int)((trm->e - fx) * 4 + 0.500001);
+    int qy = (int)((trm->f - fy) * 4 + 0.500001);
+    tiku_pdf_t *doc = r->doc;
+    struct pdf_memo *s;
 
-    if (!(fabs(trm->e) < 1e6 && fabs(trm->f) < 1e6) || (r->memo == NULL &&
-        (r->memo = calloc(GLYPHS_KEPT, sizeof *r->memo)) == NULL)) {
-        return 0;                   /* nowhere near the page, or no room */
+    if (!(fabs(trm->e) < 1e6 && fabs(trm->f) < 1e6)) {
+        return 0;                   /* nowhere near the page */
+    }
+    if (doc->memo == NULL && !memo_new(doc)) {
+        return 0;
     }
     fx += qx / 4;                   /* a place of 4 quarters is the next */
     fy += qy / 4;
@@ -1135,23 +1160,36 @@ glyph_cov(rs_t *r, const pdf_gfont_t *gf, long code, const pdf_mat_t *trm,
     m[1] = (float)trm->b;
     m[2] = (float)trm->c;
     m[3] = (float)trm->d;
-    s = memo_slot(r, gf, code, m, qx % 4 * 4 + qy % 4);
+    s = memo_slot(doc, gf, code, m, qx % 4 * 4 + qy % 4);
     if (s->font == NULL) {
         pdf_mat_t at = *trm;
 
-        if (r->nmemo >= GLYPHS_KEPT * 3 / 4 || r->memo_bytes > GLYPH_BYTES) {
-            memo_clear(r);
-            s = memo_slot(r, gf, code, m, qx % 4 * 4 + qy % 4);
+        if (doc->nmemo >= PDF_GLYPHS_KEPT * 3 / 4 || doc->memo_bytes > PDF_GLYPH_BYTES) {
+            pdf_glyphs_free(doc);
+            if (!memo_new(doc)) {
+                return 0;
+            }
+            s = memo_slot(doc, gf, code, m, qx % 4 * 4 + qy % 4);
         }
         at.e = qx % 4 / 4.0;
         at.f = qy % 4 / 4.0;
         s->ink = pdf_gfont_mask((pdf_gfont_t *)gf, code, &at, &s->cov);
+        if (s->ink == 0) {          /* a blank, or no room to outline it */
+            void *room = pdf_room(doc, GLYPH_ROOM);
+
+            s->ink = room != NULL ? 0 : -1;
+            free(room);
+        }
+        if (s->ink < 0) {
+            doc->lacking = 1;
+            return 0;
+        }
         s->font = gf;
         s->code = code;
         memcpy(s->m, m, sizeof m);
         s->q = qx % 4 * 4 + qy % 4;
-        r->nmemo++;
-        r->memo_bytes += (long)s->cov.w * s->cov.h;
+        doc->nmemo++;
+        doc->memo_bytes += (long)s->cov.w * s->cov.h;
     }
     if (!s->ink) {
         return 0;
@@ -1160,6 +1198,18 @@ glyph_cov(rs_t *r, const pdf_gfont_t *gf, long code, const pdf_mat_t *trm,
     out->x0 += (int)fx;
     out->y0 += (int)fy;
     return 1;
+}
+
+/** @brief Whether a glyph at @p trm is far enough from the pixels drawn that
+ *         none of its ink is on them: its origin @c GLYPH_REACH ems off. */
+static int
+glyph_far(const rs_t *r, const pdf_mat_t *trm)
+{
+    double x = (fabs(trm->a) + fabs(trm->c)) * GLYPH_REACH;
+    double y = (fabs(trm->b) + fabs(trm->d)) * GLYPH_REACH;
+
+    return trm->e + x < 0 || trm->e - x > r->pix.w || trm->f + y < 0 ||
+           trm->f - y > r->pix.h;
 }
 
 /**
@@ -1212,14 +1262,15 @@ glyph_proc(rs_t *r, gs_t *g, pdf_gfont_t *gf, long code, const pdf_mat_t *trm,
  *        bytes when the pen is too wide or there is no room.
  */
 static pdf_mask_t
-stroke_band(const pdf_mask_t *m, double r)
+stroke_band(tiku_pdf_t *doc, const pdf_mask_t *m, double r)
 {
     int k = (int)ceil(r), w = m->w + 2 * k, h = m->h + 2 * k, x, y, i;
     int side = 2 * k + 1;
     pdf_mask_t out = { m->x0 - k, m->y0 - k, 0, 0, NULL };
     float wt[33 * 33];
 
-    if (m->a == NULL || k > 16 || (out.a = malloc((size_t)w * h)) == NULL)
+    if (m->a == NULL || k > 16 ||
+        (out.a = pdf_room(doc, (size_t)w * (size_t)h)) == NULL)
         return out;
     for (i = 0; i < side * side; i++) {
         double d = hypot(i % side - k, i / side - k);
@@ -1259,14 +1310,15 @@ glyph_ink(rs_t *r, gs_t *g, pdf_gfont_t *gf, long code, const pdf_mat_t *trm)
     int mode = g->tmode;
     double half = g->lw * pdf_mat_scale(&g->ctm) / 2;
 
-    if (mode == 3 || mode == 7 || !glyph_cov(r, gf, code, trm, &m)) {
+    if (mode == 3 || mode == 7 || (mode < 4 && glyph_far(r, trm)) ||
+        !glyph_cov(r, gf, code, trm, &m)) {
         return;
     }
     if (mode == 0 || mode == 2 || mode == 4 || mode == 6) {
         paint(r, &m, 0);
     }
     if (mode == 1 || mode == 2 || mode == 5 || mode == 6) {
-        band = half >= 0.1 ? stroke_band(&m, half) : (pdf_mask_t){0};
+        band = half >= 0.1 ? stroke_band(r->doc, &m, half) : (pdf_mask_t){0};
         paint(r, band.a != NULL ? &band : &m, 1);
         pdf_mask_free(&band);
     }
@@ -1521,11 +1573,14 @@ draw_image(rs_t *r, pdf_obj_t *dict, const unsigned char *raw, long rawn,
            pdf_obj_t *res)
 {
     gs_t *g = top(r);
+    const pdf_mask_t *clip = g->clip ? &g->clip->m : NULL;
+    pdf_img_place_t at;
     pdf_img_t img;
 
-    if (pdf_image_decode(r->doc, dict, raw, rawn, res, &img) == 0) {
+    if (pdf_image_place(&r->pix, &g->ctm, clip, &at) &&
+        pdf_image_decode(r->doc, dict, raw, rawn, res, &at, &img) == 0) {
         r->pix.blend = r->stencil ? PDF_BM_NORMAL : g->bm;
-        pdf_image_draw(&r->pix, &img, &g->ctm, g->clip ? &g->clip->m : NULL,
+        pdf_image_draw(r->doc, &r->pix, &img, &at, clip,
                        g->fpattern ? 0xff808080u : g->fill, g->falpha);
         pdf_image_free(&img);
     }
@@ -1757,7 +1812,7 @@ op(rs_t *r, const char *o, pdf_obj_t **ops, int n, pdf_obj_t *res,
 static void
 run(rs_t *r, const unsigned char *data, long n, pdf_obj_t *res, int depth)
 {
-    pdf_cur_t c = { data, n, 0 };
+    pdf_cur_t c = { data, n, 0, 0 };
     pdf_obj_t *ops[OPERANDS], *outer = r->res;
     int nops = 0, qfloor = r->qfloor, marked = r->marked, hide = r->hide;
 
@@ -1790,6 +1845,7 @@ run(rs_t *r, const unsigned char *data, long n, pdf_obj_t *res, int depth)
     while (nops > 0) {
         pdf_free(ops[--nops]);
     }
+    r->doc->lacking |= c.lacking;
     r->res = outer;
     r->qfloor = qfloor;
     r->marked = marked;             /* a stream's marked content is its own */
@@ -1951,7 +2007,7 @@ annotations(rs_t *r, pdf_obj_t *page, pdf_mat_t base)
 static rs_t *
 rs_new(tiku_pdf_t *doc, int w, int h, uint32_t bg, pdf_mat_t base)
 {
-    rs_t *r = calloc(1, sizeof *r);
+    rs_t *r = pdf_zeroed(doc, sizeof *r);
     long i;
 
     if (r == NULL) {
@@ -1960,7 +2016,7 @@ rs_new(tiku_pdf_t *doc, int w, int h, uint32_t bg, pdf_mat_t base)
     r->doc = doc;
     r->pix.w = w;
     r->pix.h = h;
-    r->pix.px = malloc((size_t)w * (size_t)h * sizeof *r->pix.px);
+    r->pix.px = pdf_room(doc, (size_t)w * (size_t)h * sizeof *r->pix.px);
     if (r->pix.px == NULL) {
         free(r);
         return NULL;
@@ -1993,8 +2049,6 @@ rs_finish(rs_t *r)
     for (i = 0; i < r->ncs; i++) {
         pdf_cs_free(r->cs_keep[i]);
     }
-    memo_clear(r);
-    free(r->memo);
     for (i = 0; i < r->nshade; i++) {
         pdf_shade_free(r->shades[i].s);
     }
@@ -2062,6 +2116,7 @@ render_on(tiku_pdf_t *doc, int page, double scale, int rotate, int x0,
         return -1;
     }
     pdf_fonts_page(doc);
+    doc->lacking = 0;
     r = rs_new(doc, w, h, paper, base);
     if (r == NULL) {
         return -1;

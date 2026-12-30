@@ -109,7 +109,7 @@ cm_safe(const char *name)
 /** @brief The bytes of file @p path, when it holds 1 to @p max of them;
  *         NUL-terminated, for the caller to free. */
 static unsigned char *
-cm_read(const char *path, long max, long *n)
+cm_read(tiku_pdf_t *doc, const char *path, long max, long *n)
 {
     FILE *f = fopen(path, "rb");
     unsigned char *data = NULL;
@@ -120,7 +120,7 @@ cm_read(const char *path, long max, long *n)
     }
     if (fseek(f, 0L, SEEK_END) == 0 && (size = ftell(f)) > 0 &&
         size <= max && fseek(f, 0L, SEEK_SET) == 0 &&
-        (data = malloc((size_t)size + 1)) != NULL) {
+        (data = pdf_room(doc, (size_t)size + 1)) != NULL) {
         if (fread(data, 1, (size_t)size, f) == (size_t)size) {
             data[size] = '\0';
             *n = size;
@@ -156,19 +156,19 @@ cm_file(tiku_pdf_t *doc, const char *kind, const char *name, long *n)
         }
         if (strcmp(kind, "cidToUnicode") == 0) {
             snprintf(path, sizeof path, "%s/%s/%s", dir, kind, name);
-            if ((data = cm_read(path, CM_FILE_MAX, n)) != NULL) {
+            if ((data = cm_read(doc, path, CM_FILE_MAX, n)) != NULL) {
                 return data;
             }
             continue;
         }
         snprintf(path, sizeof path, "%s/%s", dir, name);
-        if ((data = cm_read(path, CM_FILE_MAX, n)) != NULL) {
+        if ((data = cm_read(doc, path, CM_FILE_MAX, n)) != NULL) {
             return data;
         }
         for (k = 0; k < CM_NCOLLS; k++) {
             snprintf(path, sizeof path, "%s/%s/%s/%s", dir, kind,
                      cm_colls[k], name);
-            if ((data = cm_read(path, CM_FILE_MAX, n)) != NULL) {
+            if ((data = cm_read(doc, path, CM_FILE_MAX, n)) != NULL) {
                 return data;
             }
         }
@@ -192,14 +192,19 @@ cm_space(pdf_cmap_t *m, int len, uint32_t lo, uint32_t hi)
 
 /** @brief A run of long codes kept for the sorted search. */
 static void
-cm_run(pdf_cmap_t *m, int len, uint32_t lo, uint32_t hi, long cid)
+cm_run(tiku_pdf_t *doc, pdf_cmap_t *m, int len, uint32_t lo, uint32_t hi,
+       long cid)
 {
     if (m->nrun == m->caprun) {
         long cap = m->caprun ? m->caprun * 2 : 64;
         cm_run_t *grown;
 
-        if (cap > CM_RUNS_MAX ||
-            (grown = realloc(m->run, (size_t)cap * sizeof *grown)) == NULL) {
+        if (cap > CM_RUNS_MAX) {
+            return;
+        }
+        grown = realloc(m->run, (size_t)cap * sizeof *grown);
+        if (grown == NULL) {
+            doc->lacking = 1;
             return;
         }
         m->run = grown;
@@ -219,7 +224,8 @@ cm_run(pdf_cmap_t *m, int len, uint32_t lo, uint32_t hi, long cid)
  *        it adds overrides the codes it names and no others.
  */
 static void
-cm_map(pdf_cmap_t *m, int len, uint32_t lo, uint32_t hi, long cid)
+cm_map(tiku_pdf_t *doc, pdf_cmap_t *m, int len, uint32_t lo, uint32_t hi,
+       long cid)
 {
     uint32_t c, top = len == 1 ? 0xFFu : 0xFFFFu;
 
@@ -227,12 +233,12 @@ cm_map(pdf_cmap_t *m, int len, uint32_t lo, uint32_t hi, long cid)
         return;
     }
     if (len >= 3) {
-        cm_run(m, len, lo, hi, cid);
+        cm_run(doc, m, len, lo, hi, cid);
         m->cids = 1;
         return;
     }
     if (len == 2 && m->two == NULL) {
-        if ((m->two = malloc(65536 * sizeof *m->two)) == NULL) {
+        if ((m->two = pdf_room(doc, 65536 * sizeof *m->two)) == NULL) {
             return;
         }
         for (c = 0; c <= 0xFFFFu; c++) {
@@ -322,7 +328,7 @@ cm_code(const pdf_obj_t *s, uint32_t *code)
  *        notdefchar).  @return 1 when @p st held a whole one.
  */
 static int
-cm_entry(pdf_cmap_t *m, int mode, pdf_obj_t **st, int sp)
+cm_entry(tiku_pdf_t *doc, pdf_cmap_t *m, int mode, pdf_obj_t **st, int sp)
 {
     uint32_t lo, hi;
     int n, n2;
@@ -339,14 +345,14 @@ cm_entry(pdf_cmap_t *m, int mode, pdf_obj_t **st, int sp)
         n = cm_code(st[sp - 3], &lo);
         n2 = cm_code(st[sp - 2], &hi);
         if (n > 0 && n == n2 && st[sp - 1]->kind == PDF_INT) {
-            cm_map(m, n, lo, hi, st[sp - 1]->u.i);
+            cm_map(doc, m, n, lo, hi, st[sp - 1]->u.i);
         }
         return 1;
     }
     if (mode == 3 && sp >= 2) {
         n = cm_code(st[sp - 2], &lo);
         if (n > 0 && st[sp - 1]->kind == PDF_INT) {
-            cm_map(m, n, lo, lo, st[sp - 1]->u.i);
+            cm_map(doc, m, n, lo, lo, st[sp - 1]->u.i);
         }
         return 1;
     }
@@ -387,7 +393,7 @@ static void
 cm_parse(tiku_pdf_t *doc, pdf_cmap_t *m, const unsigned char *p, long n,
          int depth)
 {
-    pdf_cur_t c;
+    pdf_cur_t c = {0};
     pdf_obj_t *st[3] = {NULL, NULL, NULL};
     int sp = 0, mode = 0;
 
@@ -418,7 +424,7 @@ cm_parse(tiku_pdf_t *doc, pdf_cmap_t *m, const unsigned char *p, long n,
             sp = 2;
         }
         st[sp++] = o;
-        if (cm_entry(m, mode, st, sp)) {
+        if (cm_entry(doc, m, mode, st, sp)) {
             while (sp > 0) {
                 pdf_free(st[--sp]);
             }
@@ -535,7 +541,7 @@ cm_stream(tiku_pdf_t *doc, pdf_cmap_t *m, pdf_obj_t *st, int depth)
 pdf_cmap_t *
 pdf_cmap_load(tiku_pdf_t *doc, pdf_obj_t *enc)
 {
-    pdf_cmap_t *m = calloc(1, sizeof *m);
+    pdf_cmap_t *m = pdf_zeroed(doc, sizeof *m);
 
     if (m == NULL) {
         return NULL;
@@ -712,7 +718,7 @@ pdf_cid_unicode(tiku_pdf_t *doc, const char *collection)
     if ((data = cm_file(doc, "cidToUnicode", collection, &n)) == NULL) {
         return NULL;
     }
-    map = calloc(65536, sizeof *map);
+    map = pdf_zeroed(doc, 65536 * sizeof *map);
     /* A line a CID, from 0: its character in hex, the first number. */
     for (cid = 0; map != NULL && i < n && cid < 65536; cid++, i++) {
         uint32_t u = 0;

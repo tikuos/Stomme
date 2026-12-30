@@ -22,8 +22,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #define FONT_MAX (16L * 1024L * 1024L)
+#define PROGRAM_ROOM 65536         /* bytes opening one takes besides copies */
 
 /* Faces on macOS and Linux tried when the fonts folder has none: sans,
  * serif and fixed, regular and bold. */
@@ -129,6 +131,7 @@ static tiku_ttf_t *
 subst_open(tiku_pdf_t *doc, const char *path)
 {
     char file[512];
+    struct stat st;
     unsigned face;
     int i;
 
@@ -147,6 +150,10 @@ subst_open(tiku_pdf_t *doc, const char *path)
     } else {
         face = subst_face(path, file, sizeof file);
         doc->subst[doc->nsubst] = tiku_ttf_open_face(file, face);
+        if (doc->subst[doc->nsubst] == NULL && stat(file, &st) == 0) {
+            /* No font, or no room for it. */
+            free(pdf_room(doc, (size_t)st.st_size + PROGRAM_ROOM));
+        }
     }
     if (doc->subst[doc->nsubst] == NULL) {
         return NULL;
@@ -416,7 +423,7 @@ descendant(tiku_pdf_t *doc, pdf_obj_t *font)
 }
 
 int
-pdf_standin_char_widths(tiku_pdf_t *doc, pdf_obj_t *font, double *width)
+pdf_standin_char_widths(tiku_pdf_t *doc, pdf_obj_t *font, pdf_advs_t *width)
 {
     pdf_obj_t *cidfont = descendant(doc, font);
     tiku_ttf_t *t = cidfont != NULL ? substitute_cid(doc, font, cidfont)
@@ -429,7 +436,7 @@ pdf_standin_char_widths(tiku_pdf_t *doc, pdf_obj_t *font, double *width)
         unsigned gid = tiku_ttf_glyph(t, (unsigned)c);
 
         if (gid != 0) {
-            width[c] = tiku_ttf_advance(t, gid) / em;
+            pdf_adv_set(doc, width, c, tiku_ttf_advance(t, gid) / em);
             any = 1;
         }
     }
@@ -437,8 +444,8 @@ pdf_standin_char_widths(tiku_pdf_t *doc, pdf_obj_t *font, double *width)
 }
 
 int
-pdf_standin_widths(tiku_pdf_t *doc, pdf_obj_t *font, const uint32_t *uni,
-                   double *width)
+pdf_standin_widths(tiku_pdf_t *doc, pdf_obj_t *font, const pdf_unis_t *uni,
+                   pdf_advs_t *width)
 {
     pdf_obj_t *desc = pdf_get(doc, font, "FontDescriptor");
     pdf_obj_t *base = pdf_get(doc, font, "BaseFont");
@@ -455,10 +462,11 @@ pdf_standin_widths(tiku_pdf_t *doc, pdf_obj_t *font, const uint32_t *uni,
                    pdf_int(pdf_get(doc, desc, "Flags"), 0));
     em = t != NULL ? tiku_ttf_upem(t) : 0;
     for (c = 0; em > 0 && c < 256; c++) {
-        unsigned gid = uni[c] != 0 ? tiku_ttf_glyph(t, uni[c]) : 0;
+        uint32_t u = pdf_uni(uni, c);
+        unsigned gid = u != 0 ? tiku_ttf_glyph(t, u) : 0;
 
         if (gid != 0) {
-            width[c] = tiku_ttf_advance(t, gid) / em;
+            pdf_adv_set(doc, width, c, tiku_ttf_advance(t, gid) / em);
             any = 1;
         }
     }
@@ -466,6 +474,19 @@ pdf_standin_widths(tiku_pdf_t *doc, pdf_obj_t *font, const uint32_t *uni,
 }
 
 /* --------------------------------------------------------------- loading  */
+
+/** @brief A copy of @p name, for the caller to free, or NULL. */
+static char *
+name_copy(tiku_pdf_t *doc, const char *name)
+{
+    size_t n = strlen(name) + 1;
+    char *copy = pdf_room(doc, n);
+
+    if (copy != NULL) {
+        memcpy(copy, name, n);
+    }
+    return copy;
+}
 
 /** @brief The names a simple font's codes reach, from its Encoding. */
 static void
@@ -497,7 +518,7 @@ load_names(tiku_pdf_t *doc, pdf_gfont_t *g, pdf_obj_t *font)
         if (g->uni == NULL || (base == NULL && g->kind == GF_TTF)) {
             break;                  /* nothing said, the face decides */
         }
-        u = g->uni[c];
+        u = pdf_uni(g->uni, c);
         if (u == 0) {
             continue;
         }
@@ -523,7 +544,7 @@ load_names(tiku_pdf_t *doc, pdf_gfont_t *g, pdf_obj_t *font)
         } else {
             continue;
         }
-        g->names[c] = strdup(name);
+        g->names[c] = name_copy(doc, name);
     }
     if (diff != NULL && diff->kind == PDF_ARRAY) {
         long code = 0;
@@ -539,7 +560,7 @@ load_names(tiku_pdf_t *doc, pdf_gfont_t *g, pdf_obj_t *font)
                 code = pdf_int(o, 0);
             } else if (o->kind == PDF_NAME && code >= 0 && code < 256) {
                 free(g->names[code]);
-                g->names[code] = strdup((const char *)o->u.s.p);
+                g->names[code] = name_copy(doc, (const char *)o->u.s.p);
                 code++;
             }
         }
@@ -571,7 +592,7 @@ load_program(tiku_pdf_t *doc, pdf_gfont_t *g, pdf_obj_t *desc)
         if (i == 0 || (g->blob[0] == 'O' && memcmp(g->blob, "OTTO", 4) == 0) ||
             (g->blob[0] == 0 && g->blob[1] == 1) ||
             memcmp(g->blob, "true", 4) == 0) {
-            g->ttf = tiku_ttf_open_mem(g->blob, (size_t)n);
+            g->ttf = tiku_ttf_open_held(g->blob, (size_t)n);
             if (g->ttf != NULL) {
                 g->kind = GF_TTF;
                 g->owns_ttf = 1;
@@ -590,12 +611,20 @@ load_program(tiku_pdf_t *doc, pdf_gfont_t *g, pdf_obj_t *desc)
                 g->upem = tiku_t1_upem(g->t1);
             }
         }
-        if (g->kind != GF_NONE) {
-            return;
+        if (g->kind == GF_TTF || g->kind == GF_CFF) {
+            return;                 /* they read the bytes where they are */
+        }
+        if (g->kind == GF_NONE) {
+            /* The readers do not say why: when there is room for what
+             * they make of it, it is a program they cannot read. */
+            free(pdf_room(doc, 2 * (size_t)n + PROGRAM_ROOM));
         }
         free(g->blob);
         g->blob = NULL;
         g->bloblen = 0;
+        if (g->kind != GF_NONE) {
+            return;
+        }
     }
 }
 
@@ -612,8 +641,8 @@ load_cid2gid(tiku_pdf_t *doc, pdf_gfont_t *g, pdf_obj_t *cidfont)
         return;
     }
     g->ncid2gid = n / 2;
-    g->cid2gid = malloc((size_t)(g->ncid2gid ? g->ncid2gid : 1) *
-                        sizeof *g->cid2gid);
+    g->cid2gid = pdf_room(doc, (size_t)(g->ncid2gid ? g->ncid2gid : 1) *
+                               sizeof *g->cid2gid);
     if (g->cid2gid != NULL) {
         for (i = 0; i < g->ncid2gid; i++) {
             g->cid2gid[i] = (unsigned short)(data[2 * i] << 8 |
@@ -628,7 +657,7 @@ load_cid2gid(tiku_pdf_t *doc, pdf_gfont_t *g, pdf_obj_t *cidfont)
 pdf_gfont_t *
 pdf_gfont_load(tiku_pdf_t *doc, pdf_obj_t *dict, const pdf_tfont_t *tf)
 {
-    pdf_gfont_t *g = calloc(1, sizeof *g);
+    pdf_gfont_t *g = pdf_zeroed(doc, sizeof *g);
     pdf_obj_t *sub = pdf_get(doc, dict, "Subtype"), *desc, *base;
     pdf_obj_t *face = dict;
     long flags;
@@ -637,8 +666,8 @@ pdf_gfont_load(tiku_pdf_t *doc, pdf_obj_t *dict, const pdf_tfont_t *tf)
         return NULL;
     }
     g->upem = 1000;
-    g->uni = tf != NULL ? tf->uni : NULL;
-    g->width = tf != NULL ? tf->width : NULL;
+    g->uni = tf != NULL ? &tf->uni : NULL;
+    g->width = tf != NULL ? &tf->width : NULL;
     g->two_byte = pdf_is_name(sub, "Type0");
     if (pdf_is_name(sub, "Type3")) {
         pdf_obj_t *m = pdf_get(doc, dict, "FontMatrix");
@@ -683,7 +712,8 @@ pdf_gfont_load(tiku_pdf_t *doc, pdf_obj_t *dict, const pdf_tfont_t *tf)
             g->upem = tiku_ttf_upem(g->ttf);
         }
         if (g->ttf != NULL && g->two_byte && !g->by_unicode) {
-            g->uni = g->own_uni = pdf_tfont_glyph_unicode(tf);
+            pdf_tfont_glyph_unicode(doc, tf, &g->own_uni);
+            g->uni = &g->own_uni;
         }
     }
     if (!g->two_byte) {
@@ -710,7 +740,7 @@ pdf_gfont_free(pdf_gfont_t *g)
         free(g->names[i]);
     }
     free(g->cid2gid);
-    free(g->own_uni);
+    pdf_unis_free(&g->own_uni);
     free(g);
 }
 
@@ -738,7 +768,7 @@ static unsigned
 ttf_glyph_of(const pdf_gfont_t *g, long code)
 {
     unsigned gid = 0;
-    uint32_t u = g->uni != NULL ? g->uni[code] : 0;
+    uint32_t u = g->uni != NULL ? pdf_uni(g->uni, code) : 0;
 
     if (g->substitute) {
         return u != 0 ? tiku_ttf_glyph(g->ttf, u) : 0;
@@ -773,7 +803,7 @@ cid_outline(pdf_gfont_t *g, long key, const tiku_hint_t *hint,
 {
     unsigned gid = (unsigned)key;
     uint32_t u = g->by_unicode ? (uint32_t)key
-                 : g->uni != NULL ? g->uni[key] : 0;
+                 : g->uni != NULL ? pdf_uni(g->uni, key) : 0;
 
     if (g->cid2gid != NULL && !g->by_unicode) {
         gid = key < g->ncid2gid ? g->cid2gid[key] : 0;
@@ -868,18 +898,18 @@ pdf_gfont_mask(pdf_gfont_t *g, long code, const pdf_mat_t *m, pdf_mask_t *out)
     /* A stand-in is squeezed to the width the file laid the text by. */
     path = tiku_path_new();
     if (path == NULL) {
-        return 0;
+        return -1;
     }
-    if (g->substitute && g->width != NULL && g->width[code] > 0) {
-        double have;
+    if (g->substitute && g->width != NULL && pdf_adv(g->width, code) > 0) {
+        double have, laid = pdf_adv(g->width, code);
 
         if (!outline(g, code, path, &adv)) {
             tiku_path_free(path);
             return 0;
         }
         have = adv > 0 ? adv * u : 0;
-        if (have > 0 && g->width[code] < have * 0.98) {
-            sx = g->width[code] / have;
+        if (have > 0 && laid < have * 0.98) {
+            sx = laid / have;
         }
         tiku_path_reset(path);
     }
@@ -904,7 +934,7 @@ pdf_gfont_mask(pdf_gfont_t *g, long code, const pdf_mat_t *m, pdf_mask_t *out)
     out->a = tiku_path_render(path, x0, y0, w, h, 0);
     tiku_path_free(path);
     if (out->a == NULL) {
-        return 0;
+        return -1;
     }
     out->x0 = x0;
     out->y0 = y0;
@@ -925,24 +955,41 @@ struct pdf_fontkeep {
     pdf_tfont_t   *text;            /* its text view                     */
     pdf_gfont_t   *drawn;           /* its drawn view, once asked for    */
     int            tried;           /* the drawn view has been tried     */
+    int            poor;            /* memory ran out while either was
+                                       made                              */
     unsigned long  used;            /* the page that last asked for it   */
 };
+
+/** @brief Kept font @p i given back, the last one in its place. */
+static void
+drop(tiku_pdf_t *doc, int i)
+{
+    pdf_glyphs_free(doc);
+    pdf_gfont_free(doc->fonts[i].drawn);    /* it borrows the text */
+    pdf_tfont_free(doc->fonts[i].text);
+    doc->fonts[i] = doc->fonts[--doc->nfonts];
+}
 
 void
 pdf_fonts_page(tiku_pdf_t *doc)
 {
+    int i;
+
     doc->epoch++;
+    for (i = doc->nfonts - 1; i >= 0; i--) {
+        if (doc->fonts[i].poor) {
+            drop(doc, i);
+        }
+    }
     while (doc->nfonts > FONTS_KEEP) {
-        int i, old = 0;
+        int old = 0;
 
         for (i = 1; i < doc->nfonts; i++) {
             if (doc->fonts[i].used < doc->fonts[old].used) {
                 old = i;
             }
         }
-        pdf_gfont_free(doc->fonts[old].drawn);  /* it borrows the text */
-        pdf_tfont_free(doc->fonts[old].text);
-        doc->fonts[old] = doc->fonts[--doc->nfonts];
+        drop(doc, old);
     }
 }
 
@@ -954,7 +1001,7 @@ kept(tiku_pdf_t *doc, pdf_obj_t *dict)
 {
     struct pdf_fontkeep *k;
     pdf_tfont_t *text;
-    int i;
+    int i, poor, was = doc->lacking;
 
     if (dict == NULL || dict->kind != PDF_DICT) {
         return -1;
@@ -965,8 +1012,14 @@ kept(tiku_pdf_t *doc, pdf_obj_t *dict)
             return i;
         }
     }
-    if (doc->nfonts >= FONTS_PAGE || (text = pdf_tfont_load(doc, dict)) ==
-                                     NULL) {
+    if (doc->nfonts >= FONTS_PAGE) {
+        return -1;
+    }
+    doc->lacking = 0;               /* of this font alone, until read */
+    text = pdf_tfont_load(doc, dict);
+    poor = doc->lacking;
+    doc->lacking |= was;
+    if (text == NULL) {
         return -1;
     }
     if (doc->nfonts == doc->cfonts) {
@@ -974,6 +1027,7 @@ kept(tiku_pdf_t *doc, pdf_obj_t *dict)
 
         k = realloc(doc->fonts, (size_t)c * sizeof *k);
         if (k == NULL) {
+            doc->lacking = 1;
             pdf_tfont_free(text);
             return -1;
         }
@@ -984,6 +1038,7 @@ kept(tiku_pdf_t *doc, pdf_obj_t *dict)
     memset(k, 0, sizeof *k);
     k->dict = dict;
     k->text = text;
+    k->poor = poor;
     k->used = doc->epoch;
     return doc->nfonts++;
 }
@@ -1006,9 +1061,14 @@ pdf_font_drawn(tiku_pdf_t *doc, pdf_obj_t *dict)
         return NULL;
     }
     if (!doc->fonts[i].tried) {
+        int was = doc->lacking;
+
         doc->fonts[i].tried = 1;
+        doc->lacking = 0;
         g = pdf_gfont_load(doc, dict, doc->fonts[i].text);
         doc->fonts[i].drawn = g;
+        doc->fonts[i].poor |= doc->lacking;
+        doc->lacking |= was;
     }
     return doc->fonts[i].drawn;
 }
@@ -1018,6 +1078,7 @@ pdf_fonts_free(tiku_pdf_t *doc)
 {
     int i;
 
+    pdf_glyphs_free(doc);
     for (i = 0; i < doc->nfonts; i++) {
         pdf_gfont_free(doc->fonts[i].drawn);
         pdf_tfont_free(doc->fonts[i].text);

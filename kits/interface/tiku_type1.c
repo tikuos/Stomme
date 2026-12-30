@@ -39,12 +39,17 @@ typedef struct {
     size_t         len;
 } t1_glyph_t;
 
+typedef struct {
+    unsigned char *code;            /* NULL: the font has none here      */
+    size_t         len;
+} t1_subr_t;
+
 struct tiku_t1 {
-    t1_glyph_t     glyph[T1_MAX_GLYPHS];
-    int            nglyph;
-    unsigned char *subr[T1_MAX_SUBRS];
-    size_t         subr_len[T1_MAX_SUBRS];
-    int            nsubr;
+    t1_glyph_t    *glyph;           /* nglyph of them, room for cglyph   */
+    int            nglyph, cglyph;
+    t1_subr_t     *subr;            /* by number, room for csubr         */
+    int            nsubr, csubr;
+    int            failed;          /* no memory for part of it          */
     char          *encoding[256];   /* the font's own, or NULL         */
     float          upem;
 };
@@ -217,9 +222,35 @@ past_rd(const unsigned char *p, size_t n, size_t *i)
     }
 }
 
-/** @brief Copy a charstring; lenIV -1 is plaintext, otherwise decrypt and skip. */
+/** @brief @p list of @p *cap items of @p size grown to hold @p n, the new
+ *         ones zero.  @return it, moved perhaps; NULL, and @p list as it
+ *         was, when there is no memory. */
+static void *
+grown(void *list, int *cap, int n, size_t size)
+{
+    int c = *cap ? *cap : 64;
+    char *p;
+
+    if (n <= *cap) {
+        return list;
+    }
+    while (c < n) {
+        c *= 2;
+    }
+    p = realloc(list, (size_t)c * size);
+    if (p != NULL) {
+        memset(p + (size_t)*cap * size, 0, (size_t)(c - *cap) * size);
+        *cap = c;
+    }
+    return p;
+}
+
+/** @brief Copy a charstring; lenIV -1 is plaintext, otherwise decrypt and
+ *         skip.  @return NULL for one too short, or without memory, which
+ *         @p t then notes. */
 static unsigned char *
-charstring(const unsigned char *p, size_t len, int leniv, size_t *out_len)
+charstring(tiku_t1_t *t, const unsigned char *p, size_t len, int leniv,
+           size_t *out_len)
 {
     unsigned char *c;
     size_t prefix = leniv < 0 ? 0 : (size_t)leniv;
@@ -229,6 +260,7 @@ charstring(const unsigned char *p, size_t len, int leniv, size_t *out_len)
     }
     c = malloc(len ? len : 1);
     if (c == NULL) {
+        t->failed = 1;
         return NULL;
     }
     memcpy(c, p, len);
@@ -266,6 +298,7 @@ read_body(tiku_t1_t *t, const unsigned char *p, size_t n)
         while (t->nsubr < T1_MAX_SUBRS) {
             long d = find(p, n, i, "dup ");
             long idx, len;
+            t1_subr_t *s;
 
             if (d < 0 || (cs >= 0 && d > cs)) {
                 break;              /* the Subrs end where CharStrings begin */
@@ -280,9 +313,15 @@ read_body(tiku_t1_t *t, const unsigned char *p, size_t n)
             if (i + (size_t)len > n) {
                 break;
             }
-            free(t->subr[idx]);
-            t->subr[idx] = charstring(p + i, (size_t)len, leniv,
-                                      &t->subr_len[idx]);
+            s = grown(t->subr, &t->csubr, (int)idx + 1, sizeof *s);
+            if (s == NULL) {
+                t->failed = 1;
+                return;
+            }
+            t->subr = s;
+            s += idx;
+            free(s->code);
+            s->code = charstring(t, p + i, (size_t)len, leniv, &s->len);
             if (idx + 1 > t->nsubr) {
                 t->nsubr = (int)idx + 1;
             }
@@ -317,9 +356,16 @@ read_body(tiku_t1_t *t, const unsigned char *p, size_t n)
         while (i < n && !is_ws(p[i]) && p[i] != '{' && p[i] != '/') {
             i++;
         }
-        g = &t->glyph[t->nglyph];
+        g = grown(t->glyph, &t->cglyph, t->nglyph + 1, sizeof *g);
+        if (g == NULL) {
+            t->failed = 1;
+            return;
+        }
+        t->glyph = g;
+        g += t->nglyph;
         g->name = malloc(i - start + 1);
         if (g->name == NULL) {
+            t->failed = 1;
             return;
         }
         memcpy(g->name, p + start, i - start);
@@ -336,7 +382,7 @@ read_body(tiku_t1_t *t, const unsigned char *p, size_t n)
             g->name = NULL;
             return;
         }
-        g->code = charstring(p + i, (size_t)len, leniv, &g->len);
+        g->code = charstring(t, p + i, (size_t)len, leniv, &g->len);
         i += (size_t)len;
         if (g->code != NULL) {
             t->nglyph++;
@@ -412,7 +458,7 @@ tiku_t1_open(const unsigned char *data, size_t len)
         read_body(t, body + 4, blen - 4);
     }
     free(buf);
-    if (t->nglyph == 0) {
+    if (t->nglyph == 0 || t->failed) {
         tiku_t1_close(t);
         return NULL;
     }
@@ -431,9 +477,11 @@ tiku_t1_close(tiku_t1_t *t)
         free(t->glyph[i].name);
         free(t->glyph[i].code);
     }
-    for (i = 0; i < T1_MAX_SUBRS; i++) {
-        free(t->subr[i]);
+    for (i = 0; i < t->nsubr; i++) {
+        free(t->subr[i].code);
     }
+    free(t->glyph);
+    free(t->subr);
     for (i = 0; i < 256; i++) {
         free(t->encoding[i]);
     }
@@ -704,14 +752,14 @@ op(t1_run_t *r, int v, const unsigned char *code, size_t len, size_t *i)
 
         if (n < 1) return 0;
         k = t1_int(s[--r->sp]);
-        if (k < 0 || k >= r->t->nsubr || r->t->subr[k] == NULL ||
+        if (k < 0 || k >= r->t->nsubr || r->t->subr[k].code == NULL ||
             r->depth >= T1_MAX_DEPTH) {
             return 0;
         }
         /* Its return ends the subroutine, not the glyph: go on unless it
          * ended the glyph (endchar, seac) or used up the steps. */
         r->depth++;
-        (void)run_code(r, r->t->subr[k], r->t->subr_len[k]);
+        (void)run_code(r, r->t->subr[k].code, r->t->subr[k].len);
         r->depth--;
         return !r->ended && r->ops <= T1_MAX_OPS;
     }

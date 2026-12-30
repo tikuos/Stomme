@@ -5,31 +5,34 @@
  *
  * test_pdf.c - PDFs built byte by byte, and the ones on this machine.
  *
- * A one-page file with a classic table; the same with its table lying and
- * its Length wrong, so the reader has to find the objects itself; a file
- * with a cross-reference stream and an object stream, packed with a stored
- * DEFLATE block; every byte filter against known input; fonts read through
- * their encoding and through a ToUnicode map; the slips of careless writers;
- * a fax image as libtiff encodes one; layers on and off; annotations and
- * form fields that store no appearance, drawn as a viewer draws them; mesh
- * shadings; knockout groups.  Then, when TIKU_PDF_CORPUS names a folder,
- * every PDF in it is opened and its first page's text shown, which is how
- * the vendor documents are tried without being checked in.
+ * Files with a classic table, a table that lies and a wrong Length, and
+ * with a cross-reference stream and an object stream; every byte filter
+ * against known input; fonts through an encoding and a ToUnicode map; the
+ * slips of careless writers; a fax image as libtiff encodes one; layers;
+ * annotations and form fields that store no appearance; mesh shadings;
+ * knockout groups.  All of that twice, the second time read from the file
+ * a part at a time, then a file with objects longer than a part.  With
+ * TIKU_PDF_CORPUS a folder, its PDFs are opened and their first pages'
+ * text shown.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 #define _DEFAULT_SOURCE 1
 
 #include <dirent.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "tiku_gfx.h"
 #include "tiku_pdf.h"
 #include "../../kits/translation/tiku_pdf_private.h"
+#include "pdf_fixture.h"
 
 static int fails;
+static int in_parts;                /* files are read a part at a time   */
 
 static void
 check(int cond, const char *what)
@@ -40,85 +43,7 @@ check(int cond, const char *what)
     }
 }
 
-/* ------------------------------------------------------------ building */
-
-typedef struct {
-    char *p;
-    long  n, cap;
-    long  off[64];
-    int   nobj;
-} pdfw_t;
-
-static void
-w(pdfw_t *b, const char *s, long n)
-{
-    if (b->n + n + 1 > b->cap) {
-        b->cap = (b->n + n + 1) * 2;
-        b->p = realloc(b->p, (size_t)b->cap);
-    }
-    memcpy(b->p + b->n, s, (size_t)n);
-    b->n += n;
-    b->p[b->n] = '\0';
-}
-
-static void
-ws(pdfw_t *b, const char *s)
-{
-    w(b, s, (long)strlen(s));
-}
-
-/** @brief "N 0 obj" at the current offset, remembered for the table. */
-static void
-obj(pdfw_t *b, int num, const char *body)
-{
-    char head[32];
-
-    b->off[num] = b->n;
-    if (num >= b->nobj) {
-        b->nobj = num + 1;
-    }
-    snprintf(head, sizeof head, "%d 0 obj\n", num);
-    ws(b, head);
-    ws(b, body);
-    ws(b, "\nendobj\n");
-}
-
-/** @brief A stream object with the length it really has. */
-static void
-stream(pdfw_t *b, int num, const char *dict_inner, const char *data, long n)
-{
-    char head[512];
-
-    b->off[num] = b->n;
-    if (num >= b->nobj) {
-        b->nobj = num + 1;
-    }
-    snprintf(head, sizeof head, "%d 0 obj\n<< %s /Length %ld >>\nstream\n",
-             num, dict_inner, n);
-    ws(b, head);
-    w(b, data, n);
-    ws(b, "\nendstream\nendobj\n");
-}
-
-/** @brief The table and trailer, with @p lie added to every offset. */
-static void
-xref(pdfw_t *b, int root, long lie)
-{
-    char line[64];
-    long start = b->n;
-    int i;
-
-    snprintf(line, sizeof line, "xref\n0 %d\n", b->nobj);
-    ws(b, line);
-    ws(b, "0000000000 65535 f \n");
-    for (i = 1; i < b->nobj; i++) {
-        snprintf(line, sizeof line, "%010ld 00000 n \n", b->off[i] + lie);
-        ws(b, line);
-    }
-    snprintf(line, sizeof line, "trailer\n<< /Size %d /Root %d 0 R >>\n"
-             "startxref\n%ld\n%%%%EOF\n", b->nobj, root, start);
-    ws(b, line);
-}
+/* -------------------------------------------------------------- files  */
 
 /** @brief One page saying "Hello, PDF" with Helvetica, WinAnsi. */
 static pdfw_t
@@ -150,28 +75,6 @@ simple_file(long lie, int wrong_length)
     }
     xref(&b, 1, lie);
     return b;
-}
-
-/** @brief A zlib stream holding @p n bytes stored, not compressed. */
-static long
-stored_zlib(const char *in, long n, char *out)
-{
-    long k = 0;
-
-    out[k++] = 0x78;
-    out[k++] = 0x01;
-    out[k++] = 0x01;                /* last block, stored */
-    out[k++] = (char)(n & 0xff);
-    out[k++] = (char)((n >> 8) & 0xff);
-    out[k++] = (char)(~n & 0xff);
-    out[k++] = (char)((~n >> 8) & 0xff);
-    memcpy(out + k, in, (size_t)n);
-    k += n;
-    out[k++] = 0;                   /* an Adler-32 nobody checks */
-    out[k++] = 0;
-    out[k++] = 0;
-    out[k++] = 1;
-    return k;
 }
 
 /**
@@ -228,80 +131,39 @@ packed_file(void)
     return b;
 }
 
-/** @brief @p n bytes of a big-endian number at @p p. */
-static void
-be(unsigned char *p, int n, long v)
-{
-    while (n-- > 0) {
-        p[n] = (unsigned char)v;
-        v >>= 8;
-    }
-}
-
-/** @brief A TrueType face of two glyphs, the second, for "A", a square
- *         as large as the em.  @return its bytes, in @p font. */
-static size_t
-square_face(unsigned char font[600])
-{
-    static const struct { const char *tag; int n; } table[] = {
-        {"cmap", 44}, {"glyf", 34}, {"head", 54}, {"hhea", 36},
-        {"hmtx", 8}, {"loca", 12}, {"maxp", 32} };
-    unsigned char *t[7];
-    int i, at = 12 + 16 * 7;
-
-    memset(font, 0, 600);
-    be(font, 4, 0x10000);
-    be(font + 4, 2, 7);
-    for (i = 0; i < 7; i++) {
-        memcpy(font + 12 + 16 * i, table[i].tag, 4);
-        be(font + 20 + 16 * i, 4, at);
-        be(font + 24 + 16 * i, 4, table[i].n);
-        t[i] = font + at;
-        at += (table[i].n + 3) & ~3;
-    }
-    be(t[0] + 2, 2, 1);             /* cmap: Windows, format 4, A to 1 */
-    be(t[0] + 4, 2, 3);
-    be(t[0] + 6, 2, 1);
-    be(t[0] + 8, 4, 12);
-    be(t[0] + 12, 2, 4);
-    be(t[0] + 14, 2, 32);
-    be(t[0] + 18, 2, 4);
-    be(t[0] + 26, 2, 'A');
-    be(t[0] + 28, 2, 0xffff);
-    be(t[0] + 32, 2, 'A');
-    be(t[0] + 34, 2, 0xffff);
-    be(t[0] + 36, 2, 1 - 'A');
-    be(t[0] + 38, 2, 1);
-    be(t[1], 2, 1);                 /* glyf: one contour, four corners */
-    be(t[1] + 6, 2, 1000);
-    be(t[1] + 8, 2, 1000);
-    be(t[1] + 10, 2, 3);
-    memset(t[1] + 14, 1, 4);
-    be(t[1] + 20, 2, 1000);         /* across: 0, 1000, 1000, 0 */
-    be(t[1] + 24, 2, -1000);
-    be(t[1] + 30, 2, 1000);         /* up: 0, 0, 1000, 1000 */
-    be(t[2], 4, 0x10000);
-    be(t[2] + 12, 4, 0x5f0f3cf5);
-    be(t[2] + 18, 2, 1000);         /* units to the em */
-    be(t[2] + 50, 2, 1);
-    be(t[3], 4, 0x10000);
-    be(t[3] + 4, 2, 1000);
-    be(t[3] + 34, 2, 2);
-    be(t[4], 2, 1000);
-    be(t[4] + 4, 2, 1000);
-    be(t[5] + 8, 4, 34);            /* loca: nothing, then the square */
-    be(t[6], 4, 0x10000);
-    be(t[6] + 4, 2, 2);
-    return (size_t)at;
-}
-
 /* ------------------------------------------------------------- checks */
+
+/** @brief @p b as a file, opened so that at most @p hold bytes would be
+ *         held in memory; the name is gone once it is open. */
+static tiku_pdf_t *
+open_file(const pdfw_t *b, long hold, tiku_pdf_err_t *err)
+{
+    char path[] = "/tmp/test_pdf_XXXXXX";
+    tiku_pdf_t *doc = NULL;
+    int fd = mkstemp(path);
+
+    *err = TIKU_PDF_BAD;
+    if (fd < 0) {
+        return NULL;
+    }
+    if (write(fd, b->p, (size_t)b->n) == b->n) {
+        tiku_pdf_hold_max(hold);
+        *err = tiku_pdf_open(path, &doc);
+        tiku_pdf_hold_max(LONG_MAX);
+    }
+    close(fd);
+    unlink(path);
+    return doc;
+}
 
 static tiku_pdf_t *
 open_bytes(const pdfw_t *b, tiku_pdf_err_t *err)
 {
     tiku_pdf_t *doc = NULL;
 
+    if (in_parts) {
+        return open_file(b, 0, err);
+    }
     *err = tiku_pdf_decode(b->p, (size_t)b->n, &doc);
     return doc;
 }
@@ -419,6 +281,179 @@ cut_map_test(void)
     check(text != NULL && strncmp(text, "A", 1) == 0,
           "a ToUnicode map that ends in an entry is read as far as it goes");
     free(text);
+    tiku_pdf_close(doc);
+    free(b.p);
+}
+
+#define LONG_OBJS  1500             /* a table longer than a part reads   */
+#define LONG_TITLE 90000            /* an object several parts long       */
+#define LONG_PAGE  (4 * 16384 - 32) /* a stream ending near a part's end  */
+
+/**
+ * @brief A file whose table, title, page list and streams are each longer
+ *        than the part of a file read at once.
+ *
+ * @p pad bytes come before the first object and in each stream, so that
+ * over many of these the end of a part falls on every byte of what is near
+ * it.  Page two's Length is short when @p short_length says so.
+ */
+static pdfw_t
+long_file(int pad, long lie, int short_length)
+{
+    static long off[LONG_OBJS];
+    pdfw_t b = {0};
+    char line[128];
+    long start;
+    int i, n;
+
+    ws(&b, "%PDF-1.4\n%");
+    for (i = 0; i < pad; i++) {
+        ws(&b, "x");
+    }
+    ws(&b, "\n");
+#define AT(num) (off[num] = b.n, snprintf(line, sizeof line, "%d 0 obj\n", \
+                                          num), ws(&b, line))
+    AT(1);
+    ws(&b, "<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+    AT(7);
+    ws(&b, "<< /Title (");
+    for (i = 0; i < LONG_TITLE; i++) {
+        line[0] = (char)('a' + i % 23);
+        w(&b, line, 1);
+    }
+    ws(&b, ") >>\nendobj\n");
+    for (n = 6; n >= 5; n--) {      /* page two's words, then page one's */
+        long from, length;
+
+        AT(n);
+        ws(&b, "<< /Length ");
+        from = b.n;
+        ws(&b, "          >>\nstream\n");
+        length = b.n;
+        ws(&b, "BT /F1 1 Tf 72 700 Td ");
+        for (i = 0; i < 4000; i++) {
+            snprintf(line, sizeof line, "(%c%d) Tj ", n == 5 ? 'p' : 'q', i);
+            ws(&b, line);
+        }
+        while (b.n - length < LONG_PAGE + pad) {
+            ws(&b, " ");
+        }
+        ws(&b, "ET");
+        length = b.n - length;
+        snprintf(line, sizeof line, "%ld",
+                 n == 6 && short_length ? 20000L : length);
+        memcpy(b.p + from, line, strlen(line));
+        ws(&b, "\nendstream\nendobj\n");
+    }
+    AT(4);
+    ws(&b, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\n"
+           "endobj\n");
+    for (n = 8; n < LONG_OBJS; n++) {
+        AT(n);
+        snprintf(line, sizeof line, "<< /Type /Page /Parent 2 0 R /Contents "
+                 "%d 0 R >>\nendobj\n", n % 2 ? 6 : 5);
+        ws(&b, line);
+    }
+    AT(3);
+    ws(&b, "<< /Font << /F1 4 0 R >> >>\nendobj\n");
+    AT(2);
+    snprintf(line, sizeof line, "<< /Type /Pages /MediaBox [0 0 300 800] "
+             "/Resources 3 0 R /Count %d /Kids [", LONG_OBJS - 8);
+    ws(&b, line);
+    for (n = 8; n < LONG_OBJS; n++) {
+        snprintf(line, sizeof line, "%d 0 R ", n);
+        ws(&b, line);
+    }
+    ws(&b, "] >>\nendobj\n");
+#undef AT
+    start = b.n;
+    snprintf(line, sizeof line, "xref\n0 %d\n0000000000 65535 f \n",
+             LONG_OBJS);
+    ws(&b, line);
+    for (n = 1; n < LONG_OBJS; n++) {
+        snprintf(line, sizeof line, "%010ld 00000 n \n", off[n] + lie);
+        ws(&b, line);
+    }
+    snprintf(line, sizeof line, "trailer\n<< /Size %d /Root 1 0 R /Info "
+             "7 0 R >>\nstartxref\n%ld\n%%%%EOF\n", LONG_OBJS, start);
+    ws(&b, line);
+    return b;
+}
+
+/** @brief Whether page @p page of @p doc says what long_file() wrote. */
+static int
+long_page_reads(tiku_pdf_t *doc, int page)
+{
+    char *text = tiku_pdf_page_text(doc, page), word[16];
+    const char *at = text;
+    int i;
+
+    for (i = 0; at != NULL && i < 4000; i++) {
+        int n = snprintf(word, sizeof word, "%c%d", page % 2 ? 'q' : 'p', i);
+
+        while (*at == ' ' || *at == '\n') {
+            at++;
+        }
+        at = strncmp(at, word, (size_t)n) == 0 ? at + n : NULL;
+    }
+    i = at != NULL && *at == '\0';
+    free(text);
+    return i;
+}
+
+/** @brief Whether @p b, read a part at a time, is the file long_file()
+ *         wrote, its table @p repaired or not. */
+static int
+long_file_reads(const pdfw_t *b, int repaired)
+{
+    tiku_pdf_err_t err;
+    tiku_pdf_t *doc = open_file(b, 0, &err);
+    char *title = doc ? tiku_pdf_title(doc) : NULL;
+    int i, good;
+
+    good = title != NULL && strlen(title) == LONG_TITLE;
+    for (i = 0; good && i < LONG_TITLE; i++) {
+        good = title[i] == (char)('a' + i % 23);
+    }
+    good = good && doc->data == NULL && doc->win_cap <= 4 * LONG_TITLE &&
+           tiku_pdf_repaired(doc) == repaired &&
+           tiku_pdf_pages(doc) == LONG_OBJS - 8 && long_page_reads(doc, 0) &&
+           long_page_reads(doc, 1) && long_page_reads(doc, LONG_OBJS - 9);
+    free(title);
+    tiku_pdf_close(doc);
+    return good;
+}
+
+static void
+parts_test(void)
+{
+    int pad, good = 1, found = 1, rebuilt = 1;
+    tiku_pdf_err_t err;
+    tiku_pdf_t *doc;
+    pdfw_t b;
+
+    for (pad = 0; pad < 64; pad++) {
+        b = long_file(pad, 0, 0);
+        good &= long_file_reads(&b, 0);
+        free(b.p);
+        b = long_file(pad, 0, 1);
+        found &= long_file_reads(&b, 0);
+        free(b.p);
+        b = long_file(pad, 5, 0);
+        rebuilt &= long_file_reads(&b, 1);
+        free(b.p);
+    }
+    check(good, "a file longer than the parts it is read in reads whole");
+    check(found, "a short Length finds endstream past the end of a part");
+    check(rebuilt, "a wrong table is rebuilt a part at a time");
+    b = long_file(0, 0, 0);
+    doc = open_file(&b, b.n, &err);
+    check(doc != NULL && doc->data != NULL && doc->fd < 0,
+          "a file no longer than tiku_pdf_hold_max() is held, and closed");
+    tiku_pdf_close(doc);
+    doc = open_file(&b, b.n - 1, &err);
+    check(doc != NULL && doc->data == NULL && doc->fd >= 0,
+          "a longer one is not held");
     tiku_pdf_close(doc);
     free(b.p);
 }
@@ -1875,29 +1910,33 @@ spacing_marks_test(void)
 int
 main(void)
 {
-    printf("PDFs built byte by byte\n");
-    simple_test();
-    repair_test();
-    empty_stream_test();
-    cut_map_test();
-    packed_test();
-    not_pdf_test();
-    filter_test();
-    glyph_test();
-    faces_test();
-    render_test();
-    shade_test();
-    cs_keep_test();
-    transp_test();
-    knockout_test();
-    nav_test();
-    spacing_marks_test();
-    fax_test();
-    oc_test();
-    annot_test();
-    form_test();
-    mesh_test();
-    damage_test();
+    for (in_parts = 0; in_parts < 2; in_parts++) {
+        printf("PDFs built byte by byte, %s\n",
+               in_parts ? "read a part at a time" : "held");
+        simple_test();
+        repair_test();
+        empty_stream_test();
+        cut_map_test();
+        packed_test();
+        not_pdf_test();
+        filter_test();
+        glyph_test();
+        faces_test();
+        render_test();
+        shade_test();
+        cs_keep_test();
+        transp_test();
+        knockout_test();
+        nav_test();
+        spacing_marks_test();
+        fax_test();
+        oc_test();
+        annot_test();
+        form_test();
+        mesh_test();
+        damage_test();
+    }
+    parts_test();
     corpus_test();
     if (fails) {
         printf("%d FAILED\n", fails);

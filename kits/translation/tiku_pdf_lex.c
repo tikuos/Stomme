@@ -275,18 +275,29 @@ buf_add(buf_t *b, int ch)
     b->p[b->n++] = (unsigned char)ch;
 }
 
+/** @brief pdf_new() for what @p c reads; no memory for it is noted. */
+static pdf_obj_t *
+made(pdf_cur_t *c, pdf_kind_t kind)
+{
+    pdf_obj_t *o = pdf_new(kind);
+
+    c->lacking |= o == NULL;
+    return o;
+}
+
 /** @brief Hand @p b's bytes to a new object of @p kind, NUL-terminated. */
 static pdf_obj_t *
-buf_object(buf_t *b, pdf_kind_t kind)
+buf_object(pdf_cur_t *c, buf_t *b, pdf_kind_t kind)
 {
     pdf_obj_t *o;
 
     buf_add(b, 0);
     if (b->failed) {
+        c->lacking = 1;
         free(b->p);
         return NULL;
     }
-    o = pdf_new(kind);
+    o = made(c, kind);
     if (o == NULL) {
         free(b->p);
         return NULL;
@@ -353,7 +364,7 @@ lex_string(pdf_cur_t *c)
             buf_add(&b, ch);
         }
     }
-    return buf_object(&b, PDF_STRING);
+    return buf_object(c, &b, PDF_STRING);
 }
 
 /** @brief A hex string: pairs of digits, white space ignored. */
@@ -383,7 +394,7 @@ lex_hex(pdf_cur_t *c)
     if (c->pos < c->n) {
         c->pos++;
     }
-    return buf_object(&b, PDF_STRING);
+    return buf_object(c, &b, PDF_STRING);
 }
 
 /** @brief A name: the slash dropped, #xx pairs resolved. */
@@ -404,7 +415,7 @@ lex_name(pdf_cur_t *c)
         }
         buf_add(&b, ch);
     }
-    return buf_object(&b, PDF_NAME);
+    return buf_object(c, &b, PDF_NAME);
 }
 
 /** @brief A number, or a bare word (keyword or operator). */
@@ -439,7 +450,8 @@ lex_word(pdf_cur_t *c)
         char *end = NULL;
 
         buf_add(&b, 0);
-        o = pdf_new(dots ? PDF_REAL : PDF_INT);
+        c->lacking |= b.failed;
+        o = made(c, dots ? PDF_REAL : PDF_INT);
         if (o != NULL && !b.failed) {
             if (dots) {
                 o->u.r = strtod((char *)b.p, &end);
@@ -452,19 +464,19 @@ lex_word(pdf_cur_t *c)
     }
     if (b.n == 4 && memcmp(b.p, "true", 4) == 0) {
         free(b.p);
-        o = pdf_new(PDF_BOOL);
+        o = made(c, PDF_BOOL);
         if (o) o->u.b = 1;
         return o;
     }
     if (b.n == 5 && memcmp(b.p, "false", 5) == 0) {
         free(b.p);
-        return pdf_new(PDF_BOOL);
+        return made(c, PDF_BOOL);
     }
     if (b.n == 4 && memcmp(b.p, "null", 4) == 0) {
         free(b.p);
-        return pdf_new(PDF_NULL);
+        return made(c, PDF_NULL);
     }
-    return buf_object(&b, PDF_OP);
+    return buf_object(c, &b, PDF_OP);
 }
 
 /* ------------------------------------------------------------ objects  */
@@ -479,7 +491,7 @@ static pdf_obj_t *parse_dict(pdf_cur_t *c, int depth);
  * already on @p a's end are taken back.  @return 1 when it was one.
  */
 static int
-fold_ref(pdf_obj_t *a)
+fold_ref(pdf_cur_t *c, pdf_obj_t *a)
 {
     pdf_obj_t *num, *gen, *ref;
     int n = a->u.a.n;
@@ -490,7 +502,7 @@ fold_ref(pdf_obj_t *a)
     }
     num = a->u.a.item[n - 2];
     gen = a->u.a.item[n - 1];
-    ref = pdf_new(PDF_REF);
+    ref = made(c, PDF_REF);
     if (ref == NULL) {
         return 0;
     }
@@ -533,7 +545,7 @@ pdf_parse(pdf_cur_t *c, int depth)
 static pdf_obj_t *
 parse_array(pdf_cur_t *c, int depth)
 {
-    pdf_obj_t *a = pdf_new(PDF_ARRAY);
+    pdf_obj_t *a = made(c, PDF_ARRAY);
 
     if (a == NULL) {
         return NULL;
@@ -554,7 +566,7 @@ parse_array(pdf_cur_t *c, int depth)
             int is_r = o->u.s.n == 1 && o->u.s.p[0] == 'R';
 
             pdf_free(o);
-            if (is_r && fold_ref(a)) {
+            if (is_r && fold_ref(c, a)) {
                 continue;
             }
             if (!is_r) {
@@ -565,6 +577,7 @@ parse_array(pdf_cur_t *c, int depth)
             continue;
         }
         if (pdf_array_push(a, o) != 0) {
+            c->lacking |= a->u.a.n < ARRAY_MAX;
             pdf_free(o);
             break;
         }
@@ -574,12 +587,13 @@ parse_array(pdf_cur_t *c, int depth)
 
 /** @brief Give the values waiting in @p pending to @p d under @p key. */
 static void
-settle(pdf_obj_t *d, char **key, pdf_obj_t *pending)
+settle(pdf_cur_t *c, pdf_obj_t *d, char **key, pdf_obj_t *pending)
 {
     int i;
 
     for (i = 0; i < pending->u.a.n; i++) {
         if (pdf_dict_set(d, *key, pending->u.a.item[i]) != 0) {
+            c->lacking |= d->u.d.n < ARRAY_MAX;
             pdf_free(pending->u.a.item[i]);
         }
     }
@@ -597,7 +611,7 @@ settle(pdf_obj_t *d, char **key, pdf_obj_t *pending)
 static pdf_obj_t *
 parse_dict(pdf_cur_t *c, int depth)
 {
-    pdf_obj_t *d = pdf_new(PDF_DICT), *pending = pdf_new(PDF_ARRAY);
+    pdf_obj_t *d = made(c, PDF_DICT), *pending = made(c, PDF_ARRAY);
     char *key = NULL;
 
     if (d == NULL || pending == NULL) {
@@ -615,7 +629,7 @@ parse_dict(pdf_cur_t *c, int depth)
          * after a value is the next key. */
         if (key != NULL &&
             (at_end || (c->p[c->pos] == '/' && pending->u.a.n > 0))) {
-            settle(d, &key, pending);
+            settle(c, d, &key, pending);
         }
         if (at_end) {
             c->pos += 2;
@@ -632,28 +646,30 @@ parse_dict(pdf_cur_t *c, int depth)
             if (!is_r) {
                 break;              /* endobj or worse: stop here */
             }
-            (void)fold_ref(pending);
+            (void)fold_ref(c, pending);
             continue;
         }
         if (key == NULL) {
             if (o->kind == PDF_NAME) {
                 key = strdup((char *)o->u.s.p);
+                c->lacking |= key == NULL;
             }
             pdf_free(o);
             continue;
         }
         if (pdf_array_push(pending, o) != 0) {
+            c->lacking |= pending->u.a.n < ARRAY_MAX;
             pdf_free(o);
             break;
         }
     }
     if (key != NULL) {
-        settle(d, &key, pending);
+        settle(c, d, &key, pending);
     }
     pdf_free(pending);
     /* A stream: its bytes start after the EOL that follows "stream". */
     if (pdf_skip_ws(c) && pdf_keyword_at(c, "stream")) {
-        pdf_obj_t *st = pdf_new(PDF_STREAM);
+        pdf_obj_t *st = made(c, PDF_STREAM);
 
         c->pos += 6;
         if (c->pos < c->n && c->p[c->pos] == '\r') {

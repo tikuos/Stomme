@@ -32,6 +32,7 @@ page_add(tiku_pdf_t *doc, pdf_obj_t *page)
     }
     p = realloc(doc->page, (size_t)(doc->npage + 1) * sizeof *p);
     if (p == NULL) {
+        doc->lacking = 1;
         return -1;
     }
     doc->page = p;
@@ -99,7 +100,7 @@ pdf_pages_build(tiku_pdf_t *doc)
     if (pages == NULL) {
         return -1;
     }
-    seen = calloc((size_t)(doc->nxref > 0 ? doc->nxref : 1), 1);
+    seen = pdf_zeroed(doc, (size_t)(doc->nxref > 0 ? doc->nxref : 1));
     if (seen == NULL) {
         return -1;
     }
@@ -150,6 +151,7 @@ append(tiku_pdf_t *doc, pdf_obj_t *st, unsigned char **out, long *n)
     }
     p = realloc(*out, (size_t)(*n + len + 2));
     if (p == NULL) {
+        doc->lacking = 1;
         free(data);
         return -1;
     }
@@ -174,7 +176,7 @@ pdf_page_content(tiku_pdf_t *doc, pdf_obj_t *page, unsigned char **out,
     *out = NULL;
     *n = 0;
     if (c == NULL) {
-        *out = calloc(1, 1);
+        *out = pdf_zeroed(doc, 1);
         return *out != NULL ? 0 : -1;
     }
     if (c->kind == PDF_ARRAY) {
@@ -191,7 +193,7 @@ pdf_page_content(tiku_pdf_t *doc, pdf_obj_t *page, unsigned char **out,
         return -1;
     }
     if (*out == NULL) {
-        *out = calloc(1, 1);
+        *out = pdf_zeroed(doc, 1);
     }
     return *out != NULL ? 0 : -1;
 }

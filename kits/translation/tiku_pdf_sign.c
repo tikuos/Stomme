@@ -165,8 +165,8 @@ place(tiku_pdf_t *doc, pdf_obj_t *field, tiku_pdf_signature_t *s)
 
 /* ------------------------------------------------------ the byte range  */
 
-/** @brief The runs of the file @p v's ByteRange covers, into @p p.
- *         @return how many, or -1 for a range that is not one: out of
+/** @brief The runs of the file @p v's ByteRange covers, into @p p, their
+ *         bytes NULL while the file is not held.  @return how many, or -1 for a range that is not one: out of
  *         order, off the file, or not starting at its first byte. */
 static int
 byte_range(tiku_pdf_t *doc, pdf_obj_t *v, tiku_piece_t *p, long *end)
@@ -186,7 +186,7 @@ byte_range(tiku_pdf_t *doc, pdf_obj_t *v, tiku_piece_t *p, long *end)
             (i == 0 && at != 0)) {
             return -1;
         }
-        p[n].p = doc->data + (long)at;
+        p[n].p = doc->data != NULL ? doc->data + (long)at : NULL;
         p[n].n = (size_t)len;
         last = at + len;
     }
@@ -407,7 +407,8 @@ describe(tiku_pdf_t *doc, pdf_obj_t *v, const tiku_cms_sig_t *c,
     s->stamp_by = c->stamp ? dup(c->stamp_by) : NULL;
 }
 
-/** @brief Signature @p f checked, into @p s. */
+/** @brief Signature @p f checked, into @p s; of a file that is not held
+ *         it is described and left unchecked. */
 static void
 check(tiku_pdf_t *doc, const found_t *f, tiku_pdf_signature_t *s)
 {
@@ -429,7 +430,11 @@ check(tiku_pdf_t *doc, const found_t *f, tiku_pdf_signature_t *s)
     if (c == NULL) return;
     c->status = TIKU_SIG_BROKEN;
     snprintf(c->why, sizeof c->why, "its byte range is not one");
-    if (n >= 2 && (der = gap_value(doc, p, &dn)) != NULL &&
+    if (doc->data == NULL) {
+        c->status = TIKU_SIG_UNCHECKED;
+        snprintf(c->why, sizeof c->why, "the file is too large to check "
+                 "with the memory there is");
+    } else if (n >= 2 && (der = gap_value(doc, p, &dn)) != NULL &&
         !own_value(doc, f->v, der, dn)) {
         snprintf(c->why, sizeof c->why, "its byte range leaves out "
                  "something other than its value");
@@ -479,6 +484,9 @@ tiku_pdf_signatures(tiku_pdf_t *doc, tiku_pdf_signature_t **out)
     for (i = 0; i < fields->u.a.n; i++) {
         walk(doc, pdf_resolve(doc, fields->u.a.item[i]), "", NULL, finds, 0);
     }
+    if (finds->n > 0) {
+        (void)pdf_hold(doc);        /* check() says so when it does not fit */
+    }
     for (i = 0; i < finds->n; i++) {
         if (byte_range(doc, finds->item[i].v, p, &finds->item[i].end) < 0) {
             finds->item[i].end = doc->len + 1;
@@ -489,6 +497,9 @@ tiku_pdf_signatures(tiku_pdf_t *doc, tiku_pdf_signature_t **out)
         for (n = 0; n < finds->n; n++) {
             check(doc, &finds->item[n], &(*out)[n]);
         }
+    }
+    if (finds->n > 0) {
+        pdf_unhold(doc);
     }
     for (i = 0; i < finds->n; i++) {
         free(finds->item[i].name);

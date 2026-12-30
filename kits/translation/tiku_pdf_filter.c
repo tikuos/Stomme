@@ -256,6 +256,36 @@ lzw(const unsigned char *src, long n, int early, out_t *o)
     return o->failed ? -1 : 0;
 }
 
+/** @brief A row of @p n bytes filtered as PNG type @p type, at @p src,
+ *         undone into @p dst, which may start before it; @p up is the row
+ *         above, or NULL. */
+static void
+unpredict(int type, const unsigned char *src, const unsigned char *up,
+          unsigned char *dst, long n, long bpp)
+{
+    long i;
+
+    for (i = 0; i < n; i++) {
+        int a = i >= bpp ? dst[i - bpp] : 0;
+        int b = up != NULL ? up[i] : 0;
+        int c = (up != NULL && i >= bpp) ? up[i - bpp] : 0;
+        int x = src[i];
+
+        switch (type) {
+        case 1: x += a; break;
+        case 2: x += b; break;
+        case 3: x += (a + b) / 2; break;
+        case 4: {
+            int pa = abs(b - c), pb = abs(a - c), pc = abs(a + b - 2 * c);
+            x += (pa <= pb && pa <= pc) ? a : (pb <= pc) ? b : c;
+            break;
+        }
+        default: break;
+        }
+        dst[i] = (unsigned char)x;
+    }
+}
+
 /** @brief PNG and TIFF predictors undone in place; @return the new size. */
 static long
 predict(unsigned char *p, long n, int pred, int colors, int bpc, int columns)
@@ -285,28 +315,8 @@ predict(unsigned char *p, long n, int pred, int colors, int bpc, int columns)
     rows = n / (rowlen + 1);
     for (r = 0; r < rows; r++) {
         unsigned char *src = p + r * (rowlen + 1), *dst = p + r * rowlen;
-        unsigned char *up = r > 0 ? dst - rowlen : NULL;
-        int type = src[0];
 
-        for (i = 0; i < rowlen; i++) {
-            int a = i >= bpp ? dst[i - bpp] : 0;
-            int b = up != NULL ? up[i] : 0;
-            int c = (up != NULL && i >= bpp) ? up[i - bpp] : 0;
-            int x = src[i + 1];
-
-            switch (type) {
-            case 1: x += a; break;
-            case 2: x += b; break;
-            case 3: x += (a + b) / 2; break;
-            case 4: {
-                int pa = abs(b - c), pb = abs(a - c), pc = abs(a + b - 2 * c);
-                x += (pa <= pb && pa <= pc) ? a : (pb <= pc) ? b : c;
-                break;
-            }
-            default: break;
-            }
-            dst[i] = (unsigned char)x;
-        }
+        unpredict(src[0], src + 1, r > 0 ? dst - rowlen : NULL, dst, rowlen, bpp);
     }
     return rows * rowlen;
 }
@@ -442,11 +452,15 @@ jbig2(tiku_pdf_t *doc, pdf_obj_t *stream, pdf_obj_t *parm,
                                   pdf_int(pdf_get(doc, stream, "Height"), 0));
 }
 
+static int decode_own(tiku_pdf_t *doc, pdf_obj_t *stream, unsigned char *cur,
+                      long curn, unsigned char **out, long *n,
+                      const char **image, pdf_rows_t *rows);
+
 int
 pdf_stream_data(tiku_pdf_t *doc, pdf_obj_t *stream, unsigned char **out,
                 long *n, const char **image)
 {
-    const unsigned char *raw;
+    unsigned char *raw;
     long rawn;
 
     if (pdf_stream_raw(doc, stream, &raw, &rawn) != 0) {
@@ -457,39 +471,41 @@ pdf_stream_data(tiku_pdf_t *doc, pdf_obj_t *stream, unsigned char **out,
     }
     if (doc->crypt != NULL && stream->u.st.num >= 0) {
         /* Encrypted bytes are decrypted before the first filter. */
-        unsigned char *clear = malloc((size_t)rawn + 1);
-        int rc;
-
-        if (clear == NULL) {
-            return -1;
-        }
-        memcpy(clear, raw, (size_t)rawn);
-        rawn = pdf_crypt_stream(doc, stream, clear, rawn);
-        rc = pdf_filter_bytes(doc, stream, clear, rawn, out, n, image);
-        free(clear);
-        return rc;
+        rawn = pdf_crypt_stream(doc, stream, raw, rawn);
     }
-    return pdf_filter_bytes(doc, stream, raw, rawn, out, n, image);
+    return decode_own(doc, stream, raw, rawn, out, n, image, NULL);
 }
 
 int
 pdf_filter_bytes(tiku_pdf_t *doc, pdf_obj_t *stream, const unsigned char *raw,
                  long rawn, unsigned char **out, long *n, const char **image)
 {
-    unsigned char *cur;
-    long curn;
+    unsigned char *copy = pdf_room(doc, (size_t)rawn + 1);
+
+    if (copy == NULL) {
+        if (image != NULL) {
+            *image = NULL;
+        }
+        return -1;
+    }
+    memcpy(copy, raw, (size_t)rawn);
+    return decode_own(doc, stream, copy, rawn, out, n, image, NULL);
+}
+
+/** @brief pdf_filter_bytes() of @p cur, which it frees or gives back as
+ *         @p out; @p cur has room for a byte after its @p curn.  With
+ *         @p rows a FlateDecode that comes last is left to it, @p out the
+ *         bytes it is to inflate. */
+static int
+decode_own(tiku_pdf_t *doc, pdf_obj_t *stream, unsigned char *cur, long curn,
+           unsigned char **out, long *n, const char **image, pdf_rows_t *rows)
+{
     pdf_obj_t *filters, *parms;
     int i;
 
     if (image != NULL) {
         *image = NULL;
     }
-    cur = malloc((size_t)rawn + 1);
-    if (cur == NULL) {
-        return -1;
-    }
-    memcpy(cur, raw, (size_t)rawn);
-    curn = rawn;
     filters = pdf_get(doc, stream, "Filter");
     if (filters == NULL) {
         filters = pdf_get(doc, stream, "F");
@@ -523,6 +539,20 @@ pdf_filter_bytes(tiku_pdf_t *doc, pdf_obj_t *stream, const unsigned char *raw,
             }
             break;
         }
+        if (rows != NULL && curn > 0 &&
+            (!strcmp(name, "FlateDecode") || !strcmp(name, "Fl"))) {
+            const char *after;
+            pdf_obj_t *its;
+
+            if (filter_at(doc, filters, parms, i + 1, &after, &its) == 0) {
+                rows->flate = 1;
+                rows->pred = pdf_int(pdf_get(doc, parm, "Predictor"), 1);
+                rows->colors = pdf_int(pdf_get(doc, parm, "Colors"), 1);
+                rows->bpc = pdf_int(pdf_get(doc, parm, "BitsPerComponent"), 8);
+                rows->columns = pdf_int(pdf_get(doc, parm, "Columns"), 1);
+                break;
+            }
+        }
         if (!strcmp(name, "FlateDecode") || !strcmp(name, "Fl")) {
             nextn = tiku_inflate_alloc(cur, curn, &next, PDF_STREAM_MAX, 1);
         } else if (!strcmp(name, "LZWDecode") || !strcmp(name, "LZW")) {
@@ -550,6 +580,8 @@ pdf_filter_bytes(tiku_pdf_t *doc, pdf_obj_t *stream, const unsigned char *raw,
             return -1;
         }
         if (nextn < 0) {
+            /* The byte filters' failure at the ceiling is the stream's. */
+            doc->lacking |= nextn == -2 || (o.failed && o.cap < PDF_STREAM_MAX);
             free(next);
             if (i == 0 && !strcmp(name, "FlateDecode") && curn == 0) {
                 break;              /* an empty stream is empty */
@@ -572,4 +604,182 @@ pdf_filter_bytes(tiku_pdf_t *doc, pdf_obj_t *stream, const unsigned char *raw,
     *out = cur;
     *n = curn;
     return 0;
+}
+
+/* --------------------------------------------------- a row at a time     */
+
+/** @brief The inflater's next compressed bytes. */
+static long
+rows_fill(void *ctx, unsigned char *buf, long max)
+{
+    pdf_rows_t *r = ctx;
+    long n = r->n - r->at < max ? r->n - r->at : max;
+
+    memcpy(buf, r->data + r->at, (size_t)n);
+    r->at += n;
+    return n;
+}
+
+/** @brief Up to @p n inflated bytes into @p to, fewer only at the end. */
+static long
+rows_inflate(pdf_rows_t *r, unsigned char *to, long n)
+{
+    long got = 0, k;
+
+    if (r->first_n > 0 && n > 0) {
+        to[got++] = r->first;
+        r->first_n = 0;
+    }
+    while (got < n && (k = tiku_inflater_read(r->z, to + got, n - got)) > 0) {
+        got += k;
+    }
+    return got;
+}
+
+/** @brief The next row the predictor made, undone into r->line.
+ *  @return its bytes, 0 when no whole row is left. */
+static long
+rows_line(pdf_rows_t *r)
+{
+    unsigned char *was = r->up, type = 0;
+    long got;
+
+    if (r->pred >= 10 && rows_inflate(r, &type, 1) != 1) {
+        return 0;
+    }
+    r->up = r->line;
+    r->line = was;
+    got = rows_inflate(r, r->line, r->linelen);
+    if (r->pred >= 10) {
+        if (got < r->linelen) {
+            return 0;
+        }
+        unpredict(type, r->line, r->lines > 0 ? r->up : NULL, r->line, got, r->bpp);
+    } else if (got == r->linelen) {     /* TIFF: each from the one before */
+        unpredict(1, r->line, NULL, r->line, got, r->bpp);
+    }
+    r->lines++;
+    return got;
+}
+
+/** @brief The inflater started, and room for the rows it gives. */
+static int
+rows_start(tiku_pdf_t *doc, pdf_rows_t *r)
+{
+    /* A zlib header is stepped over, as tiku_inflate_alloc() does. */
+    if (r->n >= 2 && (r->data[0] & 0x0f) == 8 && (r->data[1] & 0x20) == 0 &&
+        ((unsigned)r->data[0] << 8 | r->data[1]) % 31u == 0) {
+        r->at = 2;
+    }
+    r->z = tiku_inflater_new(rows_fill, r, 0);
+    if (r->z == NULL) {
+        doc->lacking = 1;
+        return -1;
+    }
+    if (r->colors < 1 || r->colors > 64 || r->bpc < 1 || r->bpc > 16 ||
+        r->columns < 1 || r->columns > 1000000 || r->pred < 2 ||
+        (r->pred == 2 && r->bpc != 8) || (r->pred > 2 && r->pred < 10)) {
+        r->pred = 1;                /* nothing predict() would undo */
+        return 0;
+    }
+    r->bpp = (r->colors * r->bpc + 7) / 8;
+    r->linelen = ((long)r->columns * r->colors * r->bpc + 7) / 8;
+    r->line = pdf_room(doc, (size_t)r->linelen);
+    r->up = pdf_room(doc, (size_t)r->linelen);
+    return r->line != NULL && r->up != NULL ? 0 : -1;
+}
+
+int
+pdf_rows_open(tiku_pdf_t *doc, pdf_obj_t *stream, const unsigned char *raw,
+              long rawn, pdf_rows_t *r, const char **image)
+{
+    unsigned char *own;
+
+    memset(r, 0, sizeof *r);
+    *image = NULL;
+    if (raw != NULL) {
+        own = pdf_room(doc, (size_t)rawn + 1);
+        if (own != NULL) {
+            memcpy(own, raw, (size_t)rawn);
+        }
+    } else if (pdf_stream_raw(doc, stream, &own, &rawn) != 0) {
+        own = NULL;
+    } else if (doc->crypt != NULL && stream->u.st.num >= 0) {
+        rawn = pdf_crypt_stream(doc, stream, own, rawn);
+    }
+    if (own == NULL ||
+        decode_own(doc, stream, own, rawn, &r->data, &r->n, image, r) != 0) {
+        r->data = NULL;
+        return -1;
+    }
+    if (r->flate) {
+        if (rows_start(doc, r) != 0) {
+            pdf_rows_close(r);
+            return -1;
+        }
+        /* A stream that inflates to nothing is no picture. */
+        r->first_n = rows_inflate(r, &r->first, 1);
+        if (r->first_n == 0) {
+            pdf_rows_close(r);
+            return -1;
+        }
+    }
+    return 0;
+}
+
+const unsigned char *
+pdf_rows_next(tiku_pdf_t *doc, pdf_rows_t *r, long n, long *got)
+{
+    *got = 0;
+    if (n <= 0 || r->ended) {
+        return NULL;
+    }
+    if (!r->flate) {
+        const unsigned char *p = r->data + r->at;
+
+        *got = r->n - r->at < n ? r->n - r->at : n;
+        r->at += *got;
+        r->ended = *got < n;
+        return p;
+    }
+    if (n > r->rowcap) {
+        unsigned char *more = pdf_room(doc, (size_t)n);
+
+        if (more == NULL) {
+            r->ended = 1;
+            return NULL;
+        }
+        free(r->row);
+        r->row = more;
+        r->rowcap = n;
+    }
+    while (*got < n && !r->ended) {
+        long k;
+
+        if (r->pred < 2) {
+            k = rows_inflate(r, r->row + *got, n - *got);
+        } else {
+            if (r->used >= r->have) {
+                r->used = 0;
+                r->have = rows_line(r);
+            }
+            k = r->have - r->used < n - *got ? r->have - r->used : n - *got;
+            memcpy(r->row + *got, r->line + r->used, (size_t)k);
+            r->used += k;
+        }
+        *got += k;
+        r->ended = k == 0;
+    }
+    return r->row;
+}
+
+void
+pdf_rows_close(pdf_rows_t *r)
+{
+    tiku_inflater_free(r->z);
+    free(r->data);
+    free(r->row);
+    free(r->line);
+    free(r->up);
+    memset(r, 0, sizeof *r);
 }

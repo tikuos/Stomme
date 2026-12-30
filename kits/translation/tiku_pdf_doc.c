@@ -13,18 +13,31 @@
  * dropped and the whole file read for "N G obj" instead, so a damaged
  * file still opens.
  *
+ * A file is held in memory unless it is longer than tiku_pdf_hold_max()
+ * allows or there is no room for it; then it is read a part at a time.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #include "tiku_pdf_private.h"
 
+#include <errno.h>
+#include <fcntl.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
+#define WINDOW     16384L           /* read at a time of a file not held */
+#define AHEAD      16               /* the longest word looked ahead for */
+#define BEHIND     64               /* "N G " before an "obj"            */
 #define PREV_MAX   64               /* cross-reference sections in a chain */
 #define TAIL       2048             /* where startxref is looked for       */
 #define RESOLVE_MAX 32              /* references to references ...        */
+
+/* The longest file held whole; see tiku_pdf_hold_max(). */
+static atomic_long hold_max = PDF_FILE_MAX;
 
 static int repair(tiku_pdf_t *doc);
 
@@ -61,7 +74,11 @@ reserve(tiku_pdf_t *doc, long n)
 static void
 xref_put(tiku_pdf_t *doc, long num, int kind, long off, long idx, int force)
 {
-    if (num < 0 || num >= PDF_OBJECTS_MAX || reserve(doc, num + 1) != 0) {
+    if (num < 0 || num >= PDF_OBJECTS_MAX) {
+        return;
+    }
+    if (reserve(doc, num + 1) != 0) {
+        doc->lacking = 1;
         return;
     }
     if (doc->xref[num].set && !force) {
@@ -73,24 +90,183 @@ xref_put(tiku_pdf_t *doc, long num, int kind, long off, long idx, int force)
     doc->xref[num].set = 1;
 }
 
-/* ------------------------------------------------------- one object  */
+/* --------------------------------------------------- the file's bytes */
 
-/**
- * @brief "N G obj <object>" at @p off, N into @p num and G into @p gen.
- * @return the object, or NULL when the bytes there are not an object.
- */
-static pdf_obj_t *
-parse_at(tiku_pdf_t *doc, long off, long *num, long *gen)
+/** @brief @p n bytes of @p doc's file from @p off, into @p into.
+ *  @return 0, or -1 when they cannot all be read. */
+static int
+file_read(const tiku_pdf_t *doc, long off, unsigned char *into, long n)
 {
-    pdf_cur_t c = { doc->data, doc->len, off };
-    pdf_obj_t *a, *b, *k, *o;
+    if (doc->fd < 0 || lseek(doc->fd, (off_t)off, SEEK_SET) != (off_t)off) {
+        return -1;
+    }
+    while (n > 0) {
+        ssize_t got = read(doc->fd, into, (size_t)n);
 
-    if (off < 0 || off >= doc->len) {
+        if (got < 0 && errno == EINTR) {
+            continue;
+        }
+        if (got <= 0) {
+            return -1;
+        }
+        into += got;
+        n -= (long)got;
+    }
+    return 0;
+}
+
+const unsigned char *
+pdf_bytes(tiku_pdf_t *doc, long off, long want, long *n)
+{
+    long size = doc->len - off;
+
+    if (off < 0 || size < 0) {
         return NULL;
     }
-    a = pdf_parse(&c, 0);
-    b = pdf_parse(&c, 0);
-    k = pdf_parse(&c, 0);
+    if (doc->data != NULL) {
+        *n = size;
+        return doc->data + off;
+    }
+    if (want > size) {
+        want = size;
+    }
+    if (doc->win == NULL || off < doc->win_off ||
+        off + want > doc->win_off + doc->win_len) {
+        if (size > WINDOW) {
+            size = want > WINDOW ? want : WINDOW;
+        }
+        doc->win_len = 0;
+        /* A window grown for one long object is not kept that size. */
+        if (doc->win == NULL || size > doc->win_cap ||
+            (doc->win_cap > WINDOW && size <= WINDOW)) {
+            free(doc->win);
+            doc->win_cap = size > WINDOW ? size : WINDOW;
+            doc->win = pdf_room(doc, (size_t)doc->win_cap + 1);
+            if (doc->win == NULL) {
+                return NULL;
+            }
+        }
+        if (file_read(doc, off, doc->win, size) != 0) {
+            return NULL;
+        }
+        doc->win_off = off;
+        doc->win_len = size;
+        doc->win[size] = '\0';
+    }
+    *n = doc->win_off + doc->win_len - off;
+    return doc->win + (off - doc->win_off);
+}
+
+/** @brief The next @p word in the file at or after @p from, or -1. */
+static long
+find_from(tiku_pdf_t *doc, long from, const char *word)
+{
+    long keep = (long)strlen(word) - 1;
+
+    while (from < doc->len) {
+        long n, at;
+        const unsigned char *p = pdf_bytes(doc, from, WINDOW, &n);
+
+        if (p == NULL) {
+            return -1;
+        }
+        at = pdf_find(p, n, 0, word);
+        if (at >= 0) {
+            return from + at;
+        }
+        if (from + n >= doc->len) {
+            return -1;
+        }
+        from += n - keep;           /* it may begin where this part ends */
+    }
+    return -1;
+}
+
+int
+pdf_hold(tiku_pdf_t *doc)
+{
+    unsigned char *data;
+
+    if (doc->data != NULL) {
+        return 0;
+    }
+    data = malloc((size_t)doc->len + 1);
+    if (data == NULL || file_read(doc, 0, data, doc->len) != 0) {
+        free(data);
+        return -1;
+    }
+    data[doc->len] = '\0';
+    doc->data = data;
+    return 0;
+}
+
+void
+pdf_unhold(tiku_pdf_t *doc)
+{
+    if (doc->fd >= 0) {
+        free(doc->data);
+        doc->data = NULL;
+    }
+}
+
+/* ------------------------------------------------------- one object  */
+
+/** @brief Something read at a cursor, with @p arg for its reader. */
+typedef pdf_obj_t *(*reader_t)(tiku_pdf_t *doc, pdf_cur_t *c, void *arg);
+
+/**
+ * @brief What @p read makes of the file from @p off on.
+ *
+ * Of a file that is not held a part is read, and one four times as long
+ * whenever @p read came to the end of it: @p read must be one that can
+ * be run again.
+ */
+static pdf_obj_t *
+read_at(tiku_pdf_t *doc, long off, reader_t read, void *arg)
+{
+    long want = WINDOW / 4, n = 0;
+
+    for (;;) {
+        pdf_cur_t c = { pdf_bytes(doc, off, want, &n), n, 0, 0 };
+        pdf_obj_t *o;
+
+        if (c.p == NULL || (c.n = n) == 0) {
+            return NULL;
+        }
+        o = read(doc, &c, arg);
+        doc->lacking |= c.lacking;
+        if (n - c.pos >= AHEAD || off + n >= doc->len) {
+            if (o != NULL && o->kind == PDF_STREAM) {
+                o->u.st.off += off; /* counted from the start of the file */
+            }
+            return o;
+        }
+        pdf_free(o);
+        want = n * 4;
+    }
+}
+
+/** @brief A reader_t: the object at the cursor. */
+static pdf_obj_t *
+read_object(tiku_pdf_t *doc, pdf_cur_t *c, void *arg)
+{
+    (void)doc;
+    (void)arg;
+    return pdf_parse(c, 0);
+}
+
+/** @brief A reader_t: "N G obj <object>", N and G into @p arg's two
+ *         longs; NULL when the bytes there are not an object. */
+static pdf_obj_t *
+read_numbered(tiku_pdf_t *doc, pdf_cur_t *c, void *arg)
+{
+    long *id = arg;
+    pdf_obj_t *a, *b, *k, *o;
+
+    (void)doc;
+    a = pdf_parse(c, 0);
+    b = pdf_parse(c, 0);
+    k = pdf_parse(c, 0);
     if (a == NULL || b == NULL || k == NULL || a->kind != PDF_INT ||
         b->kind != PDF_INT || k->kind != PDF_OP || k->u.s.n != 3 ||
         memcmp(k->u.s.p, "obj", 3) != 0) {
@@ -99,17 +275,33 @@ parse_at(tiku_pdf_t *doc, long off, long *num, long *gen)
         pdf_free(k);
         return NULL;
     }
-    *num = a->u.i;
-    *gen = b->u.i;
+    id[0] = a->u.i;
+    id[1] = b->u.i;
     pdf_free(a);
     pdf_free(b);
     pdf_free(k);
-    o = pdf_parse(&c, 0);
+    o = pdf_parse(c, 0);
     if (o != NULL && o->kind == PDF_OP) {
         /* "endobj" straight after the header: an empty object. */
         pdf_free(o);
         o = pdf_new(PDF_NULL);
     }
+    return o;
+}
+
+/**
+ * @brief "N G obj <object>" at @p off, N into @p num and G into @p gen.
+ * @return the object, or NULL when the bytes there are not an object.
+ */
+static pdf_obj_t *
+parse_at(tiku_pdf_t *doc, long off, long *num, long *gen)
+{
+    long id[2] = { -1, 0 };
+    pdf_obj_t *o = off < 0 || off >= doc->len
+                   ? NULL : read_at(doc, off, read_numbered, id);
+
+    *num = id[0];
+    *gen = id[1];
     return o;
 }
 
@@ -160,7 +352,8 @@ static pdf_obj_t *
 parse_in_objstm(tiku_pdf_t *doc, long snum, long idx, long want)
 {
     pdf_objstm_t *s = objstm_get(doc, snum);
-    pdf_cur_t c;
+    pdf_cur_t c = {0};
+    pdf_obj_t *o;
     long i, num = -1, off = -1;
 
     if (s == NULL) {
@@ -184,13 +377,16 @@ parse_in_objstm(tiku_pdf_t *doc, long snum, long idx, long want)
             break;
         }
     }
+    doc->lacking |= c.lacking;
     if (num != want || off < 0 || s->first + off >= s->len) {
         return NULL;
     }
     c.p = s->data;
     c.n = s->len;
     c.pos = s->first + off;
-    return pdf_parse(&c, 0);
+    o = pdf_parse(&c, 0);
+    doc->lacking |= c.lacking;
+    return o;
 }
 
 /* ----------------------------------------------------------- resolve  */
@@ -201,6 +397,7 @@ pdf_object(tiku_pdf_t *doc, long num)
     pdf_obj_t *o = NULL;
     pdf_xref_t *x;
     long got = -1, gen = 0;
+    int was = doc->lacking, lacking;
 
     if (num < 0 || num >= doc->nxref) {
         return NULL;
@@ -213,6 +410,7 @@ pdf_object(tiku_pdf_t *doc, long num)
         return NULL;                /* an object that needs itself */
     }
     x->seen = 1;
+    doc->lacking = 0;               /* of this object alone, until read */
     if (x->kind == 1) {
         o = parse_at(doc, x->off, &got, &gen);
         if (o != NULL && got != num) {
@@ -231,6 +429,12 @@ pdf_object(tiku_pdf_t *doc, long num)
     }
     x = &doc->xref[num];            /* a repair may have moved the table */
     x->seen = 0;
+    lacking = doc->lacking;
+    doc->lacking |= was;
+    if (lacking) {                  /* asked for again, it is read again */
+        pdf_free(o);
+        return NULL;
+    }
     if (o == NULL && x->set && !doc->repaired && x->kind != 0) {
         if (repair(doc) == 0) {
             return pdf_object(doc, num);
@@ -267,11 +471,71 @@ pdf_root(tiku_pdf_t *doc)
     return (r != NULL && r->kind == PDF_DICT) ? r : NULL;
 }
 
-int
-pdf_stream_raw(tiku_pdf_t *doc, pdf_obj_t *stream, const unsigned char **p,
-               long *n)
+/** @brief Whether "endstream" stands at @p off, white space aside. */
+static int
+ends_at(tiku_pdf_t *doc, long off)
 {
-    long off, len, end;
+    long n = 0;
+    pdf_cur_t c = { pdf_bytes(doc, off, 4 * AHEAD, &n), 0, 0, 0 };
+
+    c.n = n;
+    return c.p != NULL && pdf_skip_ws(&c) && pdf_keyword_at(&c, "endstream");
+}
+
+/** @brief The length of the stream at @p off by where "endstream" is
+ *         found, the line ends before it left out. */
+static long
+length_found(tiku_pdf_t *doc, long off)
+{
+    long end = find_from(doc, off, "endstream"), n;
+
+    if (end < 0) {
+        end = doc->len;
+    }
+    while (end > off) {
+        const unsigned char *p = pdf_bytes(doc, end - 1, 1, &n);
+
+        if (p == NULL || (*p != '\n' && *p != '\r')) {
+            break;
+        }
+        end--;
+    }
+    return end - off;
+}
+
+void *
+pdf_room(tiku_pdf_t *doc, size_t n)
+{
+    void *p = malloc(n);
+
+    if (p == NULL) {
+        doc->lacking = 1;
+    }
+    return p;
+}
+
+void *
+pdf_zeroed(tiku_pdf_t *doc, size_t n)
+{
+    void *p = pdf_room(doc, n);
+
+    if (p != NULL) {
+        memset(p, 0, n);
+    }
+    return p;
+}
+
+int
+tiku_pdf_lacking(const tiku_pdf_t *doc)
+{
+    return doc != NULL && doc->lacking;
+}
+
+int
+pdf_stream_raw(tiku_pdf_t *doc, pdf_obj_t *stream, unsigned char **p, long *n)
+{
+    long off, len;
+    unsigned char *raw;
 
     if (stream == NULL || stream->kind != PDF_STREAM) {
         return -1;
@@ -281,31 +545,40 @@ pdf_stream_raw(tiku_pdf_t *doc, pdf_obj_t *stream, const unsigned char **p,
         return -1;
     }
     if (stream->u.st.len < 0) {
-        pdf_cur_t c = { doc->data, doc->len, 0 };
-
         len = pdf_int(pdf_get(doc, stream, "Length"), -1);
-        c.pos = (len >= 0 && off + len <= doc->len) ? off + len : -1;
-        if (c.pos < 0 || !pdf_skip_ws(&c) || !pdf_keyword_at(&c, "endstream")) {
-            end = pdf_find(doc->data, doc->len, off, "endstream");
-            len = end < 0 ? doc->len - off : end - off;
-            while (len > 0 && (doc->data[off + len - 1] == '\n' ||
-                               doc->data[off + len - 1] == '\r')) {
-                len--;
-            }
+        if (len < 0 || len > doc->len - off || !ends_at(doc, off + len)) {
+            len = length_found(doc, off);
         }
         stream->u.st.len = len;
     }
-    *p = doc->data + off;
-    *n = stream->u.st.len;
+    len = stream->u.st.len;
+    raw = pdf_room(doc, (size_t)len + 1);
+    if (raw == NULL) {
+        return -1;
+    }
+    if (doc->data != NULL) {
+        memcpy(raw, doc->data + off, (size_t)len);
+    } else if (file_read(doc, off, raw, len) != 0) {
+        free(raw);
+        return -1;
+    }
+    raw[len] = '\0';
+    *p = raw;
+    *n = len;
     return 0;
 }
 
 /* --------------------------------------------- the cross-reference  */
 
-/** @brief A classic table at the cursor: "xref", sections, "trailer". */
+/** @brief A reader_t: a classic table, "xref", sections, "trailer".  An
+ *         entry read before is kept, so it can be read again. */
 static pdf_obj_t *
-xref_table(tiku_pdf_t *doc, pdf_cur_t *c)
+xref_table(tiku_pdf_t *doc, pdf_cur_t *c, void *arg)
 {
+    (void)arg;
+    if (!pdf_skip_ws(c)) {
+        return NULL;
+    }
     c->pos += 4;
     while (pdf_skip_ws(c) && !pdf_keyword_at(c, "trailer")) {
         pdf_obj_t *a = pdf_parse(c, 0), *b = pdf_parse(c, 0);
@@ -472,9 +745,9 @@ trailer_merge(tiku_pdf_t *doc, pdf_obj_t *t)
 static int
 load_xref_at(tiku_pdf_t *doc, long off, long *visited, int *nvisited)
 {
-    pdf_cur_t c = { doc->data, doc->len, off };
+    pdf_cur_t c = {0};
     pdf_obj_t *t;
-    long prev, stm;
+    long prev, stm, n = 0;
     int i;
 
     if (off <= 0 || off >= doc->len || *nvisited >= PREV_MAX) {
@@ -486,18 +759,21 @@ load_xref_at(tiku_pdf_t *doc, long off, long *visited, int *nvisited)
         }
     }
     visited[(*nvisited)++] = off;
-    if (!pdf_skip_ws(&c)) {
+    c.p = pdf_bytes(doc, off, WINDOW / 4, &n);
+    c.n = n;
+    c.pos = 0;
+    if (c.p == NULL || !pdf_skip_ws(&c)) {
         return -1;
     }
     if (pdf_keyword_at(&c, "xref")) {
-        t = xref_table(doc, &c);
+        t = read_at(doc, off, xref_table, NULL);
         if (t == NULL) {
             return -1;
         }
     } else {
         long num, gen;
 
-        t = parse_at(doc, c.pos, &num, &gen);
+        t = parse_at(doc, off + c.pos, &num, &gen);
         if (t == NULL || t->kind != PDF_STREAM ||
             xref_stream(doc, t) != 0) {
             pdf_free(t);
@@ -524,8 +800,7 @@ load_xref(tiku_pdf_t *doc)
     int nvisited = 0;
 
     for (;;) {
-        long next = pdf_find(doc->data, doc->len, from < 0 ? 0 : from,
-                             "startxref");
+        long next = find_from(doc, from < 0 ? 0 : from, "startxref");
 
         if (next < 0) {
             break;
@@ -533,8 +808,7 @@ load_xref(tiku_pdf_t *doc)
         at = next;
         from = next + 9;
         {
-            pdf_cur_t c = { doc->data, doc->len, at + 9 };
-            pdf_obj_t *o = pdf_parse(&c, 0);
+            pdf_obj_t *o = read_at(doc, at + 9, read_object, NULL);
 
             off = (o != NULL && o->kind == PDF_INT) ? o->u.i : -1;
             pdf_free(o);
@@ -555,8 +829,12 @@ digits_before(const unsigned char *p, long end, long *start)
     long i = end, v = 0, mul = 1;
 
     while (i > 0 && p[i - 1] >= '0' && p[i - 1] <= '9') {
-        if (mul > 100000000000L) {
-            return -1;
+        if (mul > 100000000L) {     /* nine digits: past any file's length */
+            if (p[i - 1] != '0') {
+                return -1;
+            }
+            i--;
+            continue;
         }
         v += (p[i - 1] - '0') * mul;
         mul *= 10;
@@ -580,45 +858,22 @@ set_trailer(tiku_pdf_t *doc, pdf_obj_t *t)
     doc->trailer = t;
 }
 
-/**
- * @brief Forget the table and find every object by reading the file.
- *
- * "N G obj" is looked for byte by byte; the last occurrence of a number
- * wins, as it does in an updated file.  Objects packed in object
- * streams are found through the streams themselves, and the trailer's
- * Root from any trailer dictionary or cross-reference stream, else
- * from the object that calls itself the catalogue.
- */
-static int
-repair(tiku_pdf_t *doc)
+/** @brief Every "N G obj" whose "obj" begins from @p from to before
+ *         @p to, put in the table; the last of a number stands. */
+static void
+repair_scan(tiku_pdf_t *doc, long from, long to)
 {
-    const unsigned char *p = doc->data;
-    pdf_obj_t **fresh;
-    long i, n = doc->len;
+    /* The number may lie before the part: a held file is all there, and
+     * of another BEHIND bytes more are read. */
+    long base = doc->data != NULL || from < BEHIND ? 0 : from - BEHIND;
+    long i, n = 0, stop;
+    const unsigned char *p = pdf_bytes(doc, base, to - base + AHEAD, &n);
 
-    if (doc->repaired) {
-        return -1;
+    if (p == NULL) {
+        return;
     }
-    doc->repaired = 1;
-    /* Whoever asked for an object may be holding it still: what was
-     * parsed before is kept until the document closes, and read anew. */
-    fresh = calloc((size_t)doc->nxref + 1, sizeof *fresh);
-    if (fresh == NULL) {
-        return -1;
-    }
-    doc->grave = doc->cache;
-    doc->ngrave = doc->nxref;
-    doc->cache = fresh;
-    doc->old_trailer = doc->trailer;
-    for (i = 0; i < doc->nxref; i++) {
-        doc->xref[i].set = 0;
-        doc->xref[i].kind = 0;
-    }
-    for (i = 0; i < PDF_OBJSTM_KEEP; i++) {
-        free(doc->objstm[i].data);
-        doc->objstm[i].data = NULL;
-    }
-    for (i = 3; i + 3 <= n; i++) {
+    stop = to - base;
+    for (i = from - base < 3 ? 3 : from - base; i < stop && i + 3 <= n; i++) {
         long gs, ge, ns, num;
 
         if (p[i] != 'o' || p[i + 1] != 'b' || p[i + 2] != 'j' ||
@@ -648,7 +903,49 @@ repair(tiku_pdf_t *doc)
                                    (p[ns - 1] >= 'A' && p[ns - 1] <= 'Z')))) {
             continue;
         }
-        xref_put(doc, num, 1, ns, 0, 1);
+        xref_put(doc, num, 1, base + ns, 0, 1);
+    }
+}
+
+/**
+ * @brief Forget the table and find every object by reading the file.
+ *
+ * "N G obj" is looked for byte by byte; the last occurrence of a number
+ * wins, as it does in an updated file.  Objects packed in object
+ * streams are found through the streams themselves, and the trailer's
+ * Root from any trailer dictionary or cross-reference stream, else
+ * from the object that calls itself the catalogue.
+ */
+static int
+repair(tiku_pdf_t *doc)
+{
+    pdf_obj_t **fresh;
+    long i;
+
+    if (doc->repaired) {
+        return -1;
+    }
+    doc->repaired = 1;
+    /* Whoever asked for an object may be holding it still: what was
+     * parsed before is kept until the document closes, and read anew. */
+    fresh = calloc((size_t)doc->nxref + 1, sizeof *fresh);
+    if (fresh == NULL) {
+        return -1;
+    }
+    doc->grave = doc->cache;
+    doc->ngrave = doc->nxref;
+    doc->cache = fresh;
+    doc->old_trailer = doc->trailer;
+    for (i = 0; i < doc->nxref; i++) {
+        doc->xref[i].set = 0;
+        doc->xref[i].kind = 0;
+    }
+    for (i = 0; i < PDF_OBJSTM_KEEP; i++) {
+        free(doc->objstm[i].data);
+        doc->objstm[i].data = NULL;
+    }
+    for (i = 0; i < doc->len; i += WINDOW) {
+        repair_scan(doc, i, i + WINDOW);
     }
     /* The objects each object stream holds, where the file has not got
      * them loose; then a Root, from wherever one is written. */
@@ -664,7 +961,7 @@ repair(tiku_pdf_t *doc)
         }
         if (pdf_is_name(pdf_get(doc, o, "Type"), "ObjStm")) {
             pdf_objstm_t *s = objstm_get(doc, i);
-            pdf_cur_t c;
+            pdf_cur_t c = {0};
             long k;
 
             if (s == NULL) {
@@ -699,16 +996,14 @@ repair(tiku_pdf_t *doc)
         }
     }
     for (i = 0; ; ) {
-        pdf_cur_t c = { doc->data, doc->len, 0 };
-        long at = pdf_find(doc->data, doc->len, i, "trailer");
+        long at = find_from(doc, i, "trailer");
         pdf_obj_t *t;
 
         if (at < 0) {
             break;
         }
         i = at + 7;
-        c.pos = i;
-        t = pdf_parse(&c, 0);
+        t = read_at(doc, i, read_object, NULL);
         if (t != NULL && t->kind == PDF_DICT && pdf_dict_raw(t, "Root")) {
             set_trailer(doc, t);
         } else {
@@ -739,6 +1034,12 @@ repair(tiku_pdf_t *doc)
 }
 
 /* -------------------------------------------------------- open, close  */
+
+void
+tiku_pdf_hold_max(long bytes)
+{
+    atomic_store(&hold_max, bytes < 0 ? 0 : bytes);
+}
 
 int
 tiku_pdf_is_pdf(const char *path)
@@ -785,27 +1086,37 @@ unlock(tiku_pdf_t *doc, const char *password, const tiku_key_t *key)
     return TIKU_PDF_OK;
 }
 
-/** @brief The document over @p data, which it now owns, opened with
- *         @p password or, sealed to certificates, @p key. */
-static tiku_pdf_err_t
-open_data(unsigned char *data, long len, const char *password,
-          const tiku_key_t *key, tiku_pdf_t **out)
-{
-    tiku_pdf_t *doc;
+/** @brief Where a document's bytes are: in memory, or in a file open at
+ *         @p fd, read as it is used. */
+typedef struct {
+    unsigned char *data;            /**< the bytes, or NULL              */
+    int            fd;              /**< the file then; -1 with data     */
+    long           len;
+} source_t;
 
-    if (pdf_find(data, len < 1024 ? len : 1024, 0, "%PDF") < 0) {
-        free(data);
-        return TIKU_PDF_NOT_PDF;
+/** @brief @p s given back, unread. */
+static void
+source_drop(source_t *s)
+{
+    free(s->data);
+    if (s->fd >= 0) {
+        (void)close(s->fd);
     }
-    doc = calloc(1, sizeof *doc);
-    if (doc == NULL) {
-        free(data);
-        return TIKU_PDF_BAD;
+}
+
+/** @brief Read @p doc's tables and pages, unlocked by @p password or @p key,
+ *         its objects found by a search when a table is wrong. */
+static tiku_pdf_err_t
+read_tables(tiku_pdf_t *doc, const char *password, const tiku_key_t *key)
+{
+    const unsigned char *head;
+    long n = 0;
+
+    head = pdf_bytes(doc, 0, 1024, &n);
+    if (head == NULL || pdf_find(head, n < 1024 ? n : 1024, 0, "%PDF") < 0) {
+        return head == NULL ? TIKU_PDF_BAD : TIKU_PDF_NOT_PDF;
     }
-    doc->data = data;
-    doc->len = len;
-    if (load_xref(doc) != 0 && repair(doc) != 0) {
-        tiku_pdf_close(doc);
+    if (load_xref(doc) != 0 && (doc->lacking || repair(doc) != 0)) {
         return TIKU_PDF_BAD;
     }
     if (pdf_dict_raw(doc->trailer, "Encrypt") != NULL) {
@@ -813,16 +1124,41 @@ open_data(unsigned char *data, long len, const char *password,
 
         doc->encrypted = 1;
         if (rc != TIKU_PDF_OK) {
-            tiku_pdf_close(doc);
             return rc;
         }
     }
     if (pdf_pages_build(doc) != 0 || doc->npage == 0) {
-        if (doc->repaired || repair(doc) != 0 || pdf_pages_build(doc) != 0 ||
-            doc->npage == 0) {
-            tiku_pdf_close(doc);
+        if (doc->lacking || doc->repaired || repair(doc) != 0 ||
+            pdf_pages_build(doc) != 0 || doc->npage == 0) {
             return TIKU_PDF_BAD;
         }
+    }
+    return TIKU_PDF_OK;
+}
+
+/** @brief The document in @p s, which it now owns, opened with
+ *         @p password or, sealed to certificates, @p key. */
+static tiku_pdf_err_t
+open_source(source_t *s, const char *password, const tiku_key_t *key,
+            tiku_pdf_t **out)
+{
+    tiku_pdf_t *doc = calloc(1, sizeof *doc);
+    tiku_pdf_err_t rc;
+
+    if (doc == NULL) {
+        source_drop(s);
+        return TIKU_PDF_MEMORY;
+    }
+    doc->data = s->data;
+    doc->fd = s->fd;
+    doc->len = s->len;
+    rc = read_tables(doc, password, key);
+    if (doc->lacking) {             /* what was missed is not known */
+        rc = TIKU_PDF_MEMORY;
+    }
+    if (rc != TIKU_PDF_OK) {
+        tiku_pdf_close(doc);
+        return rc;
     }
     *out = doc;
     return TIKU_PDF_OK;
@@ -855,33 +1191,73 @@ slurp(const char *path, long max, long *len)
     return data;
 }
 
+/** @brief The file at @p path as a source: held when it is short enough
+ *         and there is memory for it, open otherwise.  @return 0, or -1. */
+static int
+source_path(source_t *s, const char *path)
+{
+    off_t end;
+
+    s->fd = -1;
+    s->data = slurp(path, atomic_load(&hold_max), &s->len);
+    if (s->data != NULL) {
+        return 0;
+    }
+    s->fd = open(path, O_RDONLY);
+    if (s->fd < 0) {
+        return -1;
+    }
+    end = lseek(s->fd, 0, SEEK_END);
+    if (end <= 0 || end > (off_t)PDF_FILE_MAX) {
+        source_drop(s);
+        return -1;
+    }
+    s->len = (long)end;
+    return 0;
+}
+
+/** @brief A copy of @p bytes as a source.  @return 0, or -1. */
+static int
+source_copy(source_t *s, const void *bytes, size_t len)
+{
+    s->fd = -1;
+    s->data = bytes == NULL || len > (size_t)PDF_FILE_MAX ? NULL
+                                                          : malloc(len + 1);
+    if (s->data == NULL) {
+        return -1;
+    }
+    memcpy(s->data, bytes, len);
+    s->data[len] = '\0';
+    s->len = (long)len;
+    return 0;
+}
+
 tiku_pdf_err_t
 tiku_pdf_open_password(const char *path, const char *password,
                        tiku_pdf_t **out)
 {
-    long len;
-    unsigned char *data = slurp(path, PDF_FILE_MAX, &len);
+    source_t s;
 
-    return data != NULL ? open_data(data, len, password, NULL, out)
-                        : TIKU_PDF_BAD;
+    return source_path(&s, path) == 0 ? open_source(&s, password, NULL, out)
+                                      : TIKU_PDF_BAD;
 }
 
-/** @brief The document's @p len bytes at @p data, which it now owns,
- *         opened with the key in key file @p kf, unlocked by @p password. */
+/** @brief The document in @p s, which it now owns, opened with the key in
+ *         key file @p kf, unlocked by @p password. */
 static tiku_pdf_err_t
-open_with_key(unsigned char *data, long len, const void *kf, size_t kn,
-              const char *password, tiku_pdf_t **out)
+open_with_key(source_t *s, const void *kf, size_t kn, const char *password,
+              tiku_pdf_t **out)
 {
     tiku_key_t *key = NULL;
     tiku_pdf_err_t rc;
     int got = tiku_key_read(kf, kn, password, &key);
 
     if (got != TIKU_KEY_OK) {
-        free(data);
+        source_drop(s);
         return got == TIKU_KEY_PASSWORD ? TIKU_PDF_PASSWORD
                                         : TIKU_PDF_KEY_FILE;
     }
-    rc = open_data(data, len, "", key, out);
+    rc = open_source(s, "", key, out);
     tiku_key_free(key);
     return rc;
 }
@@ -890,18 +1266,19 @@ tiku_pdf_err_t
 tiku_pdf_open_key(const char *path, const char *keyfile, const char *password,
                   tiku_pdf_t **out)
 {
-    long len, kn;
-    unsigned char *data = slurp(path, PDF_FILE_MAX, &len), *kf;
+    source_t s;
+    long kn;
+    unsigned char *kf;
     tiku_pdf_err_t rc;
 
-    if (data == NULL) {
+    if (source_path(&s, path) != 0) {
         return TIKU_PDF_BAD;
     }
     if ((kf = slurp(keyfile, 1L << 20, &kn)) == NULL) {
-        free(data);
+        source_drop(&s);
         return TIKU_PDF_KEY_FILE;
     }
-    rc = open_with_key(data, len, kf, (size_t)kn, password, out);
+    rc = open_with_key(&s, kf, (size_t)kn, password, out);
     memset(kf, 0, (size_t)kn);
     free(kf);
     return rc;
@@ -911,15 +1288,10 @@ tiku_pdf_err_t
 tiku_pdf_decode_key(const void *bytes, size_t len, const void *key,
                     size_t keylen, const char *password, tiku_pdf_t **out)
 {
-    unsigned char *data;
+    source_t s;
 
-    if (bytes == NULL || len > (size_t)PDF_FILE_MAX ||
-        (data = malloc(len + 1)) == NULL) {
-        return TIKU_PDF_BAD;
-    }
-    memcpy(data, bytes, len);
-    data[len] = '\0';
-    return open_with_key(data, (long)len, key, keylen, password, out);
+    return source_copy(&s, bytes, len) == 0
+           ? open_with_key(&s, key, keylen, password, out) : TIKU_PDF_BAD;
 }
 
 tiku_pdf_err_t
@@ -932,18 +1304,10 @@ tiku_pdf_err_t
 tiku_pdf_decode_password(const void *bytes, size_t len, const char *password,
                          tiku_pdf_t **out)
 {
-    unsigned char *data;
+    source_t s;
 
-    if (bytes == NULL || len > (size_t)PDF_FILE_MAX) {
-        return TIKU_PDF_BAD;
-    }
-    data = malloc(len + 1);
-    if (data == NULL) {
-        return TIKU_PDF_BAD;
-    }
-    memcpy(data, bytes, len);
-    data[len] = '\0';
-    return open_data(data, (long)len, password, NULL, out);
+    return source_copy(&s, bytes, len) == 0
+           ? open_source(&s, password, NULL, out) : TIKU_PDF_BAD;
 }
 
 tiku_pdf_err_t
@@ -993,6 +1357,10 @@ tiku_pdf_close(tiku_pdf_t *doc)
     free(doc->page);
     free(doc->pageref);
     free(doc->data);
+    free(doc->win);
+    if (doc->fd >= 0) {
+        (void)close(doc->fd);
+    }
     free(doc);
 }
 

@@ -170,6 +170,7 @@ TEST_NAMES := $(basename $(notdir $(PACKAGE_TEST_SOURCES))) $(basename $(notdir 
 TEST_BINS := $(addprefix $(BUILD)/tests/,$(TEST_NAMES))
 ifeq ($(UNAME_S),Linux)
 test_remote_snapshot_FLAGS := -Wl,--wrap=realloc
+test_pdf_pictures_FLAGS := -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc
 test_print_rpc_FLAGS := -Wl,--wrap=tiku_remote_session_tell
 endif
 .PHONY: tests test displayless check-link test-tools

@@ -20,6 +20,7 @@
 #include "tiku_pdf.h"
 #include "tiku_cms.h"
 #include "tiku_cff.h"
+#include "tiku_inflate.h"
 #include "tiku_ttf.h"
 #include "tiku_type1.h"
 #include "tiku_vector_raster.h"
@@ -90,11 +91,26 @@ typedef struct {
     int        index;               /**< its number, from 0              */
 } pdf_pageref_t;
 
+/** @brief The drawn glyphs a document keeps, a power of two, and the bytes
+ *         of coverage they may hold: past three quarters of the one, or
+ *         the other, they start again. */
+#ifndef PDF_GLYPHS_KEPT
+#define PDF_GLYPHS_KEPT 4096
+#endif
+#ifndef PDF_GLYPH_BYTES
+#define PDF_GLYPH_BYTES (8L << 20)
+#endif
+
 /** @brief An open document: its bytes, its table and objects, and what
  *         reading and drawing it keep. */
 struct tiku_pdf {
-    unsigned char *data;            /**< the whole file, NUL-terminated  */
-    long           len;
+    unsigned char *data;            /**< the whole file, NUL-terminated;
+                                       NULL: read from fd as it is used  */
+    long           len;             /**< the file's length               */
+    int            fd;              /**< the file, while data is NULL    */
+    unsigned char *win;             /**< the part of it read last, NUL-
+                                       terminated; see pdf_bytes()       */
+    long           win_off, win_len, win_cap;
     pdf_xref_t    *xref;            /**< one entry per object number     */
     long           nxref;
     pdf_obj_t    **cache;           /**< parsed indirect objects, by number */
@@ -132,6 +148,12 @@ struct tiku_pdf {
     int            noc_off;
     int            oc_read;         /**< the configuration has been read */
     pdf_obj_t     *annot_res;       /**< what drawn annotations' text uses */
+    struct pdf_memo *memo;          /**< glyphs drawn: PDF_GLYPHS_KEPT
+                                       slots, NULL before the first       */
+    int            nmemo;           /**< the slots used                   */
+    long           memo_bytes;      /**< the coverage they hold           */
+    int            lacking;         /**< memory ran out for something the
+                                       page being drawn shows             */
 };
 
 /* The lexer and the objects it makes: tiku_pdf_lex.c                        */
@@ -140,6 +162,7 @@ struct tiku_pdf {
 typedef struct {
     const unsigned char *p;         /**< the bytes                       */
     long                 n, pos;    /**< how many, and where the reader is */
+    int                  lacking;   /**< memory ran out for what was read */
 } pdf_cur_t;
 
 /** @brief A new object of @p kind, empty; NULL when memory is short. */
@@ -200,14 +223,34 @@ pdf_obj_t *pdf_object(tiku_pdf_t *doc, long num);
 /** @brief The catalogue, or NULL. */
 pdf_obj_t *pdf_root(tiku_pdf_t *doc);
 /**
- * @brief The raw bytes of @p stream in the file.
+ * @brief The file from @p off on: @p want bytes at least, or as many as
+ *        it has left, @p n of them, with a NUL after the file's last.
+ *
+ * @return them, good until the next call; NULL past the end, or when the
+ *         file is read as it is used and cannot be.
+ */
+const unsigned char *pdf_bytes(tiku_pdf_t *doc, long off, long want, long *n);
+/** @brief The whole file in memory until pdf_unhold(), for reading that
+ *         needs all of it at once.  @return 0, or -1 when it does not fit. */
+int pdf_hold(tiku_pdf_t *doc);
+/** @brief The end of pdf_hold(): a file read as it is used is let go. */
+void pdf_unhold(tiku_pdf_t *doc);
+/**
+ * @brief The raw bytes of @p stream in the file, copied, a NUL after them.
  *
  * Length may be indirect and may lie; when "endstream" is not where it
  * says, the keyword is searched for from the start of the data and the
  * bytes before it are the stream.
+ * @note The caller frees @p p.
  */
-int pdf_stream_raw(tiku_pdf_t *doc, pdf_obj_t *stream,
-                   const unsigned char **p, long *n);
+int pdf_stream_raw(tiku_pdf_t *doc, pdf_obj_t *stream, unsigned char **p,
+                   long *n);
+
+/** @brief malloc() of @p n bytes for what a page shows: NULL, with
+ *         doc->lacking set, when there is no room.  The caller frees it. */
+void *pdf_room(tiku_pdf_t *doc, size_t n);
+/** @brief pdf_room() of @p n bytes, all zero. */
+void *pdf_zeroed(tiku_pdf_t *doc, size_t n);
 
 /* The filters: tiku_pdf_filter.c                                            */
 
@@ -227,6 +270,38 @@ int pdf_stream_data(tiku_pdf_t *doc, pdf_obj_t *stream, unsigned char **out,
 int pdf_filter_bytes(tiku_pdf_t *doc, pdf_obj_t *dict,
                      const unsigned char *raw, long rawn, unsigned char **out,
                      long *n, const char **image);
+
+/** @brief A stream's decoded bytes handed out a row at a time: a FlateDecode
+ *         that comes last is inflated as they are asked for. */
+typedef struct {
+    unsigned char   *data;          /**< the decoded bytes, an image
+                                       filter's, or what is to be inflated */
+    long             n, at;         /**< how many; those used             */
+    int              flate;         /**< they are inflated                */
+    tiku_inflater_t *z;
+    unsigned char    first;         /**< the first byte, read to see that
+                                       there is one                       */
+    long             first_n;       /**< 1 until it is handed out         */
+    int              ended;
+    unsigned char   *row;           /**< the row handed out last          */
+    long             rowcap;
+    int              pred, colors, bpc, columns;    /**< the predictor    */
+    long             linelen, bpp;
+    unsigned char   *line, *up;     /**< its row being used, the one above */
+    long             lines, have, used;
+} pdf_rows_t;
+
+/** @brief Begin @p stream's bytes, or with @p raw an inline image's; one an
+ *         image filter ends is left coded, at data, the filter in @p image.
+ *  @return 0, for pdf_rows_close() later, or -1 as pdf_stream_data(). */
+int pdf_rows_open(tiku_pdf_t *doc, pdf_obj_t *stream, const unsigned char *raw,
+                  long rawn, pdf_rows_t *r, const char **image);
+/** @brief The next @p n decoded bytes, good until the next call; @p got of
+ *         them, fewer when the stream ends first. */
+const unsigned char *pdf_rows_next(tiku_pdf_t *doc, pdf_rows_t *r, long n,
+                                   long *got);
+/** @brief Give back what the rows hold. */
+void pdf_rows_close(pdf_rows_t *r);
 
 /* Encryption: tiku_pdf_crypt.c                                             */
 
@@ -314,6 +389,35 @@ typedef struct {
     double w1, vx, vy;              /**< advance, and the vertical origin */
 } pdf_vrun_t;
 
+/** @brief Characters by code or glyph number, 256 to a page.  A page with
+ *         none set is not made: of 65536 a file sets a few hundred. */
+typedef struct {
+    uint32_t *page[256];
+} pdf_unis_t;
+/** @brief Advances by glyph, in the same way. */
+typedef struct {
+    double   *page[256];
+} pdf_advs_t;
+
+/** @brief The character of @p c, 0 to 65535; 0 for none. */
+static inline uint32_t
+pdf_uni(const pdf_unis_t *t, long c)
+{
+    return t->page[c >> 8] != NULL ? t->page[c >> 8][c & 255] : 0;
+}
+
+/** @brief The advance of glyph @p c, 0 to 65535; -1 for none. */
+static inline double
+pdf_adv(const pdf_advs_t *t, long c)
+{
+    return t->page[c >> 8] != NULL ? t->page[c >> 8][c & 255] : -1;
+}
+
+/** @brief Set the advance of glyph @p c, 0 to 65535. */
+void pdf_adv_set(tiku_pdf_t *doc, pdf_advs_t *t, long c, double w);
+/** @brief The pages of @p t given back, @p t left empty. */
+void pdf_unis_free(pdf_unis_t *t);
+
 /**
  * @brief A font as text extraction needs it: codes to text and widths.
  *
@@ -327,9 +431,9 @@ typedef struct {
     double    missing;              /**< width of a code without one     */
     double    matrix_x;             /**< unused: pdf_tfont_load() keeps the
                                        Type 3 FontMatrix scale itself    */
-    uint32_t *uni;                  /**< code -> Unicode, 0 for none     */
-    uint32_t *uni2;                 /**< a second character (a ligature) */
-    double   *width;                /**< glyph -> advance in text space, -1 */
+    pdf_unis_t uni;                 /**< code -> Unicode, 0 for none     */
+    pdf_unis_t uni2;                /**< a second character (a ligature) */
+    pdf_advs_t width;               /**< glyph -> advance in text space, -1 */
     long      codes;                /**< 256 or 65536 entries            */
     pdf_cmap_t *cmap;               /**< composite: codes to CIDs        */
     const uint32_t *cid_uni;        /**< CID -> Unicode, its collection's */
@@ -354,10 +458,10 @@ typedef struct {
  *         half an em).  @return the bytes it took; 0 at the end. */
 int pdf_tfont_next(const pdf_tfont_t *f, const unsigned char *s, size_t n,
                    pdf_shown_t *g);
-/** @brief A composite font's glyphs to characters, for a stand-in that
- *         draws them by character: 65536 of them, or NULL.
- *  @note The caller frees the table. */
-uint32_t *pdf_tfont_glyph_unicode(const pdf_tfont_t *f);
+/** @brief Composite font @p f's glyphs to characters, for a stand-in that
+ *         draws them by character, set into the empty @p t. */
+void pdf_tfont_glyph_unicode(tiku_pdf_t *doc, const pdf_tfont_t *f,
+                             pdf_unis_t *t);
 
 /** @brief Read @p font's mapping and widths; NULL when memory is short. */
 pdf_tfont_t *pdf_tfont_load(tiku_pdf_t *doc, pdf_obj_t *font);
@@ -528,11 +632,12 @@ typedef struct {
                                     /* composite; symbolic; ttf a stand-in;
                                        ttf freed with the font           */
     int            by_unicode;      /**< composite glyphs are characters  */
-    uint32_t      *own_uni;         /**< a stand-in's glyph to character  */
+    pdf_unis_t     own_uni;         /**< a stand-in's glyph to character  */
     char          *names[256];      /**< a simple font's code to glyph name */
     int            names_from_pdf;  /**< the PDF gave an Encoding         */
-    const uint32_t *uni;            /**< code to character, borrowed      */
-    const double  *width;           /**< code to advance, borrowed        */
+    const pdf_unis_t *uni;          /**< code to character, borrowed, or
+                                       own_uni                            */
+    const pdf_advs_t *width;        /**< code to advance, borrowed        */
     unsigned short *cid2gid;        /**< a CID font's map, NULL: identity */
     long           ncid2gid;
     double         upem;            /**< the program's units per em       */
@@ -551,15 +656,16 @@ void pdf_gfont_free(pdf_gfont_t *g);
  *        advances.
  * @return 1 when any were set into @p width, by code through @p uni.
  */
-int pdf_standin_widths(tiku_pdf_t *doc, pdf_obj_t *font, const uint32_t *uni,
-                       double *width);
+int pdf_standin_widths(tiku_pdf_t *doc, pdf_obj_t *font,
+                       const pdf_unis_t *uni, pdf_advs_t *width);
 /** @brief The same for a composite font whose glyphs go by character:
  *         the stand-in's advance for each of the first 65536. */
-int pdf_standin_char_widths(tiku_pdf_t *doc, pdf_obj_t *font, double *width);
+int pdf_standin_char_widths(tiku_pdf_t *doc, pdf_obj_t *font,
+                            pdf_advs_t *width);
 /**
  * @brief Coverage of glyph @p code drawn through @p m, which takes text
  *        space (one unit the em) to the device.
- * @return 1 with @p out, 0 for no ink.
+ * @return 1 with @p out, 0 for no ink, -1 when there was no memory for it.
  * @note The caller frees @p out with pdf_mask_free().
  */
 int pdf_gfont_mask(pdf_gfont_t *g, long code, const pdf_mat_t *m,
@@ -588,10 +694,24 @@ pdf_obj_t *pdf_annot_resources(tiku_pdf_t *doc);
  *         NeedAppearances. */
 int pdf_annot_redraw(tiku_pdf_t *doc, pdf_obj_t *a);
 
+/** @brief A glyph drawn once for its document: which, at what size and in
+ *         which quarter of a pixel, and its coverage from there. */
+struct pdf_memo {
+    const pdf_gfont_t *font;        /**< NULL for a slot not used         */
+    long               code;        /**< the glyph's code in its font     */
+    float              m[4];        /**< the matrix's scale and slant     */
+    int                q;           /**< quarter pixels right and down    */
+    int                ink;         /**< 0: it has none                   */
+    pdf_mask_t         cov;         /**< its coverage, from its pixel     */
+};
+/** @brief The drawn glyphs given back: before a font of theirs is, too. */
+void pdf_glyphs_free(tiku_pdf_t *doc);
+
 /* Fonts kept for the document: tiku_pdf_glyph.c                             */
 
 /** @brief A page is about to be read or drawn: of the fonts kept, those
- *         pages have left longest go, until 48 are left. */
+ *         pages have left longest go, until 48 are left, and those made
+ *         while memory was short. */
 void pdf_fonts_page(tiku_pdf_t *doc);
 /** @brief Font @p dict's text view, read once for the document; NULL
  *         when it is no font. */
@@ -606,32 +726,51 @@ void pdf_fonts_free(tiku_pdf_t *doc);
 /** @brief An image decoded to what drawing needs: colour per sample, an
  *        alpha per sample when it has one, or a stencil alone. */
 typedef struct {
-    int            w, h;
-    unsigned char *rgb;             /**< w*h*3; NULL for a stencil      */
-    unsigned char *alpha;           /**< w*h, or NULL when opaque       */
+    int            sw, sh;          /**< its samples as coded, across and down */
+    int            fx, fy;          /**< how many of them one held is the
+                                       mean of, each way                  */
+    int            w, h;            /**< its size in those               */
+    int            x0, y0, cw, ch;  /**< the part of it that is held      */
+    int            parts;           /**< bytes a colour: 3, or 1 for greys */
+    unsigned char *rgb;             /**< cw*ch*parts; NULL for a stencil  */
+    unsigned char *alpha;           /**< cw*ch, or NULL when opaque       */
     unsigned interpolate;           /**< requested continuous image sampling */
     int            stencil;         /**< an ImageMask: alpha is the shape */
 } pdf_img_t;
 
+/** @brief Where an image is drawn: the matrix that places the unit square,
+ *         and the device pixels to paint, from box[0], box[1] to box[2],
+ *         box[3], those not in. */
+typedef struct {
+    pdf_mat_t ctm;
+    int       box[4];
+} pdf_img_place_t;
+
+/** @brief Where the unit square of @p ctm falls on @p pix within @p clip,
+ *         which may be NULL.  @return 0 when no pixel is painted. */
+int pdf_image_place(const pdf_pix_t *pix, const pdf_mat_t *ctm,
+                    const pdf_mask_t *clip, pdf_img_place_t *out);
+
 /**
- * @brief Decode the image @p dict describes: an XObject stream, or with
- *        @p raw an inline image's bytes.
+ * @brief Decode what drawing at @p at needs of the image @p dict describes:
+ *        an XObject stream, or with @p raw an inline image's bytes.
  *
- * What cannot be decoded comes back as a grey box of the image's size; a
- * JPEG 2000 comes at the size it decodes to, which is smaller when it is
- * too big.  @return 0, or -1 when there is no image to draw.
+ * What cannot be decoded comes back as a grey box; a JPEG 2000 comes at the
+ * size it decodes to, which is smaller when it is too big.
+ * @return 0, or -1 when there is no image to draw, with doc->lacking set
+ *         when that is for want of memory.
  */
 int pdf_image_decode(tiku_pdf_t *doc, pdf_obj_t *dict,
                      const unsigned char *raw, long rawn, pdf_obj_t *res,
-                     pdf_img_t *out);
+                     const pdf_img_place_t *at, pdf_img_t *out);
 /** @brief Give a decoded image's samples back. */
 void pdf_image_free(pdf_img_t *img);
 /**
- * @brief Draw @p img over the unit square that @p ctm places, through
- *        @p clip at @p alpha; a stencil paints @p fill.
+ * @brief Draw @p img where it was decoded for, @p at, through @p clip at
+ *        @p alpha; a stencil paints @p fill.
  */
-void pdf_image_draw(pdf_pix_t *pix, const pdf_img_t *img,
-                    const pdf_mat_t *ctm, const pdf_mask_t *clip,
+void pdf_image_draw(tiku_pdf_t *doc, pdf_pix_t *pix, const pdf_img_t *img,
+                    const pdf_img_place_t *at, const pdf_mask_t *clip,
                     uint32_t fill, double alpha);
 
 /* Colour: tiku_pdf_color.c                                                  */
@@ -660,7 +799,7 @@ typedef struct pdf_cs {
 pdf_cs_t *pdf_cs_load(tiku_pdf_t *doc, pdf_obj_t *spec, pdf_obj_t *res);
 /** @brief The device space of @p n parts: CMYK for four, RGB for three,
  *         else Gray. */
-pdf_cs_t *pdf_cs_device(int n);
+pdf_cs_t *pdf_cs_device(tiku_pdf_t *doc, int n);
 /** @brief The space and those it is built on given back; @p cs may be
  *         NULL. */
 void pdf_cs_free(pdf_cs_t *cs);

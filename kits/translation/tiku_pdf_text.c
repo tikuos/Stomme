@@ -628,7 +628,7 @@ op(tx_t *t, const char *o, pdf_obj_t **ops, int n, pdf_obj_t *res, pdf_cur_t *c,
 static void
 run(tx_t *t, const unsigned char *data, long n, pdf_obj_t *res, int depth)
 {
-    pdf_cur_t c = {data, n, 0};
+    pdf_cur_t c = {data, n, 0, 0};
     pdf_obj_t *ops[OPERANDS];
     int nops = 0, qfloor = t->qfloor, mk = t->marked, hide = t->hide;
 

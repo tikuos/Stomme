@@ -35,6 +35,7 @@ typedef struct {
     long                 owr;
     long                 olimit;    /* growable: the most out may become */
     int                  growable;
+    int                  lacking;   /* memory to grow it ran out          */
     int                  bad;
 } state_t;
 
@@ -63,6 +64,7 @@ room(state_t *s, long need)
     }
     p = realloc(s->out, (size_t)cap);
     if (p == NULL) {
+        s->lacking = 1;
         return 0;
     }
     s->out = p;
@@ -464,16 +466,20 @@ tiku_inflate_alloc(const unsigned char *src, long slen, unsigned char **out,
         first = omax;
     }
     s.out = malloc((size_t)first);
+    if (s.out == NULL) {            /* a guess: a stream may need less */
+        first = slen + 64 < omax ? slen + 64 : omax;
+        s.out = malloc((size_t)first);
+    }
     if (s.out == NULL) {
-        return -1;
+        return -2;
     }
     s.omax = first;
     s.olimit = omax;
     s.growable = 1;
     (void)blocks(&s);
-    if (s.owr <= 0) {
+    if (s.owr <= 0 || s.lacking) {
         free(s.out);
-        return -1;
+        return s.lacking ? -2 : -1;
     }
     *out = s.out;
     return s.owr;

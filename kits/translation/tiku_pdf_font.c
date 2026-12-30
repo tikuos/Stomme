@@ -186,13 +186,74 @@ cmap_dst(const pdf_obj_t *s, uint32_t *first, uint32_t *second)
     *second = cp[1];
 }
 
+/** @brief Page @p k of @p t, made with nothing set when it is not there;
+ *         NULL when there is no memory for it. */
+static uint32_t *
+uni_page(tiku_pdf_t *doc, pdf_unis_t *t, long k)
+{
+    if (t->page[k] == NULL) {
+        t->page[k] = pdf_zeroed(doc, 256 * sizeof *t->page[k]);
+    }
+    return t->page[k];
+}
+
+/** @brief Set character @p c, 0 to 65535, of @p t to @p u. */
+static void
+uni_set(tiku_pdf_t *doc, pdf_unis_t *t, long c, uint32_t u)
+{
+    if ((u != 0 || t->page[c >> 8] != NULL) &&
+        uni_page(doc, t, c >> 8) != NULL) {
+        t->page[c >> 8][c & 255] = u;
+    }
+}
+
+void
+pdf_unis_free(pdf_unis_t *t)
+{
+    int k;
+
+    for (k = 0; k < 256; k++) {
+        free(t->page[k]);
+        t->page[k] = NULL;
+    }
+}
+
+void
+pdf_adv_set(tiku_pdf_t *doc, pdf_advs_t *t, long c, double w)
+{
+    double *p = t->page[c >> 8];
+    int i;
+
+    if (p == NULL) {
+        p = t->page[c >> 8] = pdf_room(doc, 256 * sizeof *p);
+        for (i = 0; p != NULL && i < 256; i++) {
+            p[i] = -1;
+        }
+    }
+    if (p != NULL) {
+        p[c & 255] = w;
+    }
+}
+
+/** @brief The pages of @p t given back, @p t left empty. */
+static void
+advs_free(pdf_advs_t *t)
+{
+    int k;
+
+    for (k = 0; k < 256; k++) {
+        free(t->page[k]);
+        t->page[k] = NULL;
+    }
+}
+
 /** @brief Set code @p c of @p f to @p cp, within the font's range. */
 static void
-set_uni(pdf_tfont_t *f, long c, uint32_t cp, uint32_t cp2)
+set_uni(tiku_pdf_t *doc, pdf_tfont_t *f, long c, uint32_t cp, uint32_t cp2)
 {
     if (c >= 0 && c < f->codes) {
-        f->uni[c] = cp;
-        f->uni2[c] = cp2;
+        uni_set(doc, &f->uni, c, cp);
+        uni_set(doc, &f->uni2, c, cp2);
     }
 }
 
@@ -207,7 +268,7 @@ tounicode(tiku_pdf_t *doc, pdf_tfont_t *f, pdf_obj_t *stream)
 {
     unsigned char *data = NULL;
     long n = 0, steps = 0;
-    pdf_cur_t c;
+    pdf_cur_t c = {0};
     pdf_obj_t *st[4] = {NULL, NULL, NULL, NULL};
     int mode = 0, sp = 0;
 
@@ -249,7 +310,7 @@ tounicode(tiku_pdf_t *doc, pdf_tfont_t *f, pdf_obj_t *stream)
             uint32_t a, b;
 
             cmap_dst(st[1], &a, &b);
-            set_uni(f, code, a, b);
+            set_uni(doc, f, code, a, b);
             steps++;
             pdf_free(st[0]);
             pdf_free(st[1]);
@@ -264,14 +325,15 @@ tounicode(tiku_pdf_t *doc, pdf_tfont_t *f, pdf_obj_t *stream)
                         uint32_t a, b;
 
                         cmap_dst(st[2]->u.a.item[k], &a, &b);
-                        set_uni(f, lo + k, a, b);
+                        set_uni(doc, f, lo + k, a, b);
                     }
                 } else {
                     uint32_t a, b;
 
                     cmap_dst(st[2], &a, &b);
                     for (k = 0; lo + k <= hi && steps++ < CMAP_STEPS; k++) {
-                        set_uni(f, lo + k, a ? a + (uint32_t)k : 0, b);
+                        set_uni(doc, f, lo + k, a ? a + (uint32_t)k : 0,
+                                b);
                     }
                 }
             }
@@ -284,6 +346,7 @@ tounicode(tiku_pdf_t *doc, pdf_tfont_t *f, pdf_obj_t *stream)
     while (sp > 0) {
         pdf_free(st[--sp]);
     }
+    doc->lacking |= c.lacking;
     free(data);
 }
 
@@ -300,7 +363,7 @@ simple_widths(tiku_pdf_t *doc, pdf_tfont_t *f, pdf_obj_t *font, double scale)
     if (w == NULL || w->kind != PDF_ARRAY) {
         f->missing = 0.5;           /* a standard face: its stand-in's */
         if (!f->type3) {
-            (void)pdf_standin_widths(doc, font, f->uni, f->width);
+            (void)pdf_standin_widths(doc, font, &f->uni, &f->width);
         }
         return;
     }
@@ -309,7 +372,8 @@ simple_widths(tiku_pdf_t *doc, pdf_tfont_t *f, pdf_obj_t *font, double scale)
 
         if (first + i >= 0 && first + i < 256 && o != NULL &&
             (o->kind == PDF_INT || o->kind == PDF_REAL)) {
-            f->width[first + i] = pdf_number(o, 0) * scale;
+            pdf_adv_set(doc, &f->width, first + i,
+                        pdf_number(o, 0) * scale);
         }
     }
 }
@@ -340,7 +404,8 @@ cid_widths(tiku_pdf_t *doc, pdf_tfont_t *f, pdf_obj_t *cidfont)
                 if (c + k >= 0 && c + k < f->codes) {
                     pdf_obj_t *wk = pdf_resolve(doc, b->u.a.item[k]);
 
-                    f->width[c + k] = pdf_number(wk, 1000) / 1000.0;
+                    pdf_adv_set(doc, &f->width, c + k,
+                                pdf_number(wk, 1000) / 1000.0);
                 }
             }
             i += 2;
@@ -353,7 +418,8 @@ cid_widths(tiku_pdf_t *doc, pdf_tfont_t *f, pdf_obj_t *cidfont)
         cw = pdf_resolve(doc, w->u.a.item[i + 2]);
         for (k = c; k <= last && k < f->codes && k - c < 65536; k++) {
             if (k >= 0) {
-                f->width[k] = pdf_number(cw, 1000) / 1000.0;
+                pdf_adv_set(doc, &f->width, k,
+                            pdf_number(cw, 1000) / 1000.0);
             }
         }
         i += 3;
@@ -478,7 +544,6 @@ composite(tiku_pdf_t *doc, pdf_tfont_t *f, pdf_obj_t *font)
                       kids->u.a.n > 0)
                      ? pdf_resolve(doc, kids->u.a.item[0]) : NULL;
     char coll[40];
-    long i;
 
     f->missing = 1.0;
     f->dw2_vy = 0.88;
@@ -497,11 +562,9 @@ composite(tiku_pdf_t *doc, pdf_tfont_t *f, pdf_obj_t *font)
         }
     }
     if (f->by_unicode) {
-        for (i = 0; i < f->codes; i++) {
-            f->width[i] = -1;       /* W's CIDs are not these glyphs */
-        }
+        advs_free(&f->width);       /* W's CIDs are not these glyphs */
         if (cid == NULL || !embedded(doc, cid)) {
-            (void)pdf_standin_char_widths(doc, font, f->width);
+            (void)pdf_standin_char_widths(doc, font, &f->width);
         }
     }
     tounicode(doc, f, pdf_get(doc, font, "ToUnicode"));
@@ -515,19 +578,19 @@ pdf_tfont_free(pdf_tfont_t *f)
     }
     pdf_cmap_free(f->cmap);
     free(f->w2);
-    free(f->uni);
-    free(f->uni2);
-    free(f->width);
+    pdf_unis_free(&f->uni);
+    pdf_unis_free(&f->uni2);
+    advs_free(&f->width);
     free(f);
 }
 
 pdf_tfont_t *
 pdf_tfont_load(tiku_pdf_t *doc, pdf_obj_t *font)
 {
-    pdf_tfont_t *f = calloc(1, sizeof *f);
+    pdf_tfont_t *f = pdf_zeroed(doc, sizeof *f);
     pdf_obj_t *sub = pdf_get(doc, font, "Subtype"), *enc;
     double scale = 1.0 / 1000.0;
-    long i;
+    uint32_t *uni;
 
     if (f == NULL) {
         return NULL;
@@ -535,16 +598,6 @@ pdf_tfont_load(tiku_pdf_t *doc, pdf_obj_t *font)
     f->two_byte = pdf_is_name(sub, "Type0");
     f->type3 = pdf_is_name(sub, "Type3");
     f->codes = f->two_byte ? 65536 : 256;
-    f->uni = calloc((size_t)f->codes, sizeof *f->uni);
-    f->uni2 = calloc((size_t)f->codes, sizeof *f->uni2);
-    f->width = malloc((size_t)f->codes * sizeof *f->width);
-    if (f->uni == NULL || f->uni2 == NULL || f->width == NULL) {
-        pdf_tfont_free(f);
-        return NULL;
-    }
-    for (i = 0; i < f->codes; i++) {
-        f->width[i] = -1;
-    }
     if (f->two_byte) {
         composite(doc, f, font);
         return f;
@@ -555,17 +608,22 @@ pdf_tfont_load(tiku_pdf_t *doc, pdf_obj_t *font)
         scale = (m != NULL && m->kind == PDF_ARRAY && m->u.a.n == 6)
                 ? pdf_number(pdf_resolve(doc, m->u.a.item[0]), 0.001) : 0.001;
     }
+    uni = uni_page(doc, &f->uni, 0);
+    if (uni == NULL) {
+        pdf_tfont_free(f);
+        return NULL;
+    }
     enc = pdf_get(doc, font, "Encoding");
     if (enc != NULL && enc->kind == PDF_NAME) {
-        base_encoding(f->uni, (const char *)enc->u.s.p);
+        base_encoding(uni, (const char *)enc->u.s.p);
     } else if (enc != NULL && enc->kind == PDF_DICT) {
         pdf_obj_t *base = pdf_get(doc, enc, "BaseEncoding");
 
-        base_encoding(f->uni, base != NULL && base->kind == PDF_NAME
-                              ? (const char *)base->u.s.p : NULL);
-        differences(doc, f->uni, pdf_get(doc, enc, "Differences"));
+        base_encoding(uni, base != NULL && base->kind == PDF_NAME
+                           ? (const char *)base->u.s.p : NULL);
+        differences(doc, uni, pdf_get(doc, enc, "Differences"));
     } else {
-        base_encoding(f->uni, NULL);
+        base_encoding(uni, NULL);
     }
     simple_widths(doc, f, font, scale);
     tounicode(doc, f, pdf_get(doc, font, "ToUnicode"));
@@ -609,11 +667,13 @@ simple_next(const pdf_tfont_t *f, const unsigned char *s, pdf_shown_t *g)
     g->len = 1;
     g->key = s[0];
     g->word = s[0] == 32;
-    g->w = f == NULL ? 0.5 : f->width[s[0]] >= 0 ? f->width[s[0]]
-                                                 : f->missing;
+    g->w = f == NULL ? 0.5 : pdf_adv(&f->width, s[0]);
+    if (g->w < 0) {
+        g->w = f->missing;
+    }
     if (f != NULL) {
-        g->uni = f->uni[s[0]];
-        g->uni2 = f->uni2[s[0]];
+        g->uni = pdf_uni(&f->uni, s[0]);
+        g->uni2 = pdf_uni(&f->uni2, s[0]);
     }
     return 1;
 }
@@ -649,10 +709,15 @@ pdf_tfont_next(const pdf_tfont_t *f, const unsigned char *s, size_t n,
     if (g->key >= f->codes) {
         g->key = 0;                 /* past the width table: .notdef */
     }
-    g->w = f->width[g->key] >= 0 ? f->width[g->key] : f->missing;
-    if (g->code < 65536 && f->uni[g->code] != 0) {
-        g->uni = f->uni[g->code];   /* ToUnicode says, first */
-        g->uni2 = f->uni2[g->code];
+    g->w = pdf_adv(&f->width, g->key);
+    if (g->w < 0) {
+        g->w = f->missing;
+    }
+    if (g->code < 65536) {
+        g->uni = pdf_uni(&f->uni, g->code);
+    }
+    if (g->uni != 0) {              /* ToUnicode says, first */
+        g->uni2 = pdf_uni(&f->uni2, g->code);
     } else if (u != 0) {
         g->uni = u;
     } else if (cid > 0 && f->cid_uni != NULL) {
@@ -664,32 +729,29 @@ pdf_tfont_next(const pdf_tfont_t *f, const unsigned char *s, size_t n,
     return g->len;
 }
 
-uint32_t *
-pdf_tfont_glyph_unicode(const pdf_tfont_t *f)
+void
+pdf_tfont_glyph_unicode(tiku_pdf_t *doc, const pdf_tfont_t *f, pdf_unis_t *t)
 {
-    uint32_t *t;
     long c;
 
-    if (f == NULL || !f->two_byte || f->by_unicode ||
-        (t = calloc(65536, sizeof *t)) == NULL) {
-        return NULL;
+    if (f == NULL || !f->two_byte || f->by_unicode) {
+        return;
     }
-    if (f->cid_uni != NULL) {
-        memcpy(t, f->cid_uni, 65536 * sizeof *t);
+    for (c = 0; f->cid_uni != NULL && c < 65536; c++) {
+        uni_set(doc, t, c, f->cid_uni[c]);
     }
     /* What the file says of its codes, through the CMap to their CIDs. */
     for (c = 0; c < 65536; c++) {
         int len = f->cmap != NULL ? pdf_cmap_len(f->cmap, (uint32_t)c) : 2;
         long cid = f->cmap != NULL ? pdf_cmap_cid(f->cmap, (uint32_t)c, len)
                                    : c;
-        uint32_t u = f->uni[c];
+        uint32_t u = pdf_uni(&f->uni, c);
 
         if (u == 0 && f->cmap != NULL) {
             u = pdf_cmap_unicode(f->cmap, (uint32_t)c, len);
         }
         if (u != 0 && cid > 0 && cid < 65536) {
-            t[cid] = u;
+            uni_set(doc, t, cid, u);
         }
     }
-    return t;
 }
