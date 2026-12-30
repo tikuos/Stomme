@@ -295,6 +295,67 @@ repair_test(void)
     free(b.p);
 }
 
+/** @brief A page of two content streams, the first decoding to nothing. */
+static void
+empty_stream_test(void)
+{
+    static const char words[] = "BT /F1 12 Tf 72 700 Td (After it) Tj ET";
+    pdfw_t b = {0};
+    tiku_pdf_err_t err;
+    tiku_pdf_t *doc;
+    char *text;
+
+    ws(&b, "%PDF-1.4\n");
+    obj(&b, 1, "<< /Type /Catalog /Pages 2 0 R >>");
+    obj(&b, 2, "<< /Type /Pages /Kids [3 0 R] /Count 1 "
+               "/MediaBox [0 0 300 800] >>");
+    obj(&b, 3, "<< /Type /Page /Parent 2 0 R /Contents [5 0 R 6 0 R] "
+               "/Resources << /Font << /F1 4 0 R >> >> >>");
+    obj(&b, 4, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+    stream(&b, 5, "/Filter /ASCIIHexDecode", ">", 1);
+    stream(&b, 6, "", words, (long)strlen(words));
+    xref(&b, 1, 0);
+    doc = open_bytes(&b, &err);
+    text = doc ? tiku_pdf_page_text(doc, 0) : NULL;
+    check(text != NULL && strcmp(text, "After it") == 0,
+          "a content stream that decodes to nothing is passed over");
+    free(text);
+    tiku_pdf_close(doc);
+    free(b.p);
+}
+
+/** @brief A ToUnicode map cut short in an entry: it is read as
+ *         far as it goes, and its operands are given back. */
+static void
+cut_map_test(void)
+{
+    static const char map[] = "1 beginbfrange\n<41> <42>\n";
+    static const char words[] = "BT /F1 20 Tf 10 10 Td (A) Tj ET";
+    pdfw_t b = {0};
+    tiku_pdf_err_t err;
+    tiku_pdf_t *doc;
+    char *text;
+
+    ws(&b, "%PDF-1.4\n");
+    obj(&b, 1, "<< /Type /Catalog /Pages 2 0 R >>");
+    obj(&b, 2, "<< /Type /Pages /Kids [3 0 R] /Count 1 "
+               "/MediaBox [0 0 100 100] >>");
+    obj(&b, 3, "<< /Type /Page /Parent 2 0 R /Contents 5 0 R "
+               "/Resources << /Font << /F1 4 0 R >> >> >>");
+    obj(&b, 4, "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman "
+               "/ToUnicode 6 0 R >>");
+    stream(&b, 5, "", words, (long)strlen(words));
+    stream(&b, 6, "", map, (long)strlen(map));
+    xref(&b, 1, 0);
+    doc = open_bytes(&b, &err);
+    text = doc != NULL ? tiku_pdf_page_text(doc, 0) : NULL;
+    check(text != NULL && strncmp(text, "A", 1) == 0,
+          "a ToUnicode map that ends in an entry is read as far as it goes");
+    free(text);
+    tiku_pdf_close(doc);
+    free(b.p);
+}
+
 static void
 packed_test(void)
 {
@@ -1697,6 +1758,8 @@ main(void)
     printf("PDFs built byte by byte\n");
     simple_test();
     repair_test();
+    empty_stream_test();
+    cut_map_test();
     packed_test();
     not_pdf_test();
     filter_test();

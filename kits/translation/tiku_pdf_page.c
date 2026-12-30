@@ -153,7 +153,9 @@ append(tiku_pdf_t *doc, pdf_obj_t *st, unsigned char **out, long *n)
         free(data);
         return -1;
     }
-    memcpy(p + *n, data, (size_t)len);
+    if (len > 0) {                  /* an empty stream has no bytes */
+        memcpy(p + *n, data, (size_t)len);
+    }
     p[*n + len] = '\n';
     p[*n + len + 1] = '\0';
     *out = p;

@@ -281,6 +281,9 @@ tounicode(tiku_pdf_t *doc, pdf_tfont_t *f, pdf_obj_t *stream)
             sp = 0;
         }
     }
+    while (sp > 0) {
+        pdf_free(st[--sp]);
+    }
     free(data);
 }
 
