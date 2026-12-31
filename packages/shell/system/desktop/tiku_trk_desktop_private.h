@@ -1519,8 +1519,26 @@ int desktop_step_theme(desktop_t *app);
 void desktop_save_theme(desktop_t *app);
 /** @brief Apply theme @p mode (0 light, 1 dark, 2 mono) immediately without modal alert. */
 void desktop_apply_theme_now(desktop_t *app, int mode);
-/** @brief Show widgets alone when @p enable is nonzero. Both views share the selected theme. */
+/**
+ * @brief Show widgets alone when @p enable is nonzero, else the Desktop:
+ *        the programs, and no widget unless desktop_widgets_on_desktop().
+ *        Both views share the selected theme.
+ */
 void desktop_set_widget_mode(desktop_t *app, int enable);
+/** @brief Whether the Desktop shows the widgets beside the programs: what
+ *         the product's tiku_trk_builtin_widgets_on_desktop() says, 1
+ *         without one. */
+int desktop_widgets_on_desktop(void);
+/** @brief Enter Widgets mode for a widget about to open, unless the Desktop
+ *         shows widgets.  Opens no default widgets. */
+void desktop_show_widgets(desktop_t *app);
+/**
+ * @brief Bring the windows in line with the mode, once in each turn before
+ *        its frame.  The Desktop hides a widget that has opened and gives
+ *        the focus back to the window that had it.  In Widgets mode a
+ *        program that opens or is raised brings the Desktop back.
+ */
+void desktop_mode_settle(desktop_t *app);
 /**
  * @brief Show screen @p screen of the widgets, from 0, in Widgets mode and
  *        hide the widgets of the others.  A widget opened since the last

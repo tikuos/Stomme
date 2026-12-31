@@ -1133,8 +1133,22 @@ desktop_arrange_default_widgets(desktop_t *app)
     }
 }
 
-/** @brief Show the widgets on @p screen, or all of them for -1.  In Widgets
- *         mode the widgets shown so far are on the screen that is left. */
+extern int tiku_trk_builtin_widgets_on_desktop(void) __attribute__((weak));
+
+int
+desktop_widgets_on_desktop(void)
+{
+    return (uintptr_t)tiku_trk_builtin_widgets_on_desktop == 0u ||
+           tiku_trk_builtin_widgets_on_desktop() != 0;
+}
+
+/* In place of a screen's number: every widget, or none. */
+#define WIDGETS_ALL  (-1)
+#define WIDGETS_NONE (-2)
+
+/** @brief Show the widgets on @p screen, WIDGETS_ALL or WIDGETS_NONE.  In
+ *         Widgets mode the widgets shown so far are on the screen that is
+ *         left. */
 static void
 widgets_show(desktop_t *app, int screen)
 {
@@ -1147,7 +1161,7 @@ widgets_show(desktop_t *app, int screen)
         if (app->widget_mode && !w->hidden) {
             w->widget_screen = app->widget_screen;
         }
-        w->hidden = screen >= 0 && w->widget_screen != screen;
+        w->hidden = screen != WIDGETS_ALL && w->widget_screen != screen;
         if (!w->hidden) {
             tiku_workspace_cache_forget(app->desk, w);
         }
@@ -1172,8 +1186,10 @@ desktop_show_widget_screen(desktop_t *app, int screen)
     desktop_damage_all(app);
 }
 
-void
-desktop_set_widget_mode(desktop_t *app, int enable)
+/** @brief Enter or leave Widgets mode.  Entering it with no widget open
+ *         opens the default ones when @p defaults is nonzero. */
+static void
+widget_mode_set(desktop_t *app, int enable, int defaults)
 {
     int i, n;
 
@@ -1222,14 +1238,16 @@ desktop_set_widget_mode(desktop_t *app, int enable)
             }
         }
         if (widget_count == 0) {
-            static const char *const defaults[] = { "clock", "weather", "stocks" };
+            app->widget_screen = 0;
+        }
+        if (widget_count == 0 && defaults) {
+            static const char *const ids[] = { "clock", "weather", "stocks" };
             int launched = 0;
 
-            app->widget_screen = 0;
             for (i = 0; i < 3; i++) {
                 char mod[48];
                 snprintf(mod, sizeof mod, "%s%s",
-                         TIKU_TRK_LAUNCH_BUILTIN, defaults[i]);
+                         TIKU_TRK_LAUNCH_BUILTIN, ids[i]);
                 if (desktop_launch_builtin_path(app, mod)) {
                     launched++;
                 }
@@ -1243,7 +1261,13 @@ desktop_set_widget_mode(desktop_t *app, int enable)
             tiku_workspace_deactivate(app->desk, fw);
         }
     } else {
-        widgets_show(app, -1);
+        tiku_window_t *fw = tiku_workspace_focused(app->desk);
+
+        widgets_show(app, desktop_widgets_on_desktop() ? WIDGETS_ALL
+                                                       : WIDGETS_NONE);
+        if (fw != NULL && fw->auto_hide_tab && fw->hidden) {
+            tiku_workspace_deactivate(app->desk, fw);
+        }
         app->widget_mode = 0;
         app->widget_enter_pressed = 0;
         app->widget_return_pressed = 0;
@@ -1266,6 +1290,85 @@ desktop_set_widget_mode(desktop_t *app, int enable)
         app->widget_hid_count = 0;
     }
     desktop_damage_all(app);
+}
+
+void
+desktop_set_widget_mode(desktop_t *app, int enable)
+{
+    widget_mode_set(app, enable, 1);
+}
+
+void
+desktop_show_widgets(desktop_t *app)
+{
+    if (!desktop_widgets_on_desktop()) {
+        widget_mode_set(app, 1, 0);
+    }
+}
+
+/** @brief Whether window @p w brings the Desktop back in Widgets mode: a
+ *         program's that opened there, or a hidden one given the focus.  An
+ *         announcement and the file panel show over the widgets, and a
+ *         session's window counts from its first frame on, which follows
+ *         the message that makes it a widget. */
+static int
+mode_wants_desktop(desktop_t *app, tiku_window_t *w)
+{
+    const tiku_remote_window_t *rw;
+
+    if (w == NULL || !w->open || w->auto_hide_tab || w->plain ||
+        w->minimized || w == tiku_trk_panel_window_handle(&app->file_panel) ||
+        (w->hidden && w != tiku_workspace_focused(app->desk))) {
+        return 0;
+    }
+    rw = tiku_remote_window_of(&app->remote, w);
+    return rw == NULL || tiku_remote_pixels(rw) != NULL;
+}
+
+void
+desktop_mode_settle(desktop_t *app)
+{
+    int n = tiku_workspace_count(app->desk);
+    int hide = !desktop_widgets_on_desktop();
+    tiku_window_t *before = app->input_focus;
+
+    for (int i = 0; i < n; i++) {
+        tiku_window_t *w = tiku_workspace_at(app->desk, i);
+
+        if (app->widget_mode) {
+            if (mode_wants_desktop(app, w)) {
+                w->hidden = 0;
+                widget_mode_set(app, 0, 0);
+                return;
+            }
+            continue;
+        }
+        if (w == NULL || !w->open || !w->auto_hide_tab || w->hidden == hide) {
+            continue;
+        }
+        w->hidden = hide;
+        tiku_workspace_cache_forget(app->desk, w);
+        desktop_damage_all(app);
+    }
+    if (app->widget_mode || !hide) {
+        return;
+    }
+    for (int i = 0; i < n; i++) {
+        tiku_window_t *w = tiku_workspace_at(app->desk, i);
+
+        if (w == NULL || !w->auto_hide_tab ||
+            w != tiku_workspace_focused(app->desk)) {
+            continue;
+        }
+        /* A widget that opens takes the focus: back to who had it. */
+        if (before != NULL && before != w && before->open &&
+            !before->hidden && !before->minimized) {
+            tiku_workspace_activate(app->desk, before);
+        } else {
+            tiku_workspace_deactivate(app->desk, w);
+        }
+        return;
+    }
 }
 
 void

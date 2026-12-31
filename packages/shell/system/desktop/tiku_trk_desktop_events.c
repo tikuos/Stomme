@@ -1005,6 +1005,7 @@ desktop_turn_end(desktop_t *app, const desktop_options_t *o, desktop_loop_t *lp)
     desktop_notice_pump(app, lp);
     int dirty_before_tick = app->dirty;
     desktop_builtins_turn(app);
+    desktop_mode_settle(app);
     int builtin_frame = !dirty_before_tick && app->dirty;
     desktop_keep_window_tabs_visible(app);
 #if TIKU_SHELL_TOUCH_KEYBOARD

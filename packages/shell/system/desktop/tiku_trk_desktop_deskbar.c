@@ -407,6 +407,14 @@ deskbar_pick_system(desktop_t *app, tiku_trk_db_pick_t *pick)
 
             break;
         }
+        /* A widget opens where widgets show. */
+        for (int i = 0; i < app->apps.count; i++) {
+            if (!strcmp(app->apps.app[i].module, pick->path) &&
+                !strcmp(app->apps.app[i].category, "widgets")) {
+                desktop_show_widgets(app);
+                break;
+            }
+        }
         /* A built-in application's row opens it in the desktop. */
         if (desktop_launch_builtin_path(app, pick->path)) {
             break;

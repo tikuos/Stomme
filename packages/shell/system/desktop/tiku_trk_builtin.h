@@ -180,5 +180,8 @@ int tiku_trk_builtin_arrange_widgets(void);
 /** @brief Optional product preference for alignment guides and snapping on drop.
  *  @return Nonzero to align nearby widgets. The shell defaults to enabled. */
 int tiku_trk_builtin_widget_snap_on_release(void);
+/** @brief Optional preference: 0 keeps the widgets off the Desktop, which
+ *         otherwise shows them behind the programs. */
+int tiku_trk_builtin_widgets_on_desktop(void);
 
 #endif /* TIKU_TRK_BUILTIN_H_ */

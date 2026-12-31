@@ -178,7 +178,7 @@ remote_reconcile(desktop_t *app)
                 rect.x += content.x;
                 rect.y += content.y;
                 tiku_workspace_cache_forget(app->desk, rw->window);
-                desktop_damage_rect(app, rect);
+                if (!rw->window->hidden) desktop_damage_rect(app, rect);
             }
             if (rw->window != NULL && rw->menus_fresh) {
                 tiku_window_publish_menus(rw->window, &rw->menus,

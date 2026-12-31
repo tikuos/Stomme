@@ -105,7 +105,9 @@ tiku_trk_builtin_damage(tiku_window_t *window, tiku_rect_t rect)
         return;
     }
     tiku_workspace_cache_forget(app->desk, window);
-    desktop_damage_rect(app, (tiku_rect_t){ x0, y0, x1 - x0, y1 - y0 });
+    if (!window->hidden) {
+        desktop_damage_rect(app, (tiku_rect_t){ x0, y0, x1 - x0, y1 - y0 });
+    }
 }
 
 void
@@ -676,7 +678,8 @@ tiku_trk_builtin_shell_widget_screen(uint32_t id, int screen)
         screen >= TIKU_WINDOW_MAX) {
         return 0;
     }
-    hidden = app->widget_mode && screen != app->widget_screen;
+    hidden = app->widget_mode ? screen != app->widget_screen
+                              : !desktop_widgets_on_desktop();
     w->widget_screen = screen;
     if (hidden != w->hidden) {
         w->hidden = hidden;
@@ -1388,8 +1391,9 @@ embed_svc_frame(void *ctx, uint32_t id, const uint32_t *px, int w, int h)
         if (first < h) {
             tiku_rect_t content = tiku_window_content(ew->window);
             tiku_workspace_cache_forget(slot->app->desk, ew->window);
-            desktop_damage_rect(slot->app, (tiku_rect_t){content.x, content.y + first,
-                                                        w, last - first + 1});
+            if (!ew->window->hidden)
+                desktop_damage_rect(slot->app, (tiku_rect_t){content.x, content.y + first,
+                                                            w, last - first + 1});
         }
         return 0;
     }

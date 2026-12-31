@@ -156,7 +156,8 @@ tray_sweep(desktop_t *app)
 /**
  * @brief Publish each window on the desk under its application's row, its
  *        title less the application's name; the row holding the focused
- *        window is the active one.
+ *        window is the active one.  A widget the Desktop does not show has
+ *        no row.
  * @note Called on every frame.
  */
 void
@@ -165,11 +166,12 @@ desktop_publish_teams(desktop_t *app)
     static team_list_t lists[TIKU_TRK_DB_TEAMS_MAX];
     tiku_window_t *focused = tiku_workspace_focused(app->desk);
     int n = 0, active = -1, count = tiku_workspace_count(app->desk);
+    int widgets = desktop_widgets_on_desktop();
 
     (void)team_slot(lists, &n, TRACKER_TEAM);   /* always there, first */
     for (int i = 0; i < count; i++) {
         tiku_window_t *w = tiku_workspace_at(app->desk, i);
-        int slot = w != NULL && w->open
+        int slot = w != NULL && w->open && (widgets || !w->auto_hide_tab)
                    ? team_slot(lists, &n, desktop_window_team(app, w)) : -1;
         tiku_trk_dbwin_t *d;
 

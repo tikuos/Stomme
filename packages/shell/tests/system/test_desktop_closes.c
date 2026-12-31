@@ -33,6 +33,14 @@ int tiku_trk_builtin_widget_snap_on_release(void)
     return snap_on_release;
 }
 
+static int on_desktop = 1;
+
+/** @brief Whether the Desktop shows widgets in the active test. */
+int tiku_trk_builtin_widgets_on_desktop(void)
+{
+    return on_desktop;
+}
+
 /** @brief One result line; a failure counts. */
 static void
 check(int ok, const char *what)
@@ -840,6 +848,203 @@ widget_screens_cycle(desktop_t *app)
     tiku_workspace_close(app->desk, program);
     desktop_offer_builtins(NULL);
     app->lens.used = saved_lens;
+}
+
+/** How many of the built-in applications of the test are offered. */
+static int g_offer_embed_builtin;
+static int modes_clock_starts;
+
+/** @brief Count a start of the Clock, one of the default widgets. */
+static int
+modes_clock_start(void)
+{
+    return ++modes_clock_starts;
+}
+
+/** @brief Open a window titled @p title, a widget when @p widget is set. */
+static tiku_window_t *
+modes_open(desktop_t *app, const char *title, int x, int widget)
+{
+    tiku_window_t *w = tiku_workspace_open(
+        app->desk, title, (tiku_rect_t){ x, 60, 180, 120 }, NULL, NULL, NULL);
+
+    if (w == NULL) {
+        printf("  [FAIL] no window for %s\n", title);
+        exit(1);
+    }
+    w->auto_hide_tab = widget;
+    return w;
+}
+
+/** @brief How many windows the desktop's row in the Deskbar lists. */
+static int
+modes_rows(desktop_t *app)
+{
+    desktop_publish_teams(app);
+    return tiku_trk_deskbar_team_windows(app->deskbar, app->team, NULL, NULL);
+}
+
+/** @brief Pick @p path from the Deskbar's applications. */
+static void
+modes_pick(desktop_t *app, const char *path)
+{
+    tiku_trk_db_pick_t pick;
+
+    memset(&pick, 0, sizeof pick);
+    pick.what = TIKU_TRK_DB_LAUNCH_APP;
+    snprintf(pick.path, sizeof pick.path, "%s", path);
+    (void)deskbar_pick_system(app, &pick);
+}
+
+/** @brief The Desktop shows the programs alone, Widgets mode the widgets. */
+static void
+widget_modes_apart(desktop_t *app)
+{
+    static uint32_t frame[1];
+    static tiku_trk_apps_t saved;
+    tiku_window_t *program, *late, *clock, *weather;
+    tiku_remote_window_t *rw = &app->remote.session[0].win[0];
+    int at, rows, windows;
+
+    printf("The Desktop without widgets\n");
+    saved = app->apps;
+    on_desktop = 0;
+    g_offer_embed_builtin = 2;
+    desktop_offer_builtins(app);
+    program = modes_open(app, "App", 40, 0);
+    app->input_focus = program;
+    rows = modes_rows(app);
+
+    /* A widget opens on the Desktop. */
+    clock = modes_open(app, "Clock", 300, 1);
+    weather = modes_open(app, "Weather", 500, 1);
+    desktop_mode_settle(app);
+    check(clock->hidden && weather->hidden && !program->hidden,
+          "the Desktop hides the widgets that open and no program");
+    check(tiku_workspace_focused(app->desk) == program,
+          "the program has the focus back");
+    check(modes_rows(app) == rows, "the Deskbar lists no widget");
+    check(tiku_trk_builtin_shell_widget_screen((uint32_t)weather->generation,
+                                               1) == 1 &&
+          weather->hidden && weather->widget_screen == 1,
+          "a widget given a screen stays hidden");
+    app->dirty = 0;
+    tiku_trk_builtin_damage(clock, clock->frame);
+    check(!app->dirty, "a hidden widget's redraw draws no frame");
+    clock->hidden = 0;
+    tiku_trk_builtin_damage(clock, clock->frame);
+    check(app->dirty, "and a shown one's does");
+    clock->hidden = 1;
+    app->input_focus = NULL;
+    tiku_workspace_activate(app->desk, clock);
+    desktop_mode_settle(app);
+    check(tiku_workspace_focused(app->desk) == NULL,
+          "a hidden widget given the focus loses it");
+
+    /* Widgets mode and back. */
+    desktop_set_widget_mode(app, 1);
+    desktop_mode_settle(app);
+    check(app->widget_mode && !clock->hidden && weather->hidden &&
+          program->hidden, "Widgets mode shows the widgets of its screen");
+    tiku_workspace_activate(app->desk, clock);
+    desktop_set_widget_mode(app, 0);
+    check(clock->hidden && weather->hidden && !program->hidden &&
+          tiku_workspace_focused(app->desk) == NULL,
+          "leaving it hides the widgets and the focus goes");
+    desktop_set_widget_mode(app, 1);
+    check(!clock->hidden && weather->hidden && weather->widget_screen == 1,
+          "each widget keeps its screen");
+
+    /* Programs in Widgets mode. */
+    tiku_workspace_activate(app->desk, program);
+    desktop_mode_settle(app);
+    check(!app->widget_mode && !program->hidden && clock->hidden &&
+          tiku_workspace_focused(app->desk) == program,
+          "a program raised in Widgets mode brings the Desktop back");
+    desktop_set_widget_mode(app, 1);
+    late = modes_open(app, "Late", 200, 0);
+    late->plain = 1;
+    desktop_mode_settle(app);
+    check(app->widget_mode && !late->hidden,
+          "an announcement shows over the widgets");
+    late->plain = 0;
+    app->file_panel.window = late;
+    desktop_mode_settle(app);
+    check(app->widget_mode, "and so does the file panel");
+    app->file_panel.window = NULL;
+    app->remote.session[0].used = 1;
+    rw->window = late;
+    desktop_mode_settle(app);
+    check(app->widget_mode, "a session's window waits for its first frame");
+    rw->frame = frame;
+    desktop_mode_settle(app);
+    check(!app->widget_mode && !late->hidden && !program->hidden &&
+          clock->hidden && tiku_workspace_focused(app->desk) == late,
+          "a program that opens in Widgets mode brings the Desktop back");
+    for (int hidden = 0; hidden <= 1; hidden++) {
+        late->hidden = hidden;
+        rw->opened = 1;
+        rw->damage = (tiku_rect_t){ 0, 0, 10, 10 };
+        app->dirty = 0;
+        remote_reconcile(app);
+        check(!app->dirty == hidden && rw->damage.w == 0,
+              hidden ? "a session's frame for a hidden window draws none"
+                     : "a session's frame for a shown window is drawn");
+    }
+    late->hidden = 0;
+    memset(rw, 0, sizeof *rw);
+    app->remote.session[0].used = 0;
+
+    /* The Deskbar's applications. */
+    at = tiku_trk_launch_add(&app->apps, "Gauge", "", "");
+    snprintf(app->apps.app[at].module, sizeof app->apps.app[at].module,
+             "builtin:gauge");
+    snprintf(app->apps.app[at].category, sizeof app->apps.app[at].category,
+             "tools");
+    modes_pick(app, "builtin:gauge");
+    check(!app->widget_mode, "a program picked in the Deskbar stays there");
+    snprintf(app->apps.app[at].category, sizeof app->apps.app[at].category,
+             "widgets");
+    on_desktop = 1;
+    modes_pick(app, "builtin:gauge");
+    check(!app->widget_mode, "as does a widget the Desktop shows");
+    on_desktop = 0;
+    tiku_workspace_close(app->desk, clock);
+    tiku_workspace_close(app->desk, weather);
+    windows = tiku_workspace_count(app->desk);
+    app->widget_screen = 1;
+    modes_pick(app, "builtin:gauge");
+    check(app->widget_mode && app->widget_screen == 0 &&
+          tiku_workspace_count(app->desk) == windows &&
+          modes_clock_starts == 0,
+          "another widget opens in Widgets mode, and no default ones do");
+    desktop_set_widget_mode(app, 0);
+    desktop_set_widget_mode(app, 1);
+    check(modes_clock_starts == 1,
+          "Widgets mode entered without a widget opens the default ones");
+    desktop_set_widget_mode(app, 0);
+    app->apps = saved;
+    g_offer_embed_builtin = 0;
+    tiku_trk_deskbar_remove_apps(app->deskbar, "builtin:clock");
+    tiku_trk_deskbar_remove_apps(app->deskbar, "builtin:embed-scroll");
+
+    /* The preference takes effect on the Desktop at once. */
+    clock = modes_open(app, "Clock", 300, 1);
+    desktop_mode_settle(app);
+    on_desktop = 1;
+    app->dirty = 0;
+    desktop_mode_settle(app);
+    check(!clock->hidden && app->dirty && modes_rows(app) == rows + 2,
+          "turned on, the Desktop shows and lists the widgets");
+    on_desktop = 0;
+    desktop_mode_settle(app);
+    check(clock->hidden, "and turned off it hides them");
+
+    on_desktop = 1;
+    tiku_workspace_close(app->desk, clock);
+    tiku_workspace_close(app->desk, late);
+    tiku_workspace_close(app->desk, program);
+    desktop_offer_builtins(NULL);
 }
 
 /** @brief Whether the surface's pixel at (@p x, @p y) is @p colour. */
@@ -1819,15 +2024,15 @@ static const tiku_app_descriptor_t test_embed_scroll_desc = {
     .event = test_embed_scroll_event
 };
 
-static int g_offer_embed_builtin;
-
 const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
 {
     static const tiku_trk_builtin_t list[] = {
         { .id = "embed-scroll", .name = "EmbedScroll",
-          .category = "applications", .descriptor = &test_embed_scroll_desc }
+          .category = "applications", .descriptor = &test_embed_scroll_desc },
+        { .id = "clock", .name = "Clock", .category = "widgets",
+          .start = modes_clock_start }
     };
-    *count = g_offer_embed_builtin ? 1 : 0;
+    *count = g_offer_embed_builtin;
     return g_offer_embed_builtin ? list : NULL;
 }
 
@@ -1911,6 +2116,26 @@ embed_redraw_bounded(desktop_t *app, tiku_window_t *w)
     check(g_embed_scroll.paints == 1, "the window paints again when it shows");
 }
 
+/** @brief A frame sent for a hidden window is kept and draws nothing. */
+static void
+embed_frame_hidden(desktop_t *app, tiku_window_t *w)
+{
+    static uint32_t px[8 * 8];
+    const tiku_app_services_t *svc = g_embed_scroll.svc;
+
+    (void)svc->frame(svc->ctx, g_embed_scroll.win_id, px, 8, 8);
+    for (int hidden = 0; hidden <= 1; hidden++) {
+        w->hidden = hidden;
+        px[9] ^= 0xffffffu;
+        app->dirty = 0;
+        check(svc->frame(svc->ctx, g_embed_scroll.win_id, px, 8, 8) == 0 &&
+              !app->dirty == hidden,
+              hidden ? "an application's frame for a hidden window draws none"
+                     : "an application's frame for a shown window is drawn");
+    }
+    w->hidden = 0;
+}
+
 /** @brief Embedded apps stay opaque with bounded content damage during drags and scrolls. */
 static void
 embed_scroll_damage_bounded(desktop_t *app)
@@ -1936,6 +2161,7 @@ embed_scroll_damage_bounded(desktop_t *app)
     check(w->opaque == 1, "embedded window is marked opaque");
 
     embed_redraw_bounded(app, w);
+    embed_frame_hidden(app, w);
 
     /* Press, drag-move, release, wheel, and key on focused embedded window must
      * not force full-screen tiku_trk_damage_all() / TIKU_CACHE_REFRESH. */
@@ -2846,6 +3072,7 @@ main(void)
     deskbar_autohide_tap(app);
     widget_mode_cycle(app);
     widget_screens_cycle(app);
+    widget_modes_apart(app);
     for (i = 0; i <= 2; i++) {
         widget_pills_light(app, i);
     }

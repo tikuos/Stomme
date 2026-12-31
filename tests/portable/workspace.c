@@ -147,6 +147,29 @@ static int widget_layers(tiku_surface_t *s)
     return 0;
 }
 
+/** @brief A window that is not on the screen leaves no picture as it closes. */
+static int hidden_close(tiku_surface_t *s)
+{
+    tiku_workspace_surfaces_t ops = { .capture = capture, .release = release };
+    tiku_workspace_t *ws = tiku_workspace_init(storage.bytes, sizeof storage.bytes, s, &ops);
+    tiku_rect_t frame = { 32, 24, 200, 160 };
+    tiku_window_t *shown, *hidden;
+    unsigned before = captured;
+
+    CHECK(ws);
+    tiku_workspace_set_now(ws, 1000);
+    shown = tiku_workspace_open(ws, "Shown", frame, paint, NULL, NULL);
+    hidden = tiku_workspace_open(ws, "Hidden", frame, paint, NULL, NULL);
+    CHECK(shown && hidden);
+    hidden->hidden = 1;
+    tiku_workspace_close(ws, hidden);
+    CHECK(captured == before);
+    tiku_workspace_close(ws, shown);
+    CHECK(captured == before + 1);
+    tiku_workspace_deinit(ws);
+    return 0;
+}
+
 /** @brief Exercise native window behavior without native heap entry points. */
 int main(void)
 {
@@ -341,6 +364,7 @@ int main(void)
     CHECK(tiku_workspace_animating(ws) && pixels[96 * 320 + 112] == blue);
     tiku_workspace_deinit(ws);
     CHECK(widget_layers(&s) == 0);
+    CHECK(hidden_close(&s) == 0);
     CHECK(focus_changes(&s, 0, 0) > 0 && focus_changes(&s, 1, 0) > 0);
     CHECK(focus_changes(&s, 1, 1) >= 0);
     ws=tiku_workspace_init(storage.bytes,sizeof storage.bytes,&s,NULL);

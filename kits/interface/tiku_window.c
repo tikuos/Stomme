@@ -370,8 +370,8 @@ window_reach(const tiku_window_t *window)
  *
  * Taken off the surface as it stands, which holds the frame last shown,
  * since the compositor is called between frames.  Nothing is kept with
- * the clock at 0, for a minimized window, or when all four ghost slots
- * are in use.
+ * the clock at 0, for a minimized or hidden window, or when all four ghost
+ * slots are in use.
  */
 static void
 ghost_take(tiku_workspace_t *ws, tiku_window_t *window, tiku_rect_t to,
@@ -380,7 +380,8 @@ ghost_take(tiku_workspace_t *ws, tiku_window_t *window, tiku_rect_t to,
     tiku_rect_t from = window_reach(window);
     int i;
 
-    if (ws->now == 0 || ws->surface == NULL || window->minimized || !ws->surfaces.capture) {
+    if (ws->now == 0 || ws->surface == NULL || window->minimized ||
+        window->hidden || !ws->surfaces.capture) {
         return;
     }
     for (i = 0; i < 4; i++) {
