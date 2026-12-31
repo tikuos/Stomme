@@ -66,6 +66,8 @@ void tiku_trk_builtin_pick_file(const char *start,
 typedef struct {
     uint32_t    id;
     tiku_rect_t frame;
+    tiku_rect_t home;      /**< where an expanded widget goes back to; the
+                            *   frame of any other window */
     uint8_t     focused;
     uint8_t     minimized;
     uint8_t     resizable;
@@ -146,6 +148,9 @@ int tiku_trk_builtin_shell_set_clipboard(const char *text, size_t len);
 int tiku_trk_builtin_shell_notify(const char *text);
 /** @brief Move and resize window @p id to @p frame. */
 int tiku_trk_builtin_shell_window_frame(uint32_t id, tiku_rect_t frame);
+/** @brief Set where expanded widget @p id goes back to, and leave it as it
+ *         is.  Returns 0 for a window that is not one. */
+int tiku_trk_builtin_shell_widget_home(uint32_t id, int x, int y);
 /** @brief Restore and activate window @p id. */
 int tiku_trk_builtin_shell_window_focus(uint32_t id);
 /** @brief Minimize (@p minimized != 0) or restore window @p id. */

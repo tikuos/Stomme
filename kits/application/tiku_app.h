@@ -81,6 +81,12 @@ typedef struct tiku_app_services {
      * For a window whose size follows something that can change, as the
      * About box refits to another face.  The host keeps the window's
      * top-left corner where it is, moving it only to keep it on screen.
+     *
+     * A NOTE window that asks for more than it has is put in the middle of
+     * the room for widgets, and goes back to its place when it asks for the
+     * size it had there.
+     * @return 0, or -1 when the size is refused: a NOTE window's, when the
+     *         room is smaller.
      * @note May be NULL: the window then keeps the size it opened at.
      */
     int (*resize)(void *ctx, uint32_t id, int w, int h);

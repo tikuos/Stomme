@@ -300,6 +300,8 @@ tiku_trk_builtin_shell_snapshot(tiku_trk_builtin_shell_snapshot_t *out)
         dst = &out->wins[out->win_count++];
         dst->id = (uint32_t)w->generation;
         dst->frame = w->frame;
+        dst->home = w->auto_hide_tab && !w->resizable && w->zoom_valid
+                        ? w->saved_zoom : w->frame;
         dst->focused = (uint8_t)(w == focused);
         dst->minimized = (uint8_t)(w->minimized != 0);
         dst->resizable = (uint8_t)(w->resizable != 0);
@@ -664,6 +666,19 @@ tiku_trk_builtin_shell_window_frame(uint32_t id, tiku_rect_t frame)
     }
     tiku_workspace_cache_forget(app->desk, w);
     desktop_damage_all(app);
+    return 1;
+}
+
+int
+tiku_trk_builtin_shell_widget_home(uint32_t id, int x, int y)
+{
+    tiku_window_t *w = builtin_find_window(builtin_desktop, id);
+
+    if (w == NULL || !w->auto_hide_tab || !w->zoom_valid) {
+        return 0;
+    }
+    w->saved_zoom.x = x;
+    w->saved_zoom.y = y;
     return 1;
 }
 
@@ -1492,10 +1507,66 @@ embed_svc_place(void *ctx, uint32_t id, int role)
     return 0;
 }
 
+/** @brief The room an expanded widget may take: the screen in Widgets mode,
+ *         or the Deskbar's work area, above the theme pill's row. */
+static tiku_rect_t
+embed_widget_room(const desktop_t *app)
+{
+    tiku_rect_t room = { 0, 0, app->surf->w, app->surf->h };
+    int bottom = desktop_theme_pill_rect(app).y - 4;
+
+    if (!app->widget_mode) {
+        room = tiku_trk_deskbar_work_area(app->deskbar, app->surf->w,
+                                          app->surf->h);
+    }
+    if (room.y + room.h > bottom) {
+        room.h = bottom - room.y;
+    }
+    return room;
+}
+
+/**
+ * @brief Give a widget's window the frame size @p w by @p h.
+ *
+ * More than it has puts it in the middle of the room for widgets, with its
+ * place kept in saved_zoom; the size it had there takes it back.
+ *
+ * @return 1 when done, 0 when the size is neither, -1 when the room is
+ *         smaller.
+ */
+static int
+embed_widget_expand(desktop_t *app, tiku_window_t *window, int w, int h)
+{
+    tiku_rect_t room;
+
+    if (window->zoom_valid && w == window->saved_zoom.w &&
+        h == window->saved_zoom.h) {
+        window->frame = window->saved_zoom;
+        window->zoom_valid = 0;
+        return 1;
+    }
+    if (w <= window->frame.w && h <= window->frame.h) {
+        return 0;
+    }
+    room = embed_widget_room(app);
+    if (w > room.w || h > room.h) {
+        return -1;
+    }
+    if (!window->zoom_valid) {
+        window->saved_zoom = window->frame;
+        window->zoom_valid = 1;
+    }
+    window->frame = (tiku_rect_t){ room.x + (room.w - w) / 2,
+                                   room.y + (room.h - h) / 2, w, h };
+    return 1;
+}
+
 /**
  * @brief Resize window @p id to content @p w by @p h; its corner stays
- *        put unless the window would run off the screen.
- * @return 0, or -1 for no such window or a bad size.
+ *        put unless the window would run off the screen, and a widget's is
+ *        placed by embed_widget_expand().
+ * @return 0, or -1 for no such window, a bad size, or a widget that has no
+ *         room for it.
  */
 static int
 embed_svc_resize(void *ctx, uint32_t id, int w, int h)
@@ -1506,6 +1577,20 @@ embed_svc_resize(void *ctx, uint32_t id, int w, int h)
 
     if (ew == NULL || w <= 0 || h <= 0) {
         return -1;
+    }
+    if (ew->window->auto_hide_tab) {
+        int done = embed_widget_expand(app, ew->window,
+                                       w + 2 * TIKU_WINDOW_BORDER,
+                                       h + tiku_window_tab_h() +
+                                           2 * TIKU_WINDOW_BORDER);
+
+        if (done != 0) {
+            if (done > 0) {
+                tiku_workspace_cache_forget(app->desk, ew->window);
+                desktop_damage_all(app);
+            }
+            return done > 0 ? 0 : -1;
+        }
     }
     ew->window->frame.w = w + 2 * TIKU_WINDOW_BORDER;
     ew->window->frame.h = h + tiku_window_tab_h() +

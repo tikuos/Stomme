@@ -2136,6 +2136,81 @@ embed_frame_hidden(desktop_t *app, tiku_window_t *w)
     w->hidden = 0;
 }
 
+/** @brief Return the shell snapshot's row of window @p w. */
+static tiku_trk_builtin_win_t
+embed_row(const tiku_window_t *w)
+{
+    static tiku_trk_builtin_shell_snapshot_t snap;
+    tiku_trk_builtin_win_t none;
+
+    memset(&none, 0, sizeof none);
+    (void)tiku_trk_builtin_shell_snapshot(&snap);
+    for (int i = 0; i < snap.win_count; i++) {
+        if (snap.wins[i].id == (uint32_t)w->generation) return snap.wins[i];
+    }
+    return none;
+}
+
+/** @brief A widget that asks for a larger window gets the middle of the room
+ *         for widgets, and its place back with its first size. */
+static void
+embed_widget_expands(desktop_t *app, tiku_window_t *w)
+{
+    const tiku_app_services_t *svc = g_embed_scroll.svc;
+    uint32_t id = g_embed_scroll.win_id, win = (uint32_t)w->generation;
+    int across = 2 * TIKU_WINDOW_BORDER;
+    int down = tiku_window_tab_h() + 2 * TIKU_WINDOW_BORDER;
+    int mode = app->widget_mode;
+    tiku_rect_t was = w->frame, moved = { 41, 52, was.w, was.h };
+    tiku_rect_t room = { 0, 0, app->surf->w,
+                         desktop_theme_pill_rect(app).y - 4 };
+    tiku_rect_t want = { was.x, was.y, 340 + across, 240 + down };
+
+    app->widget_mode = 1;
+    check(svc->resize(svc->ctx, id, 340, 240) == 0 &&
+          rect_is(w->frame, want) &&
+          tiku_trk_builtin_shell_widget_home(win, 1, 2) == 0,
+          "a window that is no widget keeps its corner in another size");
+    w->frame = was;
+    w->auto_hide_tab = 1;
+    check(svc->resize(svc->ctx, id, room.w - across, room.h - down + 1) < 0 &&
+          svc->resize(svc->ctx, id, room.w - across + 1, room.h - down) < 0 &&
+          rect_is(w->frame, was) && !w->zoom_valid,
+          "a widget is refused more than the room above the theme pill");
+    app->dirty = 0;
+    check(svc->resize(svc->ctx, id, room.w - across, room.h - down) == 0 &&
+          rect_is(w->frame, room) && app->dirty == 1,
+          "a widget expands to all of the room and the screen is redrawn");
+    check(embed_row(w).zoomed && rect_is(embed_row(w).home, was) &&
+          rect_is(embed_row(w).frame, room),
+          "the snapshot has the expanded widget's place as well");
+    check(tiku_trk_builtin_shell_widget_home(win, moved.x, moved.y) == 1 &&
+          rect_is(w->frame, room) && rect_is(embed_row(w).home, moved),
+          "its place can change while it is expanded");
+    app->dirty = 0;
+    check(svc->resize(svc->ctx, id, was.w - across, was.h - down) == 0 &&
+          rect_is(w->frame, moved) && app->dirty == 1 &&
+          !embed_row(w).zoomed && rect_is(embed_row(w).home, moved),
+          "with its first size the widget goes back to its place");
+    check(tiku_trk_builtin_shell_widget_home(win, 1, 2) == 0,
+          "a widget that is not expanded has no other place");
+
+    app->widget_mode = 0;
+    want = tiku_trk_deskbar_work_area(app->deskbar, app->surf->w,
+                                      app->surf->h);
+    if (want.y + want.h > room.h) want.h = room.h - want.y;
+    want = (tiku_rect_t){ want.x + (want.w - was.w - 100) / 2,
+                          want.y + (want.h - was.h - 60) / 2,
+                          was.w + 100, was.h + 60 };
+    check(svc->resize(svc->ctx, id, want.w - across, want.h - down) == 0 &&
+          rect_is(w->frame, want),
+          "on the Desktop it expands beside the Deskbar");
+    (void)svc->resize(svc->ctx, id, was.w - across, was.h - down);
+    w->auto_hide_tab = 0;
+    w->frame = was;
+    app->widget_mode = mode;
+}
+
 /** @brief Embedded apps stay opaque with bounded content damage during drags and scrolls. */
 static void
 embed_scroll_damage_bounded(desktop_t *app)
@@ -2162,6 +2237,7 @@ embed_scroll_damage_bounded(desktop_t *app)
 
     embed_redraw_bounded(app, w);
     embed_frame_hidden(app, w);
+    embed_widget_expands(app, w);
 
     /* Press, drag-move, release, wheel, and key on focused embedded window must
      * not force full-screen tiku_trk_damage_all() / TIKU_CACHE_REFRESH. */
