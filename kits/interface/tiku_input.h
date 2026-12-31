@@ -30,8 +30,12 @@ typedef enum {
     TIKU_EVENT_TICK,
     TIKU_EVENT_CLIPBOARD,
     TIKU_EVENT_TEXT_INPUT,
-    TIKU_EVENT_PREEDIT /**< version-2 uncommitted UTF-8 update or cancellation
-                        */
+    TIKU_EVENT_PREEDIT, /**< version-2 uncommitted UTF-8 update or cancellation
+                         */
+    /** Two fingers on a touch screen, beside the pointer events of the first:
+     *  x/y is their middle, dx their distance, dy the distance at which the
+     *  second landed, and button is 1, or 0 when one lifts. */
+    TIKU_EVENT_PINCH
 } tiku_event_type_t;
 
 /**

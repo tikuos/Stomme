@@ -1054,6 +1054,27 @@ windows_move(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
     return 0;
 }
 
+void
+desktop_pinch(desktop_t *app, const tiku_event_t *ev)
+{
+    struct embed_win *ew = app->embed_press;
+    tiku_window_t *w = ew != NULL ? ew->window : app->remote_press;
+    tiku_event_t rev = *ev;
+    tiku_rect_t rc;
+
+    if (w == NULL) {
+        return;
+    }
+    rc = tiku_window_content(w);
+    rev.x -= rc.x;
+    rev.y -= rc.y;
+    if (ew != NULL) {
+        (void)embed_deliver(ew, &rev);
+    } else if (tiku_remote_owner(&app->remote, w) != NULL) {
+        tiku_remote_event(&app->remote, w, &rev);
+    }
+}
+
 /**
  * @brief A release: a pressed box, the tracked window and the picked-up
  *        query icon each end what their press began; otherwise a tab or

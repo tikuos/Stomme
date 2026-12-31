@@ -1979,6 +1979,7 @@ typedef struct {
     int                        events;
     int                        paints; /**< paint calls since damage_clear() */
     tiku_rect_t                clip;   /**< the last paint call's clip */
+    tiku_event_t               last;
 } test_embed_scroll_t;
 
 static test_embed_scroll_t g_embed_scroll;
@@ -2011,7 +2012,8 @@ static void test_embed_scroll_stop(void *state)
 static int test_embed_scroll_event(void *state, const tiku_event_t *ev)
 {
     test_embed_scroll_t *st = state;
-    (void)ev;
+
+    st->last = *ev;
     st->events++;
     return 0;
 }
@@ -2212,6 +2214,42 @@ embed_widget_expands(desktop_t *app, tiku_window_t *w)
 }
 
 /** @brief Embedded apps stay opaque with bounded content damage during drags and scrolls. */
+/** @brief A pinch goes to the window that its first finger pressed, wherever
+ *         the fingers are, and to nobody when that finger pressed none. */
+static void
+embed_pinch(desktop_t *app, tiku_window_t *w)
+{
+    tiku_rect_t content = tiku_window_content(w), dmg;
+    tiku_event_t down = { .type = TIKU_EVENT_POINTER_DOWN, .button = 1,
+                          .x = content.x + 20, .y = content.y + 20 };
+    tiku_event_t up = { .type = TIKU_EVENT_POINTER_UP, .button = 1,
+                        .x = content.x + 20, .y = content.y + 20 };
+    tiku_event_t pinch = { .type = TIKU_EVENT_PINCH, .button = 1,
+                           .time_us = 1234, .x = content.x + 90,
+                           .y = content.y - 30, .dx = 210, .dy = 140 };
+    int events = g_embed_scroll.events;
+
+    printf("A pinch reaches the application that its first finger pressed\n");
+    desktop_pinch(app, &pinch);
+    check(g_embed_scroll.events == events, "a pinch without a press is dropped");
+    (void)windows_press(app, &down, &dmg);
+    events = g_embed_scroll.events;
+    desktop_pinch(app, &pinch);
+    check(g_embed_scroll.events == events + 1 &&
+              g_embed_scroll.last.type == TIKU_EVENT_PINCH,
+          "the pressed application gets the pinch");
+    check(g_embed_scroll.last.x == 90 && g_embed_scroll.last.y == -30,
+          "the pinch is in the window's coordinates");
+    check(g_embed_scroll.last.dx == 210 && g_embed_scroll.last.dy == 140 &&
+              g_embed_scroll.last.button == 1 &&
+              g_embed_scroll.last.time_us == 1234,
+          "the distances, the button and the time are unchanged");
+    (void)windows_release(app, &up, &dmg);
+    events = g_embed_scroll.events;
+    desktop_pinch(app, &pinch);
+    check(g_embed_scroll.events == events, "a pinch after the release is dropped");
+}
+
 static void
 embed_scroll_damage_bounded(desktop_t *app)
 {
@@ -2238,6 +2276,7 @@ embed_scroll_damage_bounded(desktop_t *app)
     embed_redraw_bounded(app, w);
     embed_frame_hidden(app, w);
     embed_widget_expands(app, w);
+    embed_pinch(app, w);
 
     /* Press, drag-move, release, wheel, and key on focused embedded window must
      * not force full-screen tiku_trk_damage_all() / TIKU_CACHE_REFRESH. */

@@ -1632,6 +1632,9 @@ void desktop_pointer_move(desktop_t *app, const tiku_event_t *ev,
                           desktop_loop_t *lp);
 void desktop_pointer_up(desktop_t *app, const tiku_event_t *ev,
                         desktop_loop_t *lp);
+/** @brief Hand a pinch to the application whose window its first finger
+ *         pressed; one that began elsewhere goes to nobody. */
+void desktop_pinch(desktop_t *app, const tiku_event_t *ev);
 /** @brief Idle time before a floating widget's top titlebar auto-hides. */
 #define DESKTOP_WIDGET_TAB_IDLE_US 3000000LL
 

@@ -288,6 +288,7 @@ tracker_run(int argc, char **argv)
             if (ev.type == TIKU_EVENT_POINTER_DOWN ||
                 ev.type == TIKU_EVENT_POINTER_MOVE ||
                 ev.type == TIKU_EVENT_POINTER_UP ||
+                ev.type == TIKU_EVENT_PINCH ||
                 ev.type == TIKU_EVENT_KEY_DOWN ||
                 ev.type == TIKU_EVENT_TEXT_INPUT) {
                 app.input_seen = tiku_trk_now();
@@ -297,7 +298,8 @@ tracker_run(int argc, char **argv)
             if (ev.type == TIKU_EVENT_KEY_DOWN ||
                 ev.type == TIKU_EVENT_TEXT_INPUT ||
                 ev.type == TIKU_EVENT_POINTER_DOWN ||
-                ev.type == TIKU_EVENT_POINTER_MOVE)
+                ev.type == TIKU_EVENT_POINTER_MOVE ||
+                ev.type == TIKU_EVENT_PINCH)
                 tiku_trk_loop_note_activity(app.loop);
             switch (ev.type) {
 #if TIKU_SHELL_REMOTE_SERVICES
@@ -365,6 +367,9 @@ tracker_run(int argc, char **argv)
                 break;
             case TIKU_EVENT_POINTER_UP:
                 desktop_pointer_up(&app, &ev, &lp);
+                break;
+            case TIKU_EVENT_PINCH:
+                desktop_pinch(&app, &ev);
                 break;
             case TIKU_EVENT_KEY_UP:
                 if (tiku_trk_switcher_window_shown(&app.switcher_window) &&
