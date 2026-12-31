@@ -1437,6 +1437,123 @@ tiku_ui_step_button(tiku_surface_t *s, tiku_rect_t r, int dir, unsigned state)
     tiku_ui_arrow(s, r, dir, enabled);
 }
 
+/*---------------------------------------------------------------------------*/
+/* Symbols, in eighths of a pixel: x to the right and y down from the top    */
+/* left corner of a square of SYMBOL_PX pixels.                              */
+/*---------------------------------------------------------------------------*/
+
+#define SYMBOL_PX 16
+#define SYMBOL_HALF_STROKE 6
+
+typedef struct { short x0, y0, x1, y1; } symbol_line_t;
+
+/* Each arrow is its shaft and the two sides of its head. */
+static const symbol_line_t symbol_expand[] = {
+    { 72, 56, 116, 12 }, { 76, 12, 116, 12 }, { 116, 12, 116, 52 },
+    { 56, 72, 12, 116 }, { 12, 76, 12, 116 }, { 12, 116, 52, 116 },
+};
+static const symbol_line_t symbol_shrink[] = {
+    { 118, 10, 76, 52 }, { 76, 12, 76, 52 }, { 76, 52, 116, 52 },
+    { 10, 118, 52, 76 }, { 12, 76, 52, 76 }, { 52, 76, 52, 116 },
+};
+
+/** @brief Whether (@p x, @p y) is within half a stroke of @p l. */
+static int
+symbol_on_line(const symbol_line_t *l, int x, int y)
+{
+    int dx = l->x1 - l->x0, dy = l->y1 - l->y0;
+    int px = x - l->x0, py = y - l->y0;
+    int along = px * dx + py * dy, whole = dx * dx + dy * dy, off;
+
+    if (along <= 0) {
+        return px * px + py * py <= SYMBOL_HALF_STROKE * SYMBOL_HALF_STROKE;
+    }
+    if (along >= whole) {
+        px = x - l->x1;
+        py = y - l->y1;
+        return px * px + py * py <= SYMBOL_HALF_STROKE * SYMBOL_HALF_STROKE;
+    }
+    off = px * dy - py * dx;
+    return off * off <= SYMBOL_HALF_STROKE * SYMBOL_HALF_STROKE * whole;
+}
+
+/** @brief Whether (@p x, @p y) is on the refresh symbol: a ring that is open
+ *         from 15 degrees after 12 o'clock to 3 o'clock, and the head at 15. */
+static int
+symbol_on_refresh(int x, int y)
+{
+    static const short head[3][2] = { { 81, 5 }, { 105, 35 }, { 69, 49 } };
+    int px = x - 64, py = y - 68, d2 = px * px + py * py, i;
+
+    if (d2 >= 36 * 36 && d2 <= 48 * 48 && !(26 * py + 97 * px > 0 && py < 0)) {
+        return 1;
+    }
+    for (i = 0; i < 3; i++) {
+        const short *a = head[i], *b = head[(i + 1) % 3];
+
+        if ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) < 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/** @brief Whether (@p x, @p y) is on @p symbol. */
+static int
+symbol_on(tiku_symbol_t symbol, int x, int y)
+{
+    const symbol_line_t *line =
+        symbol == TIKU_SYMBOL_EXPAND ? symbol_expand : symbol_shrink;
+    unsigned i;
+
+    if (symbol == TIKU_SYMBOL_REFRESH) {
+        return symbol_on_refresh(x, y);
+    }
+    for (i = 0; i < sizeof symbol_expand / sizeof symbol_expand[0]; i++) {
+        if (symbol_on_line(&line[i], x, y)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+void
+tiku_ui_symbol_button(tiku_surface_t *s, tiku_rect_t r, tiku_symbol_t symbol,
+                      unsigned state)
+{
+    tiku_rgb_t ink = (state & TIKU_S_DISABLED) ? disabled_ink() : TIKU_C_TEXT;
+    int left = r.x + (r.w - SYMBOL_PX) / 2, top = r.y + (r.h - SYMBOL_PX) / 2;
+    int sc, x, y, i;
+
+    if (s == NULL) {
+        return;
+    }
+    tiku_ui_button(s, r, "", state);
+    sc = s->scale > 1 ? s->scale : 1;
+    for (y = top; y < top + SYMBOL_PX; y++) {
+        for (x = left; x < left + SYMBOL_PX; x++) {
+            int on = 0;
+
+            if (!tiku_rect_contains(s->clip, x, y)) {
+                continue;
+            }
+            /* Each pixel is tested at 16 points. */
+            for (i = 0; i < 16; i++) {
+                on += symbol_on(symbol, (x - left) * 8 + i % 4 * 2 + 1,
+                                (y - top) * 8 + i / 4 * 2 + 1);
+            }
+            if (on > 0) {
+                tiku_rgb_t under = s->px[(long)y * sc *
+                                         tiku_surface_stride(s) +
+                                         (long)x * sc];
+
+                tiku_pixel(s, x, y,
+                           tiku_rgb_mix(under, ink, (unsigned)on * 255u / 16u));
+            }
+        }
+    }
+}
+
 unsigned
 tiku_ui_dialog_flags(const tiku_dialog_t *d, int id, int enabled)
 {

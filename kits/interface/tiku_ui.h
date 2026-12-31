@@ -379,6 +379,17 @@ void tiku_ui_tile(tiku_surface_t *s, tiku_rect_t r, const char *label,
 void tiku_ui_step_button(tiku_surface_t *s, tiku_rect_t r, int dir,
                          unsigned state);
 
+/** @brief Symbols of tiku_ui_symbol_button(), each 16 pixels square. */
+typedef enum {
+    TIKU_SYMBOL_REFRESH, /**< a circle that ends in an arrowhead */
+    TIKU_SYMBOL_EXPAND,  /**< two arrows to opposite corners */
+    TIKU_SYMBOL_SHRINK   /**< two arrows from the corners to the middle */
+} tiku_symbol_t;
+
+/** @brief Button with @p symbol centred on it in place of a label. */
+void tiku_ui_symbol_button(tiku_surface_t *s, tiku_rect_t r,
+                           tiku_symbol_t symbol, unsigned state);
+
 /** @brief Compute TIKU_S_* paint flags for control @p id in @p d. */
 unsigned tiku_ui_dialog_flags(const tiku_dialog_t *d, int id, int enabled);
 
