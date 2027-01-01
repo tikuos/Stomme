@@ -89,12 +89,26 @@ main(void)
           !tiku_trk_soundprefs_enabled(&prefs, TIKU_SOUND_WINDOW_CLOSE) &&
           !tiku_trk_soundprefs_enabled(&prefs, TIKU_SOUND_WINDOW_ACTIVATE),
           "the window ticks start off");
+    check(strcmp(tiku_trk_soundprefs_key(TIKU_SOUND_TIMER), "sound.timer") == 0 &&
+          tiku_trk_soundprefs_enabled(&prefs, TIKU_SOUND_TIMER),
+          "the timer starts on");
     check(tiku_trk_soundprefs_volume(&prefs) == 80, "the volume starts at 80");
     check(!tiku_trk_soundprefs_defaultable(&prefs),
           "and nothing is there to put back");
 
+    tiku_trk_soundprefs_apply(&prefs);
+    check(tiku_sound_enabled(TIKU_SOUND_BEEP) &&
+          tiku_sound_enabled(TIKU_SOUND_TIMER) &&
+          !tiku_sound_enabled(TIKU_SOUND_WINDOW_OPEN),
+          "the kit takes the switches");
+
     printf("a change\n");
     tiku_trk_soundprefs_set_enabled(&prefs, TIKU_SOUND_BEEP, 0);
+    tiku_trk_soundprefs_apply(&prefs);
+    check(!tiku_sound_enabled(TIKU_SOUND_BEEP) &&
+          !tiku_sound_enabled(TIKU_SOUND_TIMER) &&
+          tiku_sound_enabled(TIKU_SOUND_SHUTDOWN),
+          "with the beep off the timer is silent too");
     tiku_trk_soundprefs_set_enabled(&prefs, TIKU_SOUND_WINDOW_OPEN, 1);
     check(tiku_trk_soundprefs_step_volume(&prefs, 0) &&
           tiku_trk_soundprefs_volume(&prefs) == 70,

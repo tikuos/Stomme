@@ -1,0 +1,12 @@
+# A set time has passed: a rising pair of notes, three times.
+wave triangle
+attack 4
+release 70
+note 880 110 0.5
+note 1175 190 0.5
+rest 260
+note 880 110 0.5
+note 1175 190 0.5
+rest 260
+note 880 110 0.5
+note 1175 260 0.5

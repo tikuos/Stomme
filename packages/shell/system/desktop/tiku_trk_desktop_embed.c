@@ -642,6 +642,7 @@ tiku_trk_builtin_shell_notify(const char *text)
     }
     tiku_alert_open(alert_model(app), TIKU_ALERT_INFO, TIKU_TRK_ALERT_TAG_NONE,
                     text, "OK");
+    tiku_sound_play(TIKU_SOUND_BEEP);
     desktop_damage_all(app);
     return 1;
 }
@@ -1962,6 +1963,13 @@ desktop_app_open_path(desktop_t *app, const char *path)
     }
 }
 
+/** @brief Play the timer sound for the hosted application. */
+static void embed_svc_ring(void *ctx)
+{
+    (void)ctx;
+    tiku_sound_play(TIKU_SOUND_TIMER);
+}
+
 /** @brief Open @p path for the hosted application, as
  *         desktop_app_open_path() does. */
 static int embed_svc_open_path(void *ctx, const char *path)
@@ -2104,6 +2112,7 @@ embed_start_document(desktop_t *app, const tiku_app_descriptor_t *descriptor, co
 #endif
 
     slot->services.open_path = embed_svc_open_path;
+    slot->services.ring = embed_svc_ring;
 #if TIKU_SHELL_BOARD_SERVICES
 
         slot->services.board_reclaim = embed_svc_board_reclaim;

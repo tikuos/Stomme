@@ -237,5 +237,9 @@ tiku_trk_soundprefs_apply(tiku_trk_prefs_t *prefs)
         tiku_sound_set_enabled(i, tiku_trk_soundprefs_enabled(prefs, i));
         load(prefs, i, dir);
     }
+    /* The settings window has one tile for alerts and timers. */
+    if (!tiku_trk_soundprefs_enabled(prefs, TIKU_SOUND_BEEP)) {
+        tiku_sound_set_enabled(TIKU_SOUND_TIMER, 0);
+    }
     tiku_sound_set_volume(tiku_trk_soundprefs_volume(prefs));
 }

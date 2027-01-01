@@ -71,8 +71,8 @@ static const tiku_trk_pref_t table[] = {
      * Up from the root lands on the Desktop (AW-061, TS-062). */
     { "DesktopFilePanelRoot",    B, TIKU_TRK_PAGE_NONE,    1, 0, 0, "" },
     /* The moments that sound (tiku_trk_soundprefs.h): the chime, the
-     * beep and the closing sound default to on, the window sounds to
-     * off. */
+     * beep, the closing sound and the timer default to on, the window
+     * sounds to off.  The timer sounds only while the beep is on too. */
     { "sound.startup",           B, TIKU_TRK_PAGE_NONE,    1, 0, 0, "" },
     { "sound.beep",              B, TIKU_TRK_PAGE_NONE,    1, 0, 0, "" },
     { "sound.window-open",       B, TIKU_TRK_PAGE_NONE,    0, 0, 0, "" },
@@ -81,6 +81,7 @@ static const tiku_trk_pref_t table[] = {
     { "sound.window-zoom",       B, TIKU_TRK_PAGE_NONE,    0, 0, 0, "" },
     { "sound.window-activate",   B, TIKU_TRK_PAGE_NONE,    0, 0, 0, "" },
     { "sound.shutdown",          B, TIKU_TRK_PAGE_NONE,    1, 0, 0, "" },
+    { "sound.timer",             B, TIKU_TRK_PAGE_NONE,    1, 0, 0, "" },
     { "sound.volume",            I, TIKU_TRK_PAGE_NONE,   80, 0, 0, "" },
     /* A file from the sounds folder in place of the baked score; ""
      * is the baked one. */
@@ -91,7 +92,8 @@ static const tiku_trk_pref_t table[] = {
     { "sound.window-minimize.clip", T, TIKU_TRK_PAGE_NONE, 0, 0, 0, "" },
     { "sound.window-zoom.clip",  T, TIKU_TRK_PAGE_NONE,    0, 0, 0, "" },
     { "sound.window-activate.clip", T, TIKU_TRK_PAGE_NONE, 0, 0, 0, "" },
-    { "sound.shutdown.clip",     T, TIKU_TRK_PAGE_NONE,    0, 0, 0, "" }
+    { "sound.shutdown.clip",     T, TIKU_TRK_PAGE_NONE,    0, 0, 0, "" },
+    { "sound.timer.clip",        T, TIKU_TRK_PAGE_NONE,    0, 0, 0, "" }
 #if TIKU_SHELL_BOARD_SERVICES
 ,
     /* The device the Devices menu was current on, remembered by name and

@@ -2057,6 +2057,29 @@ damage_clear(desktop_t *app)
     g_embed_scroll.paints = 0;
 }
 
+/** @brief An alert from another program beeps, and a hosted application's
+ *         ring plays the timer sound. */
+static void
+embed_sounds(desktop_t *app)
+{
+    const tiku_app_services_t *svc = g_embed_scroll.svc;
+    unsigned beeps = tiku_sound_count(TIKU_SOUND_BEEP);
+    unsigned rings = tiku_sound_count(TIKU_SOUND_TIMER);
+
+    check(tiku_trk_builtin_shell_notify("") == 0 &&
+          tiku_sound_count(TIKU_SOUND_BEEP) == beeps, "an empty alert is silent");
+    check(tiku_trk_builtin_shell_notify("Tea is ready") == 1 &&
+          alert_model(app)->open && tiku_sound_count(TIKU_SOUND_BEEP) == beeps + 1u,
+          "an alert opens with one beep");
+    tiku_alert_reset(alert_model(app));
+    check(svc->ring != NULL, "the services offer ring()");
+    if (svc->ring == NULL) return;
+    svc->ring(svc->ctx);
+    check(tiku_sound_count(TIKU_SOUND_TIMER) == rings + 1u &&
+          tiku_sound_count(TIKU_SOUND_BEEP) == beeps + 1u,
+          "ring() plays the timer sound");
+}
+
 /** @brief A drawn window's redraw covers its content, and a part only itself. */
 static void
 embed_redraw_bounded(desktop_t *app, tiku_window_t *w)
@@ -2277,6 +2300,7 @@ embed_scroll_damage_bounded(desktop_t *app)
     embed_frame_hidden(app, w);
     embed_widget_expands(app, w);
     embed_pinch(app, w);
+    embed_sounds(app);
 
     /* Press, drag-move, release, wheel, and key on focused embedded window must
      * not force full-screen tiku_trk_damage_all() / TIKU_CACHE_REFRESH. */

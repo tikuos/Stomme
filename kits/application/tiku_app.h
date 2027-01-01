@@ -320,6 +320,12 @@ typedef struct tiku_app_services {
      * @note May be NULL: redraw() then covers the part.
      */
     void (*redraw_part)(void *ctx, uint32_t id, tiku_rect_t part);
+    /**
+     * @brief Call the person: a time they set has passed.  The desktop
+     *        plays its timer sound, unless Sounds preferences turn it off.
+     * @note May be NULL: a host in another process offers it to none.
+     */
+    void (*ring)(void *ctx);
 } tiku_app_services_t;
 
 /** @brief Which question pick() asks. */

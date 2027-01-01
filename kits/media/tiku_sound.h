@@ -30,6 +30,7 @@ typedef enum {
     TIKU_SOUND_WINDOW_ZOOM,
     TIKU_SOUND_WINDOW_ACTIVATE,
     TIKU_SOUND_SHUTDOWN,        /* the closing screen began */
+    TIKU_SOUND_TIMER,           /* a time the user set has passed */
     TIKU_SOUND_EVENTS
 } tiku_sound_event_t;
 

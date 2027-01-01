@@ -71,7 +71,7 @@ tiku_sound_opened(int ok)
 
 static const char *const NAMES[TIKU_SOUND_EVENTS] = {
     "startup", "beep", "window-open", "window-close", "window-minimize",
-    "window-zoom", "window-activate", "shutdown",
+    "window-zoom", "window-activate", "shutdown", "timer",
 };
 
 void
