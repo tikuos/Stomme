@@ -26,6 +26,7 @@
 #define SCORE_FILE_MAX 4096
 
 static int16_t *rendered[TIKU_SOUND_EVENTS];
+static unsigned char baked[TIKU_SOUND_EVENTS];  /* 1: from the baked score */
 
 /** @brief The baked score text for @p name, or NULL. */
 static const char *
@@ -41,9 +42,10 @@ score_text(const char *name)
     return NULL;
 }
 
-/** @brief Hand @p event the buffer @p pcm, freeing the one before. */
+/** @brief Hand @p event the buffer @p pcm, freeing the one before;
+ *         @p score says that it is the baked score. */
 static void
-take(tiku_sound_event_t event, int16_t *pcm, size_t frames)
+take(tiku_sound_event_t event, int16_t *pcm, size_t frames, int score)
 {
     if (tiku_sound_playing()) {
         /* The clip in flight may be the one being replaced. */
@@ -51,6 +53,7 @@ take(tiku_sound_event_t event, int16_t *pcm, size_t frames)
     }
     free(rendered[event]);
     rendered[event] = pcm;
+    baked[event] = (unsigned char)score;
     tiku_sound_set_clip(event, pcm, frames);
 }
 
@@ -64,10 +67,14 @@ tiku_sound_load_score(tiku_sound_event_t event)
     if (event < 0 || event >= TIKU_SOUND_EVENTS) {
         return 0;
     }
+    if (baked[event] && rendered[event] != NULL &&
+        tiku_sound_clip(event) == rendered[event]) {
+        return 1;
+    }
     text = score_text(tiku_sound_name(event));
     frames = (text != NULL) ? tiku_score_frames(text, TIKU_SOUND_RATE) : 0;
     if (frames == 0) {
-        take(event, NULL, 0);
+        take(event, NULL, 0, 0);
         return 0;
     }
     pcm = malloc(frames * sizeof *pcm);
@@ -75,7 +82,7 @@ tiku_sound_load_score(tiku_sound_event_t event)
         return 0;
     }
     frames = tiku_score_render(text, TIKU_SOUND_RATE, pcm, frames);
-    take(event, pcm, frames);
+    take(event, pcm, frames, 1);
     return 1;
 }
 
@@ -140,7 +147,7 @@ tiku_sound_load_file(tiku_sound_event_t event, const char *path)
         free(pcm);
         return 0;
     }
-    take(event, pcm, frames);
+    take(event, pcm, frames, 0);
     return 1;
 }
 

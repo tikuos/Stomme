@@ -4,18 +4,19 @@
  *
  * Authors: Ambuj Varshney <ambuj@kinstugi-os.org>
  *
- * tiku_sound.c - the event table, one clip in flight, a chunk per turn.
+ * tiku_sound.c - the event table, one clip in flight, written in chunks.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "tiku_sound.h"
 
+#include <stddef.h>
 #include <string.h>
 #include <stdio.h>
 #include <time.h>
 
-#define CHUNK_FRAMES   2205u        /* fifty milliseconds at 44.1 kHz */
-#define IDLE_CLOSE_S   2            /* an idle stream is let go after this */
+#define CHUNK_FRAMES   (TIKU_SOUND_RATE / 20u)      /* fifty milliseconds */
+#define IDLE_CLOSE_MS  2000         /* an idle stream is let go after this */
 
 typedef struct {
     const int16_t *pcm;
@@ -32,7 +33,7 @@ static struct {
     int      volume;                    /* 0..100 */
     const clip_t *playing;              /* the clip in flight, or NULL */
     size_t   at;                        /* frames of it already written */
-    time_t   last_write;                /* for the idle close */
+    int64_t  last_write_ms;             /* for the idle close */
     int16_t  chunk[CHUNK_FRAMES];
 } sound;
 
@@ -114,6 +115,14 @@ tiku_sound_set_volume(int volume)
     sound.volume = (volume < 0) ? 0 : (volume > 100) ? 100 : volume;
 }
 
+/** @brief Whether @p event is one of the window sounds. */
+static int
+of_a_window(ptrdiff_t event)
+{
+    return event >= TIKU_SOUND_WINDOW_OPEN &&
+           event <= TIKU_SOUND_WINDOW_ACTIVATE;
+}
+
 void
 tiku_sound_play(tiku_sound_event_t event)
 {
@@ -123,6 +132,10 @@ tiku_sound_play(tiku_sound_event_t event)
     sound.count[event]++;
     if (!sound.enabled[event] || sound.clip[event].pcm == NULL ||
         sound.backend == NULL || sound.volume == 0) {
+        return;
+    }
+    if (sound.playing != NULL && of_a_window(event) &&
+        !of_a_window(sound.playing - sound.clip)) {
         return;
     }
     sound.playing = &sound.clip[event];
@@ -162,38 +175,42 @@ ensure_open(void)
     return 1;
 }
 
-void
-tiku_sound_pump(void)
+/** @brief Milliseconds on a clock that setting the date does not move. */
+static int64_t
+clock_ms(void)
 {
-    size_t n;
-    int room, took;
-    size_t i;
+    struct timespec t;
 
-    if (sound.backend == NULL) {
-        return;
+    (void)clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+/** @brief Let the backend go; the next clip opens it again. */
+static void
+close_backend(void)
+{
+    if (sound.opened && sound.backend != NULL &&
+        sound.backend->close != NULL) {
+        sound.backend->close(sound.backend->ctx);
     }
-    if (sound.playing == NULL) {
-        if (sound.opened && sound.backend->close != NULL &&
-            time(NULL) - sound.last_write > IDLE_CLOSE_S) {
-            sound.backend->close(sound.backend->ctx);
-            sound.opened = 0;
-        }
-        return;
-    }
-    if (!ensure_open()) {
-        return;
-    }
-    room = (sound.backend->room != NULL)
-               ? sound.backend->room(sound.backend->ctx) : -1;
-    if (room == 0) {
-        return;                     /* the card is still busy with the last */
-    }
-    n = sound.playing->frames - sound.at;
+    sound.opened = 0;
+}
+
+/**
+ * @brief Write the next chunk of the clip in flight, at most @p room frames.
+ * @return the frames taken, or -1 once an error has closed the backend.
+ */
+static int
+write_chunk(size_t room)
+{
+    size_t n = sound.playing->frames - sound.at, i;
+    int took;
+
     if (n > CHUNK_FRAMES) {
         n = CHUNK_FRAMES;
     }
-    if (room > 0 && (size_t)room < n) {
-        n = (size_t)room;
+    if (n > room) {
+        n = room;
     }
     /* The volume is applied as each chunk is written; clips are kept at
      * full scale. */
@@ -202,14 +219,49 @@ tiku_sound_pump(void)
                                    sound.volume / 100);
     }
     took = sound.backend->write(sound.backend->ctx, sound.chunk, n);
-    sound.last_write = time(NULL);
+    sound.last_write_ms = clock_ms();
     if (took < 0) {
         sound.playing = NULL;
-        return;
+        close_backend();
+        return -1;
     }
     sound.at += (size_t)took;
     if (sound.at >= sound.playing->frames) {
         sound.playing = NULL;
+    }
+    return took;
+}
+
+void
+tiku_sound_pump(void)
+{
+    int room, took;
+
+    if (sound.backend == NULL) {
+        return;
+    }
+    if (sound.playing == NULL) {
+        if (sound.opened &&
+            clock_ms() - sound.last_write_ms > IDLE_CLOSE_MS) {
+            close_backend();
+        }
+        return;
+    }
+    if (!ensure_open()) {
+        return;
+    }
+    room = (sound.backend->room != NULL)
+               ? sound.backend->room(sound.backend->ctx) : -1;
+    if (room < 0) {
+        (void)write_chunk(CHUNK_FRAMES);
+        return;
+    }
+    while (room > 0 && sound.playing != NULL) {
+        took = write_chunk((size_t)room);
+        if (took <= 0) {
+            break;
+        }
+        room -= took;
     }
 }
 
@@ -233,6 +285,13 @@ tiku_sound_frames(tiku_sound_event_t event)
                ? sound.clip[event].frames : 0u;
 }
 
+const int16_t *
+tiku_sound_clip(tiku_sound_event_t event)
+{
+    return (event >= 0 && event < TIKU_SOUND_EVENTS)
+               ? sound.clip[event].pcm : NULL;
+}
+
 int
 tiku_sound_playing(void)
 {
@@ -254,9 +313,7 @@ tiku_sound_name(tiku_sound_event_t event)
 void
 tiku_sound_free(void)
 {
-    if (sound.opened && sound.backend != NULL && sound.backend->close != NULL) {
-        sound.backend->close(sound.backend->ctx);
-    }
+    close_backend();
     memset(&sound, 0, sizeof sound);
     sound.volume = 100;
     opening = 0;

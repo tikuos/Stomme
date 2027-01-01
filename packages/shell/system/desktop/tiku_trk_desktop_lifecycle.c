@@ -681,7 +681,6 @@ boot_deskbar(desktop_t *app, const desktop_options_t *o, desktop_loop_t *lp)
      * the boot-screen tests set it. */
     tiku_trk_splash_begin(&app->splash,
         app->host != NULL || getenv("TIKU_SPLASH") != NULL, tiku_trk_now());
-    tiku_sound_play(TIKU_SOUND_STARTUP);
     splash_stage(app, "storage");
     app->row_h = tiku_font_plain()->height + 5;
     app->lens.used = TIKU_SHELL_TOUCH;
@@ -986,9 +985,10 @@ boot_icons(desktop_t *app, const desktop_options_t *o, desktop_loop_t *lp)
         tiku_trk_sounds_window_init(&app->sounds_window, app->desk,
             prefs_model(app), path, DESK_W, DESK_H, &app->dirty,
             sound_choose, app);
-        /* The chime has played by now on the kit's own defaults; from
-         * here the settings file says which moments sound. */
+        /* The settings file says which moments sound, and how loud: the
+         * chime is raised after it is applied. */
         tiku_trk_soundprefs_apply(prefs_model(app));
+        tiku_sound_play(TIKU_SOUND_STARTUP);
 #if TIKU_SHELL_BOARD_SERVICES
 
         /* The device current last time: its name and port are restored,

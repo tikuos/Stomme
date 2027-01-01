@@ -3,7 +3,7 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * test_score.c - the score reader, and the eight sounds as written.
+ * test_score.c - the score reader, and the sounds as written.
  *
  * A score renders to the length its notes add up to, starts and ends at
  * silence because of the envelope, never exceeds the amplitude it asked
@@ -57,15 +57,27 @@ main(void)
 
     printf("the reader\n");
     n = tiku_score_frames(one, TIKU_SOUND_RATE);
-    check(n == 4410u, "a 100 ms note at 44.1 kHz is 4410 frames");
+    check(n == TIKU_SOUND_RATE / 10u, "a 100 ms note is a tenth of a second");
     n = tiku_score_render(one, TIKU_SOUND_RATE, buf, sizeof buf / sizeof buf[0]);
-    check(n == 4410u, "and renders to the same count");
+    check(n == TIKU_SOUND_RATE / 10u, "and renders to the same count");
     check(buf[0] == 0 && buf[n - 1] == 0,
           "the envelope starts and ends the note at silence");
     check(peak_of(buf, n) <= 16384 && peak_of(buf, n) > 15000,
           "the peak is the amplitude asked for and no more");
+    {   /* Crossings of zero: a note of 20 seconds keeps its pitch. */
+        size_t k, turns = 0;
+
+        n = tiku_score_render("wave sine\nattack 0\nrelease 0\n"
+                              "note 440 20000 0.5\n", TIKU_SOUND_RATE, buf,
+                              sizeof buf / sizeof buf[0]);
+        for (k = 1; k < n; k++) {
+            turns += buf[k - 1] < 0 && buf[k] >= 0;
+        }
+        check(n == 20u * TIKU_SOUND_RATE && turns >= 8799 && turns <= 8801,
+              "a 440 Hz note turns 440 times in every second");
+    }
     check(tiku_score_frames("wave sine\nnote 440 100 0.5\nrest 50\n",
-                            TIKU_SOUND_RATE) == 6615u,
+                            TIKU_SOUND_RATE) == TIKU_SOUND_RATE * 3u / 20u,
           "a rest counts toward the length");
     check(tiku_score_frames("wave saw\nnote 440 100 0.5\n", TIKU_SOUND_RATE) == 0u,
           "a waveform it does not know refuses the score");
@@ -77,7 +89,7 @@ main(void)
               == TIKU_SOUND_RATE * TIKU_SCORE_MAX_S,
           "a score longer than the bound is cut at it");
 
-    printf("the eight sounds\n");
+    printf("the baked sounds\n");
     tiku_sound_init(NULL);
     rendered = tiku_sound_load_scores();
     check(rendered == TIKU_SOUND_EVENTS, "every event has a score that renders");

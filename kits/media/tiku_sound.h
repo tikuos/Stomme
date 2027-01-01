@@ -9,7 +9,7 @@
  * A table of named events -- the startup chime, the beep, a window
  * opening -- each with a clip, an on/off and one shared volume.  A shell
  * raises an event, and tiku_sound_pump() hands the clip's PCM to a backend
- * a chunk per turn.  With no backend every event is silent and still
+ * in chunks.  With no backend every event is silent and still
  * counted (tiku_sound_count()).
  *
  * SPDX-License-Identifier: Apache-2.0
@@ -33,16 +33,21 @@ typedef enum {
     TIKU_SOUND_EVENTS
 } tiku_sound_event_t;
 
-/** @brief The rate every clip is rendered at and every backend opened at. */
+/** @brief The rate every clip is rendered at and every backend opened at;
+ *         a build may set a lower one, which takes less memory. */
+#ifndef TIKU_SOUND_RATE
 #define TIKU_SOUND_RATE 44100u
+#endif
 
 /**
  * @brief Where the PCM goes: mono, signed 16-bit, at TIKU_SOUND_RATE.
  *
  * open() is called when a clip first needs writing, and close() once
- * nothing has been written for two seconds.  room() says how many frames
- * write() would take without blocking, or -1 when the backend cannot
- * tell; the kit writes chunks of at most fifty milliseconds either way.
+ * nothing has been written for two seconds, or when write() fails: the
+ * next clip opens it again.  room() says how many frames write() would take
+ * without blocking, or -1 when the backend cannot tell.  The kit writes
+ * chunks of at most fifty milliseconds: in one turn as many as the room
+ * takes, or one when there is no telling.
  */
 typedef struct tiku_sound_backend {
     const char *name;
@@ -66,7 +71,8 @@ void tiku_sound_init(const tiku_sound_backend_t *backend);
 void tiku_sound_set_clip(tiku_sound_event_t event, const int16_t *pcm,
                          size_t frames);
 
-/** @brief Whether @p event makes a sound at all. */
+/** @brief Whether @p event makes a sound at all; a clip in flight plays
+ *         on. */
 void tiku_sound_set_enabled(tiku_sound_event_t event, int on);
 
 /** @brief One volume for every event, 0 to 100, linear in amplitude. */
@@ -76,15 +82,17 @@ void tiku_sound_set_volume(int volume);
  * @brief Raise @p event.
  *
  * Counted whether or not it sounds.  When it sounds, its clip replaces
- * whatever was playing; a shell that beeps twice hears the second.
+ * the one in flight; a shell that beeps twice hears the second.  A window
+ * sound replaces only another window sound, and is dropped otherwise.
  */
 void tiku_sound_play(tiku_sound_event_t event);
 
 /**
- * @brief Hand the backend the next chunk, from the shell's turn.
+ * @brief Hand the backend what it has room for, from the shell's turn.
  *
- * Blocks no longer than the backend's write of one chunk, at most fifty
- * milliseconds of audio.  Closes an idle backend.
+ * With a backend that cannot tell its room this blocks no longer than the
+ * write of one chunk, at most fifty milliseconds of audio.  Closes an idle
+ * backend.
  */
 void tiku_sound_pump(void);
 
@@ -134,8 +142,9 @@ int tiku_sound_load_scores(void);
 /** @brief The score text baked for @p event, or NULL. */
 const char *tiku_sound_score(tiku_sound_event_t event);
 
-/** @brief Give @p event its baked score again.  @return 1 when it has
- *         one; without one the event's clip is cleared. */
+/** @brief Give @p event its baked score again; an event that has it keeps
+ *         its clip, in flight or not.  @return 1 when there is one; without
+ *         one the event's clip is cleared. */
 int tiku_sound_load_score(tiku_sound_event_t event);
 
 /**
@@ -147,6 +156,9 @@ int tiku_sound_load_file(tiku_sound_event_t event, const char *path);
 
 /** @brief How many frames @p event's clip has, 0 for none. */
 size_t tiku_sound_frames(tiku_sound_event_t event);
+
+/** @brief The samples of @p event's clip, borrowed, or NULL. */
+const int16_t *tiku_sound_clip(tiku_sound_event_t event);
 
 /**
  * @brief Whatever plays sound on the host this was built for.

@@ -172,6 +172,7 @@ ifeq ($(UNAME_S),Linux)
 test_remote_snapshot_FLAGS := -Wl,--wrap=realloc
 test_pdf_pictures_FLAGS := -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc
 test_print_rpc_FLAGS := -Wl,--wrap=tiku_remote_session_tell
+test_sound_FLAGS := -Wl,--wrap=clock_gettime
 endif
 .PHONY: tests test displayless check-link test-tools
 tests: $(TEST_BINS)

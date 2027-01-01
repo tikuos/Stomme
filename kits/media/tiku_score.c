@@ -19,21 +19,21 @@ enum { WAVE_SINE, WAVE_TRIANGLE, WAVE_SQUARE };
 
 typedef struct {
     int    wave;
-    double attack_s, release_s;
+    float attack_s, release_s;
 } voice_t;
 
 /** @brief One waveform's value at @p phase in [0, 1), in [-1, 1]. */
-static double
-sample(int wave, double phase)
+static float
+sample(int wave, float phase)
 {
     switch (wave) {
     case WAVE_TRIANGLE:
-        return (phase < 0.5) ? 4.0 * phase - 1.0 : 3.0 - 4.0 * phase;
+        return (phase < 0.5f) ? 4.0f * phase - 1.0f : 3.0f - 4.0f * phase;
     case WAVE_SQUARE:
         /* Softened: a hard edge at 44.1 kHz aliases into a buzz. */
-        return (phase < 0.5) ? 0.8 : -0.8;
+        return (phase < 0.5f) ? 0.8f : -0.8f;
     default:
-        return sin(2.0 * 3.14159265358979 * phase);
+        return sinf(2.0f * 3.14159265f * phase);
     }
 }
 
@@ -46,7 +46,7 @@ sample(int wave, double phase)
 static size_t
 walk(const char *text, unsigned rate, int16_t *out, size_t max)
 {
-    voice_t v = { WAVE_SINE, 0.005, 0.030 };
+    voice_t v = { WAVE_SINE, 0.005f, 0.030f };
     size_t at = 0;
     size_t limit = (size_t)rate * TIKU_SCORE_MAX_S;
     const char *p = text;
@@ -89,9 +89,9 @@ walk(const char *text, unsigned rate, int16_t *out, size_t max)
                 return 0;
             }
         } else if (strcmp(word, "attack") == 0 && n >= 2) {
-            v.attack_s = a / 1000.0;
+            v.attack_s = (float)(a / 1000.0);
         } else if (strcmp(word, "release") == 0 && n >= 2) {
-            v.release_s = a / 1000.0;
+            v.release_s = (float)(a / 1000.0);
         } else if (strcmp(word, "rest") == 0 && n >= 2) {
             size_t frames = (size_t)(a / 1000.0 * rate);
             size_t i;
@@ -103,27 +103,27 @@ walk(const char *text, unsigned rate, int16_t *out, size_t max)
         } else if (strcmp(word, "note") == 0 && n >= 4) {
             size_t frames = (size_t)(b / 1000.0 * rate);
             size_t i;
-            double attack = v.attack_s * rate, release = v.release_s * rate;
+            /* The phase is a whole turn of 32 bits, which wraps by itself. */
+            uint32_t phase = 0;
+            uint32_t step = (uint32_t)(uint64_t)(fmax(a, 0.0) / rate *
+                                                 4294967296.0);
+            float attack = v.attack_s * (float)rate;
+            float release = v.release_s * (float)rate;
+            float top = 32767.0f * (float)fmin(fmax(c, 0.0), 1.0);
 
-            if (c < 0.0) { c = 0.0; }
-            if (c > 1.0) { c = 1.0; }
             notes++;
             for (i = 0; i < frames && out != NULL && at + i < max; i++) {
-                double env = 1.0;
-                double phase = fmod(a * (double)i / rate, 1.0);
+                float left = (float)(frames - 1 - i), env = 1.0f;
 
-                if (attack > 0 && (double)i < attack) {
-                    env = (double)i / attack;
+                if (attack > 0 && (float)i < attack) {
+                    env = (float)i / attack;
                 }
-                if (release > 0 && (double)(frames - 1 - i) < release) {
-                    env = (double)(frames - 1 - i) / release;
-                    if (attack > 0 && (double)i < attack &&
-                        (double)i / attack < env) {
-                        env = (double)i / attack;
-                    }
+                if (release > 0 && left < release && left / release < env) {
+                    env = left / release;
                 }
-                out[at + i] = (int16_t)(32767.0 * c * env *
-                                        sample(v.wave, phase));
+                out[at + i] = (int16_t)(top * env *
+                    sample(v.wave, (float)(phase >> 8) / 16777216.0f));
+                phase += step;
             }
             at += frames;
         } else {

@@ -23,7 +23,7 @@
 #include <string.h>
 
 #define BUFFERS       3             /* one with the card, one going, one free */
-#define CHUNK_FRAMES  2205          /* fifty milliseconds at 44.1 kHz */
+#define CHUNK_FRAMES  ((int)(TIKU_SOUND_RATE / 20u))   /* fifty milliseconds */
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 

@@ -21,7 +21,7 @@
 #define PA_SAMPLE_S16LE    3            /* pa_sample_format_t */
 #define PA_STREAM_PLAYBACK 1            /* pa_stream_direction_t */
 #define LATENCY_FULL_US    200000u      /* past this, room() answers 0    */
-#define CHUNK_FRAMES       2205         /* fifty milliseconds */
+#define CHUNK_FRAMES       ((int)(TIKU_SOUND_RATE / 20u))   /* fifty milliseconds */
 
 typedef struct {
     int      format;
