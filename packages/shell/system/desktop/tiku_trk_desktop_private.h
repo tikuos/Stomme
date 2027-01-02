@@ -964,6 +964,10 @@ typedef struct desktop {
                                          *   between events */
     tiku_trk_responder_t  info_hover_responder; /**< the field pop-up */
     tiku_trk_responder_t  spring_responder; /**< the spring navigator */
+    tiku_trk_responder_t  tray_panel_responder; /**< a tray icon's panel */
+    tiku_window_t        *tray_panel;   /**< that panel's window, or NULL:
+                                         *   desktop_tray_panel() checks it */
+    uint64_t              tray_panel_gen; /**< and its generation */
     tiku_trk_responder_t  popup_responder; /**< the popup menus */
     tiku_trk_responder_t  status_responder; /**< the alert and the
                                              *   progress window */
@@ -1825,6 +1829,10 @@ void desktop_publish_teams(desktop_t *app);
 void desktop_tray(desktop_t *app, int session, const tiku_msg_t *msg);
 void desktop_tray_hit(desktop_t *app, uint64_t owner, const char *id);
 void desktop_builtin_tray_hit(desktop_t *app, const char *id);
+/** @brief The window open as a tray icon's panel, or NULL. */
+tiku_window_t *desktop_tray_panel(const desktop_t *app);
+/** @brief Add the panel's surface to the desktop's. */
+void desktop_tray_panel_attach(desktop_t *app);
 #if TIKU_SHELL_BOARD_SERVICES
 
 

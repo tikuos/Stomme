@@ -901,6 +901,147 @@ modes_rows(desktop_t *app)
     return tiku_trk_deskbar_team_windows(app->deskbar, app->team, NULL, NULL);
 }
 
+/** @brief Send @p ev through the surfaces; whether one took it. */
+static int
+panel_event(desktop_t *app, int type, int x, int y, int key)
+{
+    tiku_event_t ev = { .type = type, .button = 1, .x = x, .y = y,
+                        .key = key };
+    tiku_rect_t damage;
+
+    return tiku_trk_responders_deliver(&app->responders, &ev, &damage);
+}
+
+/** @brief Open a window of @p w by @p h content as the panel of icon "test". */
+static tiku_window_t *
+panel_open(desktop_t *app, int w, int h)
+{
+    tiku_window_t *panel = tiku_workspace_open(app->desk, "Panel",
+        (tiku_rect_t){ 5, 5, w + 2 * TIKU_WINDOW_BORDER,
+                       h + tiku_window_tab_h() + 2 * TIKU_WINDOW_BORDER },
+        NULL, NULL, NULL);
+
+    if (panel == NULL ||
+        !tiku_trk_builtin_shell_tray_panel(panel, "test")) {
+        printf("  [FAIL] no panel\n");
+        exit(1);
+    }
+    return panel;
+}
+
+/** @brief A tray icon's panel: its place, its row and what closes it. */
+static void
+tray_panel(desktop_t *app)
+{
+    static const tiku_trk_db_dock_t docks[] = {
+        TIKU_TRK_DB_RIGHT_EXPANDED, TIKU_TRK_DB_LEFT_EXPANDED,
+        TIKU_TRK_DB_RIGHT_MINI, TIKU_TRK_DB_LEFT_MINI, TIKU_TRK_DB_TOP,
+        TIKU_TRK_DB_BOTTOM
+    };
+    tiku_trk_db_dock_t dock = tiku_trk_deskbar_dock(app->deskbar);
+    tiku_window_t *program, *panel, *other;
+    tiku_rect_t at;
+    int rows;
+
+    printf("The panel of a tray icon\n");
+    desktop_offer_builtins(app);
+    desktop_responders_attach(app);
+    program = modes_open(app, "App", 40, 0);
+    other = modes_open(app, "Other", 300, 0);
+    rows = modes_rows(app);
+    at = other->frame;
+    check(!tiku_trk_builtin_shell_tray_panel(other, "test") && !other->plain &&
+          memcmp(&at, &other->frame, sizeof at) == 0,
+          "without the icon a window stays as it was");
+    check(tiku_trk_builtin_shell_trayicon_set("test", "application", "",
+                                              "Test") == 1, "the icon");
+    for (size_t i = 0; i < sizeof docks / sizeof docks[0]; i++) {
+        tiku_rect_t bar, icon, content;
+        int n;
+
+        tiku_trk_deskbar_set_dock(app->deskbar, docks[i]);
+        tiku_trk_deskbar_draw(app->deskbar, app->surf);
+        panel = panel_open(app, 200, 50);
+        at = panel->frame;
+        bar = tiku_trk_deskbar_frame(app->deskbar);
+        n = tiku_trk_deskbar_trayicons(app->deskbar, -1, NULL);
+        icon = tiku_trk_deskbar_trayicon_rect(app->deskbar, n - 1);
+        content = tiku_window_content(panel);
+        check(panel->plain && content.w == 200 && content.h == 50 &&
+              tiku_workspace_focused(app->desk) == panel,
+              "a panel has no tab, its content's size and the focus");
+        check(!tiku_rect_overlaps(at, bar) && at.x >= 0 && at.y >= 0 &&
+              at.x + at.w <= DESK_W && at.y + at.h <= DESK_H,
+              "it is beside the Deskbar and on the screen");
+        check(tiku_trk_deskbar_vertical(docks[i])
+                  ? at.y < icon.y + icon.h && at.y + at.h > icon.y &&
+                        (at.x + at.w <= bar.x
+                             ? bar.x - at.x - at.w : at.x - bar.x - bar.w) < 8
+                  : at.x < icon.x + icon.w && at.x + at.w > icon.x,
+              "level with its icon");
+        desktop_builtins_turn(app);
+        check(panel->open && modes_rows(app) == rows,
+              "it stays open, without a row");
+        (void)panel_event(app, TIKU_EVENT_POINTER_DOWN, content.x + 5,
+                          content.y + 5, 0);
+        check(desktop_tray_panel(app) == panel,
+              "a press on it does not close it");
+        (void)panel_event(app, TIKU_EVENT_POINTER_UP, content.x + 5,
+                          content.y + 5, 0);
+        check(panel_event(app, TIKU_EVENT_POINTER_DOWN, icon.x + 2,
+                          icon.y + 2, 0) && desktop_tray_panel(app) == NULL,
+              "a press on its icon closes it");
+        (void)panel_event(app, TIKU_EVENT_POINTER_UP, icon.x + 2, icon.y + 2,
+                          0);
+    }
+    tiku_trk_deskbar_set_dock(app->deskbar, dock);
+    tiku_trk_deskbar_draw(app->deskbar, app->surf);
+
+    panel = panel_open(app, 200, 300);
+    check(panel->frame.y > 0 && panel->frame.y + panel->frame.h < DESK_H,
+          "a tall one stays on the screen");
+
+    /* A press on a window under it goes no further. */
+    tiku_workspace_activate(app->desk, other);
+    panel = panel_open(app, 200, 50);
+    at = program->frame;
+    check(panel_event(app, TIKU_EVENT_POINTER_DOWN, at.x + 20,
+                      at.y + at.h - 20, 0) &&
+          desktop_tray_panel(app) == NULL &&
+          tiku_workspace_focused(app->desk) == other,
+          "a press on a program closes it and does nothing more");
+    (void)panel_event(app, TIKU_EVENT_POINTER_UP, at.x + 20, at.y + at.h - 20,
+                      0);
+
+    panel = panel_open(app, 200, 50);
+    check(panel_event(app, TIKU_EVENT_KEY_DOWN, 0, 0, TIKU_KEY_ESCAPE) &&
+          desktop_tray_panel(app) == NULL, "Escape closes it");
+
+    panel = panel_open(app, 200, 50);
+    tiku_workspace_activate(app->desk, program);
+    desktop_builtins_turn(app);
+    check(desktop_tray_panel(app) == NULL &&
+          tiku_workspace_focused(app->desk) == program,
+          "so does a program that takes the focus");
+
+    (void)panel_open(app, 200, 50);
+    panel = panel_open(app, 100, 40);
+    rows = tiku_workspace_count(app->desk);
+    check(desktop_tray_panel(app) == panel && rows == 3,
+          "a second panel takes the place of the first");
+    desktop_set_widget_mode(app, 1);
+    desktop_builtins_turn(app);
+    check(desktop_tray_panel(app) == NULL, "and Widgets mode closes it");
+    check(!tiku_trk_builtin_shell_tray_panel(program, "test") &&
+          !program->plain, "which has no panels");
+    desktop_set_widget_mode(app, 0);
+
+    (void)tiku_trk_builtin_shell_trayicon_remove("test");
+    tiku_workspace_close(app->desk, program);
+    tiku_workspace_close(app->desk, other);
+    desktop_offer_builtins(NULL);
+}
+
 /** @brief Pick @p path from the Deskbar's applications. */
 static void
 modes_pick(desktop_t *app, const char *path)
@@ -3230,6 +3371,7 @@ main(void)
     widget_mode_cycle(app);
     widget_screens_cycle(app);
     widget_modes_apart(app);
+    tray_panel(app);
     for (i = 0; i <= 2; i++) {
         widget_pills_light(app, i);
     }

@@ -1454,6 +1454,7 @@ desktop_responders_attach(desktop_t *app)
     (void)tiku_trk_responders_push(&app->responders, &app->gbar_responder);
     desktop_infowin_attach(app);
     desktop_help_attach(app);
+    desktop_tray_panel_attach(app);
     (void)tiku_trk_responders_push(&app->responders, &app->popup_responder);
     (void)tiku_trk_responders_push(&app->responders, &app->status_responder);
     (void)tiku_trk_responders_push(&app->responders,

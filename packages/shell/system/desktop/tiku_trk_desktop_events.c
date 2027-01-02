@@ -414,6 +414,9 @@ lens_wanted(desktop_t *app, int x, int y, tiku_rect_t *menu)
         }
         return menu->w > 0;
     }
+    if (desktop_tray_panel(app) != NULL) {
+        return 0;       /* a press outside it only closes it */
+    }
     if (!app->widget_mode && app->deskbar != NULL &&
         tiku_trk_deskbar_menu_open(app->deskbar)) {
         return tiku_trk_deskbar_popup_at(app->deskbar, x, y, menu);

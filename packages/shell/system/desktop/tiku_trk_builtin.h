@@ -165,6 +165,19 @@ int tiku_trk_builtin_shell_trayicon_set(const char *id, const char *icon,
                                         const char *text, const char *tip);
 /** @brief Remove shell-owned Deskbar tray icon @p id; returns 1 if removed. */
 int tiku_trk_builtin_shell_trayicon_remove(const char *id);
+/**
+ * @brief Show built-in window @p window as the panel of the shell's tray
+ *        icon @p id: beside the icon, without a tab and without a row in the
+ *        Deskbar.
+ *
+ * Its content keeps its size.  Escape closes it, and so does a press
+ * anywhere else, which does nothing more; it also closes when another window
+ * takes the focus and in Widgets mode.  One panel is open at a time.
+ *
+ * @return 1, or 0 when the Deskbar does not show the icon; the window then
+ *         stays as it was.
+ */
+int tiku_trk_builtin_shell_tray_panel(tiku_window_t *window, const char *id);
 /** @brief Nonzero when an embedded application with @p descriptor_id runs. */
 int tiku_trk_builtin_shell_embed_running(const char *descriptor_id);
 /** @brief Restore and activate the running embedded application @p descriptor_id. */

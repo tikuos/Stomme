@@ -75,7 +75,10 @@ desktop_builtins_turn(desktop_t *app)
 #if TIKU_SHELL_PACKAGE_HOST
     desktop_packages_turn(app);
 #endif
-    (void)app;
+    if (desktop_tray_panel(app) != NULL &&
+        tiku_workspace_focused(app->desk) != app->tray_panel) {
+        close_window(app, app->tray_panel);
+    }
     for (int i = 0; list != NULL && i < count; i++) {
         if (list[i].tick != NULL) {
             list[i].tick(tiku_trk_now());
@@ -1036,6 +1039,141 @@ static int package_launch(desktop_t *app, const char *id, const char *const *pat
 #endif
 }
 #endif
+
+/* the panel of a tray icon */
+
+/** @brief The gap between a panel, the Deskbar and the screen's edges. */
+#define TRAY_PANEL_GAP 4
+
+tiku_window_t *
+desktop_tray_panel(const desktop_t *app)
+{
+    tiku_window_t *w = app->tray_panel;
+
+    return w != NULL && w->open && w->generation == app->tray_panel_gen
+               ? w : NULL;
+}
+
+/** @brief The next press outside the panel is the panel's. */
+static int
+tray_panel_hit(void *self, int x, int y)
+{
+    const tiku_window_t *w = desktop_tray_panel(self);
+
+    return w != NULL && !tiku_rect_contains(w->frame, x, y);
+}
+
+/** @brief Close the panel and give the frame that shows what was under it. */
+static int
+tray_panel_dismiss(desktop_t *app, tiku_rect_t *damage)
+{
+    *damage = tiku_trk_damage_all();
+    close_window(app, app->tray_panel);
+    return 1;
+}
+
+static int
+tray_panel_press(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
+{
+    (void)ev;
+    return tray_panel_dismiss(self, damage);
+}
+
+/** @brief Escape closes the panel; the window gets every other key. */
+static int
+tray_panel_key(void *self, const tiku_event_t *ev, tiku_rect_t *damage)
+{
+    if (desktop_tray_panel(self) == NULL ||
+        ev->type != TIKU_EVENT_KEY_DOWN || ev->key != TIKU_KEY_ESCAPE) {
+        return 0;
+    }
+    return tray_panel_dismiss(self, damage);
+}
+
+void
+desktop_tray_panel_attach(desktop_t *app)
+{
+    app->tray_panel_responder = (tiku_trk_responder_t){
+        .name = "tray-panel", .self = app, .hit = tray_panel_hit,
+        .press = tray_panel_press, .key = tray_panel_key
+    };
+    (void)tiku_trk_responders_push(&app->responders,
+                                   &app->tray_panel_responder);
+}
+
+/** @brief The place of a panel @p w by @p h beside the Deskbar, level with
+ *         tray icon @p icon and inside the screen. */
+static tiku_rect_t
+tray_panel_place(const desktop_t *app, tiku_rect_t icon, int w, int h)
+{
+    tiku_rect_t bar = tiku_trk_deskbar_frame(app->deskbar);
+    tiku_rect_t at = { icon.x + (icon.w - w) / 2, icon.y + (icon.h - h) / 2,
+                       w, h };
+    int top = TRAY_PANEL_GAP + (app->gbar_on == 1 ? app->menus.bar.height : 0);
+
+    if (tiku_trk_deskbar_vertical(tiku_trk_deskbar_dock(app->deskbar))) {
+        at.x = bar.x > app->surf->w / 2 ? bar.x - w - TRAY_PANEL_GAP
+                                        : bar.x + bar.w + TRAY_PANEL_GAP;
+    } else {
+        at.y = bar.y > app->surf->h / 2 ? bar.y - h - TRAY_PANEL_GAP
+                                        : bar.y + bar.h + TRAY_PANEL_GAP;
+    }
+    if (at.x > app->surf->w - TRAY_PANEL_GAP - w) {
+        at.x = app->surf->w - TRAY_PANEL_GAP - w;
+    }
+    if (at.y > app->surf->h - TRAY_PANEL_GAP - h) {
+        at.y = app->surf->h - TRAY_PANEL_GAP - h;
+    }
+    if (at.x < TRAY_PANEL_GAP) {
+        at.x = TRAY_PANEL_GAP;
+    }
+    if (at.y < top) {
+        at.y = top;
+    }
+    return at;
+}
+
+int
+tiku_trk_builtin_shell_tray_panel(tiku_window_t *window, const char *id)
+{
+    desktop_t *app = builtin_desktop;
+    tiku_rect_t icon = { 0, 0, 0, 0 };
+    tiku_trk_trayicon_t item;
+    int n;
+
+    if (app == NULL || app->deskbar == NULL || app->widget_mode ||
+        window == NULL || id == NULL || !tiku_trk_deskbar_shown(app->deskbar)) {
+        return 0;
+    }
+    n = tiku_trk_deskbar_trayicons(app->deskbar, -1, NULL);
+    for (int i = 0; i < n; i++) {
+        (void)tiku_trk_deskbar_trayicons(app->deskbar, i, &item);
+        if (item.owner == TIKU_TRK_DB_TRAY_OWNER_SHELL &&
+            strcmp(item.id, id) == 0) {
+            icon = tiku_trk_deskbar_trayicon_rect(app->deskbar, i);
+        }
+    }
+    if (icon.w <= 0) {
+        return 0;
+    }
+    if (desktop_tray_panel(app) != NULL && app->tray_panel != window) {
+        close_window(app, app->tray_panel);
+    }
+    if (!window->plain) {
+        /* The frame gives up the tab and keeps a hairline. */
+        window->frame.w -= 2 * TIKU_WINDOW_BORDER - 2;
+        window->frame.h -= tiku_window_tab_h() + 2 * TIKU_WINDOW_BORDER - 2;
+        tiku_window_set_size_controls(window, 0, 0);
+        tiku_window_set_plain(window, 1);
+    }
+    window->frame = tray_panel_place(app, icon, window->frame.w,
+                                     window->frame.h);
+    app->tray_panel = window;
+    app->tray_panel_gen = window->generation;
+    tiku_workspace_activate(app->desk, window);
+    desktop_damage_all(app);
+    return 1;
+}
 
 /**
  * @brief The launcher's host for built-in applications: open built-in @p a
