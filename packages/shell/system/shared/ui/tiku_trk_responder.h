@@ -17,7 +17,7 @@
 #include <stdint.h>
 
 /** @brief How many surfaces one stack holds. */
-#define TIKU_TRK_RESPONDERS_MAX 16
+#define TIKU_TRK_RESPONDERS_MAX 24
 
 /**
  * @brief A surface that can be pointed at, keyed and drawn: the Deskbar,

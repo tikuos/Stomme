@@ -135,6 +135,23 @@ static void leaf_dismissal(desktop_t *app)
           "dismissal restores the previous popup bounds");
 }
 
+/** @brief Every surface of the desktop is asked for a press, and the page of
+ *         the screen's calibration first. */
+static void surfaces_attached(desktop_t *app)
+{
+    const tiku_trk_responders_t *r = &app->responders;
+    int forcequit = 0;
+
+    printf("The surfaces that a press is offered to\n");
+    desktop_responders_attach(app);
+    for (int i = 0; i < r->count; i++) {
+        forcequit |= r->at[i] == &app->forcequit_responder;
+    }
+    check(forcequit, "the force-quit banner is among them");
+    check(r->at[r->count - 1] == &app->calibrate_responder,
+          "the calibration page is above the others");
+}
+
 /** @brief A desktop-owned application uses the same work area and restore frame as a client. */
 static void native_zoom(desktop_t *app)
 {
@@ -3158,6 +3175,7 @@ main(void)
     }
 
     printf("Cmd-click on a close box closes every folder window (D-054)\n");
+    surfaces_attached(app);
     leaf_dismissal(app);
     native_zoom(app);
     last_folder_close(app, a, 0);
